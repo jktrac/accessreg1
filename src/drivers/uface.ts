@@ -92,7 +92,9 @@ export class UfaceDriver implements DeviceDriver {
   async upsertUser(u: DeviceUser) {
     if (u.blocked) return this.deleteUser(u.userId); // the terminal has no "blocked" flag: a blocked person must not be on it
     const id = toDeviceId(u.userId);
-    const person = { id, name: u.name, idcardNum: u.cards[0] ?? '', iDNumber: '', facePermission: 2, idCardPermission: 2, faceAndCardPermission: 2, iDPermission: 2, tag: '', phone: '' };
+    // Only identity fields are sent. The terminal then applies its own defaults (face allowed, card allowed, combined modes off).
+    // Sending the vendor sample's permission block is refused by real firmware with LAN_EXP-8022 "identify mode conflicts".
+    const person = { id, name: u.name, idcardNum: u.cards[0] ?? '' };
     await this.call('POST', (await this.exists(id)) ? 'person/update' : 'person/create', { person: JSON.stringify(person) });
     // Faces are registration photos (base64 JPEG). The id is derived from the image, so an unchanged photo is never sent twice.
     const want = new Map(u.templates.filter(t => t.type === 'face').slice(0, MAX_FACES).map(t => [faceIdOf(t.data), t.data]));

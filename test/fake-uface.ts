@@ -31,6 +31,9 @@ export class FakeUface {
         case 'person/create': case 'person/update': {
           const person = JSON.parse(p('person'));
           if (!/^[A-Za-z0-9]{1,255}$/.test(person.id)) return reply(false, undefined, 'id format error');
+          // seen on a real terminal: "face" and "face plus card" permissions together are refused
+          if (person.faceAndCardPermission === 2 && (person.facePermission === 2 || person.idCardPermission === 2)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'LAN_EXP-8022', msg: 'identify mode conflicts', result: 1, success: false })); }
+          Object.assign(person, { facePermission: 2, idCardPermission: 2, faceAndCardPermission: 1, ...person });
           if (path === 'person/create' && this.people.has(person.id)) return reply(false, undefined, 'person already exists');
           if (path === 'person/update' && !this.people.has(person.id)) return reply(false, undefined, 'person not exist');
           this.people.set(person.id, person); return reply(true, person);
