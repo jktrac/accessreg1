@@ -151,7 +151,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {
         const types = ['card', 'pin', 'fingerprint', 'face', 'iris', 'mobile'];
         if (!types.includes(body.type) || typeof body.value !== 'string' || !body.value) throw new HttpError(400, 'type and value required');
-        const cred = svc.addCredential(tenant, b, body, actor);
+        if (body.type === 'face') { // a face credential is a registration photo: base64 JPEG, small enough for a terminal
+          const img = Buffer.from(body.value, 'base64');
+          if (img.length < 1000 || img[0] !== 0xff || img[1] !== 0xd8 || img[2] !== 0xff) throw new HttpError(400, 'the photo must be a JPEG image');
+          if (img.length > 700_000) throw new HttpError(413, 'the photo is too large (700 KB at most)');
+          body.value = img.toString('base64'); body.format = 'jpeg';
+        }
+        const cred = svc.addCredential(tenant, b, { type: body.type, value: body.value, format: typeof body.format === 'string' ? body.format : undefined }, actor);
         return send(201, { id: cred.id, type: cred.type });
       }
       if (a === 'people' && b && c === 'credentials' && d && m === 'DELETE') { svc.revokeCredential(tenant, b, d, actor); return send(200, { ok: true }); }

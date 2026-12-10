@@ -74,3 +74,20 @@ test('validation and oversize bodies', async () => {
   assert.ok([413].includes(big.status));
   close();
 });
+
+test('a face photo must be a reasonably sized JPEG', async t => {
+  const { Store } = await import('../src/store.ts'); const { AccessService } = await import('../src/service.ts');
+  const { createApi } = await import('../src/api/server.ts'); const { SimulatorDriver } = await import('../src/drivers/simulator.ts');
+  const svc = new AccessService(new Store(), { async driverFor(d: any) { const s = new SimulatorDriver(); await s.connect(d); return s; } } as any, [1]);
+  const server = createApi(svc, { tokens: { tok: 't' } }); await new Promise<void>(r => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { authorization: 'Bearer tok', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const p = await (await post('/api/people', { firstName: 'A', lastName: 'B' })).json() as any;
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(5000, 7)]).toString('base64');
+  assert.equal((await post(`/api/people/${p.id}/credentials`, { type: 'face', value: Buffer.from('not an image at all, just text'.repeat(50)).toString('base64') })).status, 400);
+  assert.equal((await post(`/api/people/${p.id}/credentials`, { type: 'face', value: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(710_000)]).toString('base64') })).status, 413);
+  const ok = await post(`/api/people/${p.id}/credentials`, { type: 'face', value: jpeg });
+  assert.equal(ok.status, 201); assert.deepEqual(Object.keys(await ok.json() as any).sort(), ['id', 'type'], 'the photo itself is never echoed back');
+  assert.equal(svc.store.credentialsOf('t', p.id)[0].format, 'jpeg');
+});
