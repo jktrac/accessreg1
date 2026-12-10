@@ -38,13 +38,13 @@ export class FakeUface {
           if (path === 'person/update' && !this.people.has(person.id)) return reply(false, undefined, 'person not exist');
           this.people.set(person.id, person); return reply(true, person);
         }
-        case 'person/find': { const l = p('id') === '-1' ? [...this.people.values()] : this.people.has(p('id')) ? [this.people.get(p('id'))] : []; return l.length ? reply(true, l) : reply(true, undefined, 'The number of database personnel is 0'); }
+        case 'person/find': { const l = p('id') === '-1' ? [...this.people.values()] : this.people.has(p('id')) ? [this.people.get(p('id'))] : []; if (l.length) return reply(true, l); return p('id') === '-1' ? reply(true, undefined, 'The number of database personnel is 0') : reply(false, undefined, 'Staff ID does not exist, please call staff registration interface first'); } // both seen on a real terminal
         case 'person/delete': {
           if (!this.people.delete(p('id'))) return reply(false, undefined, 'person not exist');
           for (const [k, f] of this.faces) if (f.personId === p('id')) this.faces.delete(k);
           return reply(true);
         }
-        case 'face/find': return reply(true, [...this.faces.values()].filter(f => f.personId === p('personId')).map(f => ({ faceId: f.faceId, personId: f.personId })));
+        case 'face/find': { const l = [...this.faces.values()].filter(f => f.personId === p('personId')).map(f => ({ faceId: f.faceId, personId: f.personId })); return l.length ? reply(true, l) : reply(false, undefined, 'no photo'); } // assumed, not yet seen
         case 'face/create':
           if (!this.people.has(p('personId'))) return reply(false, undefined, 'person not exist');
           this.faces.set(p('faceId'), { faceId: p('faceId'), personId: p('personId'), imgBase64: p('imgBase64') }); return reply(true);

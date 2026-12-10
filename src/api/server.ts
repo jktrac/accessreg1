@@ -238,7 +238,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
       if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce(Date.now(), tenant)), pending: svc.store.pending(tenant) });
-      if (a === 'sync' && b === 'status' && m === 'GET') return send(200, { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.slice(-50), failures: svc.store.failing(tenant) });
+      if (a === 'sync' && b === 'status' && m === 'GET') return send(200, (() => {
+        const dn = new Map(svc.store.listDevices(tenant).map(x => [x.id, x.name])), pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
+        const label = <T extends { deviceId: string; personId: string }>(x: T) => ({ ...x, deviceId: dn.get(x.deviceId) ?? x.deviceId, personId: x.personId === '*config' ? '(settings)' : pn.get(x.personId) ?? x.personId });
+        return { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).map(label) };
+      })());
       if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));
       if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }
 

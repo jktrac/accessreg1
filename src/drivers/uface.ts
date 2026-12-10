@@ -72,7 +72,7 @@ export class UfaceDriver implements DeviceDriver {
     if (!r.ok) throw new Error(`uFace ${path}: HTTP ${r.status}`);
     if (j === undefined) throw new Error(`uFace ${path}: reply was not JSON`);
     if (j && (j.success === true || (j.success === undefined && j.result === 1))) return j.data;
-    throw new Error(`uFace ${path}: ${String(j?.msg || 'refused by terminal').slice(0, 200)}`);
+    throw Object.assign(new Error(`uFace ${path}: ${String(j?.msg || 'refused by terminal').slice(0, 200)}`), { refused: true, code: j?.code });
   }
 
   async info(): Promise<DeviceInfo> {
@@ -81,11 +81,19 @@ export class UfaceDriver implements DeviceDriver {
   }
 
   private async exists(id: string): Promise<boolean> {
-    const d = await this.call('GET', 'person/find', { id });
+    let d: any;
+    try { d = await this.call('GET', 'person/find', { id }); }
+    catch (e: any) {
+      // Real firmware answers a lookup of an unknown person with a refusal ("Staff ID does not exist, please call staff registration interface first").
+      if (e?.refused && /not exist|registration interface/i.test(e.message)) return false;
+      throw e;
+    }
     return Array.isArray(d) ? d.some(p => p && String(p.id) === id) : !!(d && d.id);
   }
   private async faceIds(personId: string): Promise<string[]> {
-    const d = await this.call('GET', 'face/find', { personId });
+    let d: any;
+    // Called only for a person we have just created or updated, so a refusal here means "no photos yet" (exact wording not yet seen on a real terminal).
+    try { d = await this.call('POST', 'face/find', { personId }); } catch (e: any) { if (e?.refused) return []; throw e; }
     return (Array.isArray(d) ? d : []).map(f => String(f?.faceId ?? '')).filter(Boolean);
   }
 
