@@ -64,11 +64,15 @@ const warn = e => { alert(e.message); };
 // Shrink any picked image to a JPEG a terminal will take (longest side 960 px), entirely in the browser.
 async function toJpeg(file) {
   let img; try { img = await createImageBitmap(file); } catch { throw new Error('That file is not an image this browser can read. Use a JPEG or PNG.'); }
-  const s = Math.min(1, 960 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-  c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return drawJpeg(img, img.width, img.height);
+}
+function drawJpeg(source, w, hgt) {
+  const s = Math.min(1, 960 / Math.max(w, hgt)), c = document.createElement('canvas');
+  c.width = Math.round(w * s); c.height = Math.round(hgt * s);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
+let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
 const views = {
   async devices() {
@@ -94,20 +98,39 @@ const views = {
     const photo = p => {
       const faces = p.credentials.filter(x => x.type === 'face' && !x.revokedAt);
       const inp = h('input', { type: 'file', accept: 'image/*', hidden: '', id: 'photo-' + p.id });
-      inp.onchange = async () => { const file = inp.files[0]; if (!file) return; try {
-        const value = await toJpeg(file);
+      const save = async value => {
         await api('POST', `people/${p.id}/credentials`, { type: 'face', value });      // add the new photo first, so a failure leaves the old one in place
         for (const old of faces) await api('DELETE', `people/${p.id}/credentials/${old.id}`);
         await render();
         $('photoNote').textContent = `Photo saved for ${p.firstName} ${p.lastName}. It goes to the terminals within a few seconds. If a terminal rejects it (no clear face, too dark), the Sync screen says why.`;
-      } catch (e) { warn(e); } };
-      return h('span', {}, inp, h('button', { onclick: () => inp.click() }, faces.length ? 'Replace photo' : 'Add photo'));
+      };
+      inp.onchange = async () => { const file = inp.files[0]; if (!file) return; try { await save(await toJpeg(file)); } catch (e) { warn(e); } };
+      const camera = async () => {
+        camStop?.();
+        if (!navigator.mediaDevices?.getUserMedia) return warn(new Error('This browser cannot use a camera on this address. Cameras only work on https:// addresses or on localhost.'));
+        let stream;
+        try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false }); }
+        catch (e) { return warn(new Error(e.name === 'NotAllowedError' ? 'Camera access was refused. Allow the camera for this page in your browser settings and try again.' : e.name === 'NotFoundError' ? 'No camera was found on this computer.' : 'The camera could not be opened: ' + e.message)); }
+        const video = h('video', { autoplay: '', playsinline: '', style: 'display:block;width:480px;max-width:100%;border-radius:8px;background:#000;margin-bottom:10px' });
+        video.muted = true; video.srcObject = stream;
+        camStop = () => { stream.getTracks().forEach(t => t.stop()); cam.hidden = true; cam.replaceChildren(); camStop = undefined; };
+        cam.replaceChildren(h('h3', {}, `Take a photo of ${p.firstName} ${p.lastName}`), video,
+          h('p', { class: 'mute' }, 'Face the camera straight on, in even light, with the face filling most of the frame. No hat or sunglasses.'),
+          h('div', { class: 'row' }, h('button', { class: 'primary', id: 'camCapture', onclick: async () => {
+            if (!video.videoWidth) return warn(new Error('The camera is still starting. Try again in a moment.'));
+            const value = drawJpeg(video, video.videoWidth, video.videoHeight);
+            camStop(); try { await save(value); } catch (e) { warn(e); } } }, 'Capture'),
+            h('button', { onclick: () => camStop() }, 'Cancel')));
+        cam.hidden = false; cam.scrollIntoView({ block: 'nearest' });
+      };
+      return h('span', {}, inp, h('button', { onclick: () => inp.click() }, faces.length ? 'Replace photo' : 'Add photo'), ' ', h('button', { onclick: camera, title: 'Take the photo with this computer\u2019s camera' }, 'Use camera'));
     };
+    const cam = h('div', { class: 'card', hidden: '', id: 'cam' });
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
-          render(); } catch (e) { warn(e); } } }, 'Add person')), note),
+          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam,
       h('div', { class: 'card' }, table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], list.map(p => [
         `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
         p.credentials.filter(x => !x.revokedAt).map(x => x.type).join(', '),
@@ -322,6 +345,7 @@ const views = {
   },
 };
 async function render() {
+  camStop?.();
   const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : true;
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
   try { $('view').replaceChildren(...await views[tab]()); }
