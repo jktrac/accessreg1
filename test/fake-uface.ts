@@ -24,6 +24,8 @@ export class FakeUface {
       if (path === 'getDeviceKey' && req.method === 'POST') { res.writeHead(405); return res.end(); } // this firmware wants GET: exercises the driver's verb fallback
       if (q.get('pass') !== this.password) return reply(false, undefined, 'password error');
       const p = (k: string) => q.get(k) ?? '';
+      // seen on a real terminal: face/find refuses GET with a JSON error and HTTP 200
+      if (path === 'face/find' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'LAN_EXP-1006', msg: 'The GET method is not supported.', result: 0, success: false })); }
       switch (path) {
         case 'getDeviceKey': return reply(true, '84E0F423703E503A');
         case 'person/create': case 'person/update': {
@@ -33,7 +35,7 @@ export class FakeUface {
           if (path === 'person/update' && !this.people.has(person.id)) return reply(false, undefined, 'person not exist');
           this.people.set(person.id, person); return reply(true, person);
         }
-        case 'person/find': return reply(true, p('id') === '-1' ? [...this.people.values()] : this.people.has(p('id')) ? [this.people.get(p('id'))] : []);
+        case 'person/find': { const l = p('id') === '-1' ? [...this.people.values()] : this.people.has(p('id')) ? [this.people.get(p('id'))] : []; return l.length ? reply(true, l) : reply(true, undefined, 'The number of database personnel is 0'); }
         case 'person/delete': {
           if (!this.people.delete(p('id'))) return reply(false, undefined, 'person not exist');
           for (const [k, f] of this.faces) if (f.personId === p('id')) this.faces.delete(k);

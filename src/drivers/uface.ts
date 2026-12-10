@@ -20,6 +20,7 @@ export class UfaceDriver implements DeviceDriver {
   private timeoutMs = 8000;
   private recordsPath = 'findRecords';
   private connected = false;
+  private verbs = new Map<string, 'GET' | 'POST'>();
 
   capabilities(): Capabilities {
     return {
@@ -55,17 +56,21 @@ export class UfaceDriver implements DeviceDriver {
       headers: m === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
       body: m === 'POST' ? form.toString() : undefined,
     });
-    let r: Response;
+    // Firmware differs on GET vs POST for some calls. It says so either with HTTP 404/405 or with a JSON refusal
+    // (code LAN_EXP-1006, "The GET method is not supported."). Try the other verb once and remember what worked.
+    const other = (m: 'GET' | 'POST') => m === 'GET' ? 'POST' : 'GET';
+    const wrongVerb = (r: Response, j: any) => r.status === 404 || r.status === 405 || (j && j.success === false && (j.code === 'LAN_EXP-1006' || /method is not supported/i.test(String(j.msg))));
+    const send = async (m: 'GET' | 'POST') => { const r = await once(m); let j: any; try { j = await r.clone().json(); } catch { j = undefined; } return { r, j }; };
+    let r: Response, j: any, used = this.verbs.get(path) ?? method;
     try {
-      r = await once(method);
-      if (r.status === 404 || r.status === 405) r = await once(method === 'GET' ? 'POST' : 'GET'); // firmware differs on the verb for some calls
+      ({ r, j } = await send(used));
+      if (wrongVerb(r, j)) { used = other(used); ({ r, j } = await send(used)); if (!wrongVerb(r, j)) this.verbs.set(path, used); }
     } catch (e: any) {
       this.connected = false;
       throw new Error(`uFace ${path}: terminal unreachable (${e?.name === 'TimeoutError' ? 'timed out' : e?.cause?.code ?? 'network error'})`);
     }
     if (!r.ok) throw new Error(`uFace ${path}: HTTP ${r.status}`);
-    let j: any;
-    try { j = await r.json(); } catch { throw new Error(`uFace ${path}: reply was not JSON`); }
+    if (j === undefined) throw new Error(`uFace ${path}: reply was not JSON`);
     if (j && (j.success === true || (j.success === undefined && j.result === 1))) return j.data;
     throw new Error(`uFace ${path}: ${String(j?.msg || 'refused by terminal').slice(0, 200)}`);
   }
