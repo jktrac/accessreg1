@@ -145,6 +145,10 @@ export class Store {
     return r.c;
   }
   /** Clear a row after a push, but only if nothing re-queued it meanwhile (seq unchanged). Returns false if a newer change is waiting. */
+  /** Queued changes that have failed at least once, with the terminal's last error. */
+  failing(tenant: string, limit = 50): { deviceId: string; personId: string; op: string; attempts: number; lastError: string }[] {
+    return this.db.prepare('select device as deviceId, person as personId, op, attempts, last_error as lastError from outbox where tenant=? and attempts>0 order by id limit ?').all(tenant, limit) as any;
+  }
   done(id: number, seq?: number): boolean {
     const r = seq === undefined ? this.db.prepare('delete from outbox where id=?').run(id) : this.db.prepare('delete from outbox where id=? and seq=?').run(id, seq);
     return Number(r.changes) > 0;

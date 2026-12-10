@@ -107,3 +107,12 @@ test('the door can be opened remotely', async () => {
   await svc.openDoor(T, 'gate', 'admin'); assert.equal(fake.doorOpened, 1);
   fake.stop();
 });
+
+test('the sync status says why a terminal refused a change', async () => {
+  const { fake, store, svc } = await setup('wrong-secret-pw');
+  svc.savePerson(T, { firstName: 'A', lastName: 'A' });
+  await svc.engine.runOnce();
+  const f = store.failing(T);
+  assert.ok(f.length > 0); assert.match(f[0].lastError, /password error/);
+  fake.stop();
+});
