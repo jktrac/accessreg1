@@ -1,0 +1,88 @@
+import { Store } from './store.ts';
+import { AccessService } from './service.ts';
+import { createApi } from './api/server.ts';
+import { DriverRegistry } from './drivers/driver.ts';
+import { LocalDriverHost } from './drivers/host.ts';
+import { SimulatorDriver } from './drivers/simulator.ts';
+import { AuthService } from './auth.ts';
+import { AgentHub, CompositeHost } from './agent/hub.ts';
+import { randomBytes } from 'node:crypto';
+import { VisitService } from './visits.ts';
+import { ReportService } from './reports.ts';
+import { TnaService } from './tna.ts';
+
+// Configuration comes from the environment. No default token outside demo mode.
+const demo = process.env.ACCESSCTL_DEMO === '1';
+const port = Number(process.env.PORT ?? 8080);
+const dbPath = process.env.ACCESSCTL_DB ?? ':memory:';
+const tokens: Record<string, string> = {};
+for (const pair of (process.env.ACCESSCTL_TOKENS ?? '').split(',').filter(Boolean)) {
+  const [tok, tenant] = pair.split(':'); if (tok && tenant) tokens[tok] = tenant;
+}
+if (demo && !Object.keys(tokens).length) tokens['demo-token'] = 'demo';
+
+const registry = new DriverRegistry();
+registry.register('simulator', () => new SimulatorDriver()); // real vendors register here as they are built
+const localHost = new LocalDriverHost(registry);
+const store = new Store(dbPath);
+const hub = new AgentHub(store);
+const host = new CompositeHost(store, hub, localHost); // devices at a site with an agent go through the agent
+const svc = new AccessService(store, host);
+const auth = new AuthService(store, { requireTotpForAdmins: process.env.ACCESSCTL_REQUIRE_2FA === '1' });
+
+// First admin: ACCESSCTL_BOOTSTRAP="tenant:username:password" (only used while the tenant has no admins).
+const boot = process.env.ACCESSCTL_BOOTSTRAP?.split(':');
+if (boot && boot.length >= 3 && !store.countAdmins(boot[0]))
+  await auth.createAdmin(boot[0], boot[1], boot.slice(2).join(':'), 'admin', 'bootstrap');
+if (demo && !store.countAdmins('demo')) {
+  const pw = process.env.ACCESSCTL_DEMO_PASSWORD ?? `Demo-${randomBytes(6).toString('hex')}!x`;
+  await auth.createAdmin('demo', 'admin', pw, 'admin', 'bootstrap');
+  console.log(`Demo login -> tenant: demo  username: admin  password: ${pw}`);
+}
+if (!Object.keys(tokens).length && !store.countAdmins(boot?.[0] ?? '') && !demo) {
+  console.error('No way to sign in. Set ACCESSCTL_BOOTSTRAP="tenant:username:password" (or ACCESSCTL_DEMO=1).'); process.exit(1);
+}
+
+// Secret for QR passes and ID-number hashes. Changing it invalidates issued passes and the blacklist hashes.
+let secret = process.env.ACCESSCTL_SECRET_KEY ?? '';
+if (!secret) {
+  if (!demo) { console.error('Set ACCESSCTL_SECRET_KEY to a long random string (at least 16 characters). Keep it safe: it protects QR passes and blacklist hashes.'); process.exit(1); }
+  secret = randomBytes(24).toString('hex'); console.log('Demo mode: using a temporary secret key (passes and blacklist hashes will not survive a restart).');
+}
+const visits = new VisitService(svc, secret);
+
+const server = createApi(svc, {
+  tokens, auth, hub, visits, reports: new ReportService(store), tna: new TnaService(svc),
+  extra: demo ? async (req, url, tenant, body) => {
+    // demo only: POST /api/sim/<deviceId>/swipe {card}
+    const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
+    if (m && req.method === 'POST') {
+      const dev = svc.store.listDevices(tenant).find(d => d.id === m[1]);
+      if (!dev) return { error: 'device not found' };
+      const drv = await localHost.driverFor(dev) as SimulatorDriver;
+      drv.presentCard(String(body.card ?? '')); return { ok: true };
+    }
+    return undefined;
+  } : undefined,
+});
+
+if (demo) {
+  const t = Object.values(tokens)[0];
+  svc.addDevice(t, { id: 'front', name: 'Front Gate (in)', vendor: 'simulator', host: '10.0.0.10', direction: 'in' });
+  svc.addDevice(t, { id: 'dock', name: 'Loading Dock (out)', vendor: 'simulator', host: '10.0.0.11', direction: 'out' });
+  const office = svc.saveSchedule(t, { name: 'Office hours', windows: [{ days: [1, 2, 3, 4, 5], start: '08:00', end: '17:00' }] });
+  const staff = svc.saveGroup(t, { name: 'Office staff', areaIds: ['office'], scheduleId: office.id });
+  svc.updateDevice(t, 'front', { areaId: 'office' });
+  const guests = svc.saveGroup(t, { name: 'Visitors', areaIds: ['office'], scheduleId: office.id });
+  visits.setVisitorGroup(t, guests.id);
+  const p = svc.savePerson(t, { firstName: 'Thandi', lastName: 'Nkosi', employeeNo: 'E1001', accessGroupIds: [staff.id] });
+  svc.addCredential(t, p.id, { type: 'card', value: '0004521' });
+}
+
+setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
+
+// background sync loop + graceful shutdown
+const timer = setInterval(() => { svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
+server.listen(port, () => console.log(`accessctl listening on :${port}${demo ? ' (DEMO MODE: simulated devices)' : ''}`));
+const stop = () => { clearInterval(timer); server.close(() => process.exit(0)); };
+process.on('SIGINT', stop); process.on('SIGTERM', stop);

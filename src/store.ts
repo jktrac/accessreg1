@@ -1,0 +1,166 @@
+import { DatabaseSync } from 'node:sqlite';
+import type { AccessEvent, AccessGroup, Credential, Device, Person, Schedule } from './types.ts';
+
+export type OutboxOp = 'upsertUser' | 'deleteUser' | 'pushConfig';
+export interface OutboxRow {
+  id: number; tenantId: string; deviceId: string; op: OutboxOp; personId: string;
+  attempts: number; nextAttemptAt: number; lastError?: string;
+}
+
+/** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
+export class Store {
+  db: DatabaseSync;
+  constructor(path = ':memory:') {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      create table if not exists person(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists credential(id text, tenant text, person text, json text, primary key(tenant,id));
+      create table if not exists device(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists outbox(id integer primary key autoincrement, tenant text, device text,
+        op text, person text, attempts integer default 0, next_at integer default 0, last_error text);
+      create unique index if not exists outbox_dedupe on outbox(tenant,device,person);
+      create table if not exists event(tenant text, device text, dev_event_id text, time text, json text,
+        primary key(tenant,device,dev_event_id));
+      create table if not exists schedule(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists agroup(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists agent(id text primary key, tenant text, site text, name text, hash text unique, created_at text);
+      create table if not exists visit(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists blacklist(id text, tenant text, hash text, json text, primary key(tenant,id));
+      create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
+      create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
+      create table if not exists shift(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists tna_adjust(tenant text, person text, date text, json text, primary key(tenant,person,date));
+      create table if not exists admin(tenant text, username text, json text, primary key(tenant,username));
+      create table if not exists session(hash text primary key, tenant text, username text, expires integer);
+      create table if not exists audit(id integer primary key autoincrement, tenant text, at text, actor text, action text, detail text);
+    `);
+  }
+
+  private put(table: string, tenant: string, id: string, obj: unknown, extra?: string) {
+    if (table === 'credential')
+      this.db.prepare('insert or replace into credential(id,tenant,person,json) values(?,?,?,?)').run(id, tenant, extra!, JSON.stringify(obj));
+    else this.db.prepare(`insert or replace into ${table}(id,tenant,json) values(?,?,?)`).run(id, tenant, JSON.stringify(obj));
+  }
+
+  savePerson(p: Person) { this.put('person', p.tenantId, p.id, p); }
+  getPerson(t: string, id: string): Person | undefined {
+    const r = this.db.prepare('select json from person where tenant=? and id=?').get(t, id) as any;
+    return r ? JSON.parse(r.json) : undefined;
+  }
+  listPeople(t: string): Person[] {
+    return (this.db.prepare('select json from person where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+  }
+  saveSchedule(x: Schedule) { this.put('schedule', x.tenantId, x.id, x); }
+  listSchedules(t: string): Schedule[] { return (this.db.prepare('select json from schedule where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json)); }
+  deleteSchedule(t: string, id: string) { this.db.prepare('delete from schedule where tenant=? and id=?').run(t, id); }
+  saveGroup(x: AccessGroup) { this.put('agroup', x.tenantId, x.id, x); }
+  listGroups(t: string): AccessGroup[] { return (this.db.prepare('select json from agroup where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json)); }
+  deleteGroup(t: string, id: string) { this.db.prepare('delete from agroup where tenant=? and id=?').run(t, id); }
+  addAgent(a: { id: string; tenant: string; site: string; name: string; hash: string }) {
+    this.db.prepare('insert into agent(id,tenant,site,name,hash,created_at) values(?,?,?,?,?,?)').run(a.id, a.tenant, a.site, a.name, a.hash, new Date().toISOString());
+  }
+  agentByHash(hash: string): { id: string; tenant: string; site: string; name: string } | undefined {
+    return this.db.prepare('select id,tenant,site,name from agent where hash=?').get(hash) as any;
+  }
+  agentForSite(tenant: string, site: string): { id: string; tenant: string; site: string; name: string } | undefined {
+    return this.db.prepare('select id,tenant,site,name from agent where tenant=? and site=?').get(tenant, site) as any;
+  }
+  listAgents(tenant: string): { id: string; site: string; name: string }[] {
+    return this.db.prepare('select id,site,name from agent where tenant=?').all(tenant) as any;
+  }
+  deleteAgent(tenant: string, id: string): boolean {
+    return Number(this.db.prepare('delete from agent where tenant=? and id=?').run(tenant, id).changes) > 0;
+  }
+  saveVisit(tenant: string, v: { id: string }) { this.db.prepare('insert or replace into visit(id,tenant,json) values(?,?,?)').run(v.id, tenant, JSON.stringify(v)); }
+  getVisit(tenant: string, id: string): any | undefined { const r = this.db.prepare('select json from visit where tenant=? and id=?').get(tenant, id) as any; return r ? JSON.parse(r.json) : undefined; }
+  listVisits(tenant: string): any[] { return (this.db.prepare('select json from visit where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
+  deleteVisit(tenant: string, id: string) { this.db.prepare('delete from visit where tenant=? and id=?').run(tenant, id); }
+  addBlacklist(tenant: string, e: { id: string; hash: string }) { this.db.prepare('insert or replace into blacklist(id,tenant,hash,json) values(?,?,?,?)').run(e.id, tenant, e.hash, JSON.stringify(e)); }
+  blacklisted(tenant: string, hash: string): any | undefined { const r = this.db.prepare('select json from blacklist where tenant=? and hash=?').get(tenant, hash) as any; return r ? JSON.parse(r.json) : undefined; }
+  listBlacklist(tenant: string): any[] { return (this.db.prepare('select json from blacklist where tenant=?').all(tenant) as any[]).map(r => { const j = JSON.parse(r.json); delete j.hash; return j; }); }
+  removeBlacklist(tenant: string, id: string): boolean { return Number(this.db.prepare('delete from blacklist where tenant=? and id=?').run(tenant, id).changes) > 0; }
+  addNotification(tenant: string, n: unknown) { this.db.prepare('insert into notification(tenant,json) values(?,?)').run(tenant, JSON.stringify(n)); }
+  listNotifications(tenant: string, limit = 100): any[] { return (this.db.prepare('select json from notification where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => JSON.parse(r.json)); }
+  getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }
+  setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
+  tenants(): string[] { return (this.db.prepare('select tenant from person union select tenant from device union select tenant from visit').all() as any[]).map(r => r.tenant); }
+  saveShift(tenant: string, s: { id: string }) { this.db.prepare('insert or replace into shift(id,tenant,json) values(?,?,?)').run(s.id, tenant, JSON.stringify(s)); }
+  listShifts(tenant: string): any[] { return (this.db.prepare('select json from shift where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
+  deleteShift(tenant: string, id: string) { this.db.prepare('delete from shift where tenant=? and id=?').run(tenant, id); }
+  saveAdjust(tenant: string, person: string, date: string, a: unknown) { this.db.prepare('insert or replace into tna_adjust(tenant,person,date,json) values(?,?,?,?)').run(tenant, person, date, JSON.stringify(a)); }
+  deleteAdjust(tenant: string, person: string, date: string) { this.db.prepare('delete from tna_adjust where tenant=? and person=? and date=?').run(tenant, person, date); }
+  listAdjusts(tenant: string, from: string, to: string): any[] { return (this.db.prepare('select json from tna_adjust where tenant=? and date>=? and date<=?').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json)); }
+  getAdmin(t: string, u: string): any | undefined {
+    const r = this.db.prepare('select json from admin where tenant=? and username=?').get(t, u) as any;
+    return r ? JSON.parse(r.json) : undefined;
+  }
+  putAdmin(t: string, u: string, a: unknown) {
+    this.db.prepare('insert or replace into admin(tenant,username,json) values(?,?,?)').run(t, u, JSON.stringify(a));
+  }
+  listAdmins(t: string): any[] {
+    return (this.db.prepare('select json from admin where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+  }
+  countAdmins(t: string): number {
+    return (this.db.prepare('select count(*) c from admin where tenant=?').get(t) as any).c;
+  }
+  putSession(hash: string, t: string, u: string, expires: number) {
+    this.db.prepare('insert into session(hash,tenant,username,expires) values(?,?,?,?)').run(hash, t, u, expires);
+  }
+  getSession(hash: string): { tenant: string; username: string; expires: number } | undefined {
+    return this.db.prepare('select tenant,username,expires from session where hash=?').get(hash) as any;
+  }
+  dropSession(hash: string) { this.db.prepare('delete from session where hash=?').run(hash); }
+  dropSessionsOf(t: string, u: string) { this.db.prepare('delete from session where tenant=? and username=?').run(t, u); }
+  deletePerson(t: string, id: string) {
+    this.db.prepare('delete from credential where tenant=? and person=?').run(t, id);
+    this.db.prepare('delete from person where tenant=? and id=?').run(t, id);
+  }
+  auditLog(t: string, limit = 100) {
+    return this.db.prepare('select at,actor,action,detail from audit where tenant=? order by id desc limit ?').all(t, limit);
+  }
+  saveCredential(c: Credential) { this.put('credential', c.tenantId, c.id, c, c.personId); }
+  credentialsOf(t: string, personId: string): Credential[] {
+    return (this.db.prepare('select json from credential where tenant=? and person=?').all(t, personId) as any[]).map(r => JSON.parse(r.json));
+  }
+  saveDevice(d: Device) { this.put('device', d.tenantId, d.id, d); }
+  listDevices(t: string): Device[] {
+    return (this.db.prepare('select json from device where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+  }
+
+  /** Queue a change for a device. One pending row per (device, person): latest op wins. */
+  enqueue(tenant: string, device: string, op: OutboxOp, person: string) {
+    this.db.prepare(`insert into outbox(tenant,device,op,person) values(?,?,?,?)
+      on conflict(tenant,device,person) do update set op=excluded.op, attempts=0, next_at=0, last_error=null`)
+      .run(tenant, device, op, person);
+  }
+  due(now: number): OutboxRow[] {
+    return (this.db.prepare('select id,tenant as tenantId,device as deviceId,op,person as personId,attempts,next_at as nextAttemptAt,last_error as lastError from outbox where next_at<=? order by id').all(now)) as any;
+  }
+  pending(tenant?: string): number {
+    const r = this.db.prepare(`select count(*) c from outbox ${tenant ? 'where tenant=?' : ''}`).get(...(tenant ? [tenant] : [])) as any;
+    return r.c;
+  }
+  done(id: number) { this.db.prepare('delete from outbox where id=?').run(id); }
+  fail(id: number, err: string, nextAt: number) {
+    this.db.prepare('update outbox set attempts=attempts+1,last_error=?,next_at=? where id=?').run(err, nextAt, id);
+  }
+  outboxRow(id: number) { return this.db.prepare('select * from outbox where id=?').get(id) as any; }
+
+  /** Returns true if the event was new. */
+  saveEvent(tenant: string, e: AccessEvent): boolean {
+    const r = this.db.prepare('insert or ignore into event(tenant,device,dev_event_id,time,json) values(?,?,?,?,?)')
+      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant }));
+    return Number(r.changes) > 0;
+  }
+  eventsBetween(tenant: string, from: string, to: string): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? and time>=? and time<=? order by time asc').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json));
+  }
+  events(tenant: string, limit = 100): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? order by time desc limit ?').all(tenant, limit) as any[]).map(r => JSON.parse(r.json));
+  }
+
+  audit(tenant: string, actor: string, action: string, detail: unknown) {
+    this.db.prepare('insert into audit(tenant,at,actor,action,detail) values(?,?,?,?,?)')
+      .run(tenant, new Date().toISOString(), actor, action, JSON.stringify(detail));
+  }
+}

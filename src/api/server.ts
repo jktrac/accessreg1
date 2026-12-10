@@ -1,0 +1,251 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { AccessService, HttpError } from '../service.ts';
+import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
+import type { AgentHub } from '../agent/hub.ts';
+import type { VisitService } from '../visits.ts';
+import { ReportService, COLUMNS, toCsv } from '../reports.ts';
+import type { TnaService } from '../tna.ts';
+
+export interface ApiOptions {
+  /** bearer token -> tenant id. Tokens are compared in constant time. */
+  tokens?: Record<string, string>;
+  /** Admin accounts with roles, lockout and optional 2FA. */
+  auth?: AuthService;
+  /** Optional hook that lets demo mode add extra routes (e.g. simulate a card swipe). */
+  extra?: (req: IncomingMessage, url: URL, tenantId: string, body: any) => Promise<unknown | undefined>;
+  uiPath?: string;
+  /** Enables /agent/* endpoints and agent management for SaaS site agents. */
+  hub?: AgentHub;
+  /** Visitor and contractor module. */
+  visits?: VisitService;
+  reports?: ReportService;
+  tna?: TnaService;
+  loginsPerMinute?: number;
+}
+
+const MAX_BODY = 1_000_000; // templates/photos are large-ish but never > 1 MB per request here
+
+function readBody(req: IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks: Buffer[] = [];
+    req.on('data', c => { size += c.length; if (size > MAX_BODY) { reject(new HttpError(413, 'body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HttpError(400, 'invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function principalFor(req: IncomingMessage, opts: ApiOptions): Principal {
+  const h = req.headers.authorization ?? '';
+  const raw = h.startsWith('Bearer ') ? h.slice(7) : '';
+  const given = Buffer.from(raw);
+  // static service tokens (API keys for integrations) act as full admins of their tenant
+  for (const [tok, tenant] of Object.entries(opts.tokens ?? {})) {
+    const want = Buffer.from(tok);
+    if (want.length === given.length && timingSafeEqual(want, given)) return { tenant, username: `token:${tenant}`, role: 'admin' };
+  }
+  const p = opts.auth?.authenticate(raw);
+  if (p) return p;
+  throw new HttpError(401, 'unauthorised');
+}
+
+/** Very small in-memory limiter for the login endpoint (per client address). One per server instance. */
+function makeLoginLimiter(maxPerMinute: number) {
+  const attempts = new Map<string, number[]>();
+  return (ip: string, now = Date.now()) => {
+    const recent = (attempts.get(ip) ?? []).filter(t => now - t < 60_000);
+    if (recent.length >= maxPerMinute) throw new HttpError(429, 'too many attempts, try again shortly');
+    recent.push(now); attempts.set(ip, recent);
+  };
+}
+
+export function createApi(svc: AccessService, opts: ApiOptions): Server {
+  const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10);
+  const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
+
+  return createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const send = (code: number, body: unknown, type = 'application/json') => {
+      res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(type === 'application/json' ? JSON.stringify(body) : String(body));
+    };
+    try {
+      const url = new URL(req.url ?? '/', 'http://x');
+      if (req.method === 'GET' && url.pathname === '/') return send(200, page(), 'text/html; charset=utf-8');
+      if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
+      if (url.pathname.startsWith('/agent/') && opts.hub) {
+        const hub = opts.hub;
+        const key = (req.headers.authorization ?? '').startsWith('Bearer ') ? (req.headers.authorization as string).slice(7) : '';
+        const agent = hub.authenticate(key);
+        if (!agent) throw new HttpError(401, 'unauthorised');
+        const body = req.method === 'POST' ? await readBody(req) : {};
+        if (url.pathname === '/agent/hello' && req.method === 'POST') { hub.hello(agent, body); return send(200, { ok: true }); }
+        if (url.pathname === '/agent/poll' && req.method === 'GET') return send(200, await hub.poll(agent));
+        if (url.pathname === '/agent/result' && req.method === 'POST') { hub.result(agent, body); return send(200, { ok: true }); }
+        if (url.pathname === '/agent/events' && req.method === 'POST') {
+          const accepted = hub.acceptEvents(agent, Array.isArray(body.events) ? body.events : []);
+          for (const e of accepted) svc.ingestEvent(agent.tenant, e);
+          return send(200, { accepted: accepted.length });
+        }
+        return send(404, { error: 'not found' });
+      }
+      if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
+
+      const body = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') ? await readBody(req) : {};
+      const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
+      const [a, b, c, d] = parts;
+      const m = req.method;
+
+      if (a === 'login' && m === 'POST') {
+        if (!opts.auth) throw new HttpError(404, 'not found');
+        limitLogin(req.socket.remoteAddress ?? '?');
+        const r = await opts.auth.login(String(body.tenant ?? ''), String(body.username ?? ''), String(body.password ?? ''), body.code);
+        return send(200, r);
+      }
+
+      const me = principalFor(req, opts);
+      const tenant = me.tenant, actor = me.username;
+      const need = (role: Role) => { if (!roleAtLeast(me.role, role)) throw new HttpError(403, 'forbidden'); };
+      need('viewer');
+      if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
+
+      if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role });
+      if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
+      if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me));
+      if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
+      if (a === 'admins' && opts.auth) {
+        need('admin');
+        if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
+        if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor); return send(201, { ok: true }); }
+        if (b && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
+      }
+
+      if (a === 'devices' && b === 'areas' && m === 'GET') return send(200, svc.store.listDevices(tenant).map(d => ({ id: d.id, areaId: d.areaId })));
+      if (a === 'devices' && !b && m === 'GET') return send(200, await svc.deviceStatuses(tenant));
+      if (a === 'devices' && !b && m === 'POST') {
+        need('admin');
+        for (const k of ['name', 'vendor', 'host']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
+        return send(201, svc.addDevice(tenant, body, actor));
+      }
+      if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
+
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant));
+      if (a === 'people' && !b && m === 'POST') {
+        for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
+        const { tenantId: _ignored, idHash: _h, idLast4: _l, ...safe } = body; // tenant comes from the token; ID hashes are set only by the visitor module
+        return send(201, svc.savePerson(tenant, safe, actor));
+      }
+      if (a === 'people' && b && !c && m === 'PATCH') {
+        const cur = svc.store.getPerson(tenant, b);
+        if (!cur) throw new HttpError(404, 'person not found');
+        const { tenantId: _t, id: _i, idHash: _h, idLast4: _l, ...safe } = body;
+        return send(200, svc.savePerson(tenant, { ...cur, ...safe }, actor));
+      }
+      if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {
+        const types = ['card', 'pin', 'fingerprint', 'face', 'iris', 'mobile'];
+        if (!types.includes(body.type) || typeof body.value !== 'string' || !body.value) throw new HttpError(400, 'type and value required');
+        const cred = svc.addCredential(tenant, b, body, actor);
+        return send(201, { id: cred.id, type: cred.type });
+      }
+      if (a === 'people' && b && c === 'credentials' && d && m === 'DELETE') { svc.revokeCredential(tenant, b, d, actor); return send(200, { ok: true }); }
+
+      if (a === 'agents' && opts.hub) {
+        need('admin');
+        if (!b && m === 'GET') return send(200, svc.store.listAgents(tenant).map(x => ({ ...x, online: opts.hub!.isOnline(x.id) })));
+        if (!b && m === 'POST') {
+          if (typeof body.site !== 'string' || !body.site.trim()) throw new HttpError(400, 'site required');
+          try { const r = opts.hub.createAgent(tenant, body.site.trim(), String(body.name ?? body.site)); svc.store.audit(tenant, actor, 'agent.create', { site: body.site }); return send(201, r); }
+          catch (e: any) { throw e.status ? new HttpError(e.status, e.message) : e; }
+        }
+        if (b && m === 'DELETE') { if (!opts.hub.removeAgent(tenant, b)) throw new HttpError(404, 'agent not found'); svc.store.audit(tenant, actor, 'agent.delete', { id: b }); return send(200, { ok: true }); }
+      }
+      if (a === 'tna' && opts.tna) {
+        const tna = opts.tna, q = (k: string) => url.searchParams.get(k) ?? undefined;
+        const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
+        const today = new Date(Date.now() + tna.rules(tenant).tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
+        const from = q('from') ?? new Date(Date.parse(today) - 6 * 86_400_000).toISOString().slice(0, 10), to = q('to') ?? today;
+        const out = (rows: any[]) => {
+          if (q('format') !== 'csv') return send(200, { rows });
+          svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="tna-${b}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+          return res.end(toCsv(rows, Object.keys(rows[0] ?? { info: '' }).map(k => ({ key: k, label: k })) as any));
+        };
+        if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
+        if (b === 'shifts' && !c && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, wrap(() => tna.saveShift(tenant, safe, actor))); }
+        if (b === 'shifts' && c && m === 'DELETE') { need('admin'); wrap(() => tna.deleteShift(tenant, c, actor)); return send(200, { ok: true }); }
+        if (b === 'rules' && m === 'GET') return send(200, tna.rules(tenant));
+        if (b === 'rules' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.setRules(tenant, body, actor))); }
+        if (b === 'timesheet' && m === 'GET') return out(wrap(() => tna.timesheet(tenant, from, to, q('personId'))));
+        if (b === 'summary' && m === 'GET') return out(wrap(() => tna.summary(tenant, from, to, q('personId'))));
+        if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to)));
+        if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
+        if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
+        if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
+      }
+      if (a === 'reports' && b && opts.reports && m === 'GET') {
+        const rp = opts.reports, q = (k: string) => url.searchParams.get(k) ?? undefined, days = Math.min(Math.max(Number(q('days') ?? 30), 1), 365);
+        let rows: any[], cols: readonly (readonly [string, string])[], truncated = false;
+        const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
+        if (b === 'transactions') { const r = wrap(() => rp.transactions(tenant, { from: q('from'), to: q('to'), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'), type: q('type') })); rows = r.rows; truncated = r.truncated; cols = COLUMNS.transactions; }
+        else if (b === 'onsite') { rows = rp.onSite(tenant); cols = COLUMNS.onsite; }
+        else if (b === 'headcount') { rows = rp.headcount(tenant); cols = COLUMNS.headcount; }
+        else if (b === 'muster') { rows = rp.muster(tenant); cols = COLUMNS.muster; }
+        else if (b === 'expiry') { rows = rp.upcomingExpiry(tenant, days); cols = COLUMNS.expiry; }
+        else if (b === 'inactivity') { rows = rp.inactivity(tenant, days); cols = COLUMNS.inactivity; }
+        else if (b === 'devices') { rows = wrap(() => rp.deviceSuccess(tenant, q('from'), q('to'))); cols = COLUMNS.devices; }
+        else return send(404, { error: 'unknown report' });
+        if (q('format') === 'csv') {
+          svc.store.audit(tenant, actor, 'report.export', { report: b, rows: rows.length }); // exports contain personal data: keep a record
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${b}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+          return res.end(toCsv(rows, cols.map(([key, label]) => ({ key, label })) as any));
+        }
+        return send(200, { rows, truncated });
+      }
+      if (opts.visits) {
+        const vs = opts.visits;
+        const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
+        if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined));
+        if (a === 'visits' && !b && m === 'POST') { const r = wrap(() => vs.invite(tenant, body, actor)); return send(201, r); }
+        if (a === 'visits' && b === 'verify' && m === 'POST') {
+          const r = vs.verifyPass(String(body.token ?? ''));
+          if (r.valid && r.tenant !== tenant) return send(200, { valid: false, reason: 'unknown visit' }); // another tenant's pass
+          return send(200, { valid: r.valid, reason: r.reason, status: r.visit?.status, visitorName: r.valid ? r.visit?.visitorName : undefined, hostName: r.valid ? r.visit?.hostName : undefined });
+        }
+        if (a === 'visits' && b && c === 'checkin' && m === 'POST') return send(200, wrap(() => vs.checkIn(tenant, b, { cardNumber: body.cardNumber }, actor)));
+        if (a === 'visits' && b && c === 'checkout' && m === 'POST') return send(200, wrap(() => vs.checkOut(tenant, b, actor)));
+        if (a === 'visits' && b && c === 'cancel' && m === 'POST') return send(200, wrap(() => vs.cancel(tenant, b, actor)));
+        if (a === 'visits' && b === 'purge' && m === 'POST') { need('admin'); return send(200, { purged: wrap(() => vs.purge(tenant, Number(body.olderThanDays), actor)) }); }
+        if (a === 'blacklist' && !b && m === 'GET') return send(200, svc.store.listBlacklist(tenant));
+        if (a === 'blacklist' && !b && m === 'POST') { need('admin'); return send(201, wrap(() => vs.addBlacklist(tenant, String(body.idNumber ?? ''), String(body.reason ?? ''), actor))); }
+        if (a === 'blacklist' && b && m === 'DELETE') { need('admin'); wrap(() => vs.removeBlacklist(tenant, b, actor)); return send(200, { ok: true }); }
+        if (a === 'notifications' && m === 'GET') return send(200, svc.store.listNotifications(tenant));
+        if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)));
+        if (a === 'settings' && b === 'visitor-group' && m === 'GET') return send(200, { groupId: vs.getVisitorGroup(tenant) ?? null });
+        if (a === 'settings' && b === 'visitor-group' && m === 'POST') { need('admin'); wrap(() => vs.setVisitorGroup(tenant, String(body.groupId ?? ''), actor)); return send(200, { ok: true }); }
+      }
+      if (a === 'schedules' && !b && m === 'GET') return send(200, svc.store.listSchedules(tenant));
+      if (a === 'schedules' && !b && m === 'POST') { need('admin'); return send(201, svc.saveSchedule(tenant, body, actor)); }
+      if (a === 'schedules' && b && m === 'DELETE') { need('admin'); svc.deleteSchedule(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'groups' && !b && m === 'GET') return send(200, svc.store.listGroups(tenant));
+      if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
+      if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); return send(200, svc.updateDevice(tenant, b, body, actor)); }
+      if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce()), pending: svc.store.pending(tenant) });
+      if (a === 'sync' && b === 'status' && m === 'GET') return send(200, { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.slice(-50) });
+      if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));
+      if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }
+
+      if (opts.extra) { const r = await opts.extra(req, url, tenant, body); if (r !== undefined) return send(200, r); }
+      return send(404, { error: 'not found' });
+    } catch (e: any) {
+      if (e instanceof HttpError) return send(e.status, { error: e.message });
+      console.error(e); // details stay in the server log, not the response
+      return send(500, { error: 'internal error' });
+    }
+  });
+}

@@ -1,0 +1,120 @@
+// Vendor-neutral domain model. The core never imports a vendor SDK.
+
+export type CredentialType = 'card' | 'pin' | 'fingerprint' | 'face' | 'iris' | 'mobile' | 'qr';
+export type PersonKind = 'employee' | 'contractor' | 'visitor';
+export type PersonStatus = 'active' | 'suspended' | 'inactive' | 'blacklist';
+
+export interface Person {
+  id: string;
+  tenantId: string;
+  employeeNo?: string;
+  kind: PersonKind;
+  firstName: string;
+  lastName: string;
+  status: PersonStatus;
+  activeFrom?: string; // ISO
+  expiresAt?: string; // ISO
+  accessGroupIds: string[];
+  antiPassback?: boolean;
+  email?: string;
+  phone?: string;
+  company?: string;
+  /** Visitors/contractors: only a keyed hash (for blacklist matching) and the last 4 characters are kept, never the full ID number. */
+  idHash?: string;
+  idLast4?: string;
+  permits?: { type: string; expiresAt: string }[];
+  /** Set once the expiry sweep has re-pushed this person after their expiry date passed. */
+  expiryHandled?: boolean;
+  /** Time & attendance link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
+  tna?: boolean;
+  shiftId?: string;
+}
+
+export interface Credential {
+  id: string;
+  tenantId: string;
+  personId: string;
+  type: CredentialType;
+  /** card number / PIN hash-or-value / base64 biometric template */
+  value: string;
+  /** vendor/format tag for templates, e.g. "union-fir", "iso19794-2" */
+  format?: string;
+  validFrom?: string;
+  validTo?: string;
+  revokedAt?: string;
+}
+
+export interface TimeWindow { days: number[]; start: string; end: string } // days 0=Sun, "HH:MM"
+export interface Schedule { id: string; tenantId: string; name: string; windows: TimeWindow[]; holidays?: string[] }
+export interface AccessGroup { id: string; tenantId: string; name: string; scheduleId?: string; areaIds: string[] }
+
+export interface Device {
+  id: string;
+  tenantId: string;
+  name: string;
+  vendor: string; // selects the driver
+  model?: string;
+  host: string;
+  port?: number;
+  siteId?: string;
+  areaId?: string;
+  /** Which way this reader faces. Used for on-site lists, muster and attendance. 'both' readers cannot tell in from out. */
+  direction?: 'in' | 'out' | 'both';
+  options?: Record<string, unknown>;
+}
+
+/** What the core pushes to a device (already resolved from person + credentials + groups). */
+export interface DeviceUser {
+  userId: string;
+  name: string;
+  cards: string[];
+  qr?: string[];
+  pin?: string;
+  templates: { type: 'fingerprint' | 'face' | 'iris'; format?: string; data: string }[];
+  validFrom?: string;
+  validTo?: string;
+  accessGroupIds: string[];
+  blocked: boolean;
+}
+
+export interface DeviceInfo {
+  firmware?: string;
+  serial?: string;
+  userCount?: number;
+  userCapacity?: number;
+  logCount?: number;
+  logCapacity?: number;
+}
+
+export type EventType =
+  | 'access_granted' | 'access_denied' | 'door_opened' | 'door_forced'
+  | 'door_held_open' | 'tamper' | 'power_fail' | 'duress' | 'device_online' | 'device_offline';
+
+/** Normalised event: every driver translates its own log format into this. */
+export interface AccessEvent {
+  tenantId?: string;
+  /** Area and direction of the reader when the event happened (snapshot, so later device changes do not rewrite history). */
+  areaId?: string;
+  direction?: 'in' | 'out' | 'both';
+  deviceId: string;
+  deviceEventId: string; // unique per device, for de-duplication
+  time: string; // ISO
+  type: EventType;
+  userId?: string;
+  credentialType?: CredentialType;
+  reason?: string;
+  raw?: unknown;
+}
+
+export interface Capabilities {
+  credentials: CredentialType[];
+  maxUsers?: number;
+  maxCardsPerUser: number;
+  accessGroups: boolean;
+  schedules: boolean;
+  antiPassback: boolean;
+  remoteDoorOpen: boolean;
+  realtimeEvents: boolean;
+  logPull: boolean;
+  userValidity: boolean;
+}

@@ -1,0 +1,99 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../src/store.ts';
+import { AccessService, HttpError } from '../src/service.ts';
+import { isOpen, validateSchedule } from '../src/schedule.ts';
+import { DriverRegistry } from '../src/drivers/driver.ts';
+import { LocalDriverHost } from '../src/drivers/host.ts';
+import { SimulatorDriver } from '../src/drivers/simulator.ts';
+import type { Schedule } from '../src/types.ts';
+
+const T = 't';
+const weekdays: Schedule = { id: 's', tenantId: T, name: 'Office', windows: [{ days: [1, 2, 3, 4, 5], start: '08:00', end: '17:00' }], holidays: ['2026-12-25'] };
+const night: Schedule = { id: 'n', tenantId: T, name: 'Night', windows: [{ days: [5], start: '22:00', end: '06:00' }] };
+// 2026-11-02 is a Monday. SAST = UTC+2.
+const at = (iso: string) => new Date(iso);
+
+test('isOpen: weekday hours in site time, weekends closed, holidays closed', () => {
+  assert.equal(isOpen(weekdays, at('2026-11-02T06:30:00Z'), 120), true);   // Mon 08:30 local
+  assert.equal(isOpen(weekdays, at('2026-11-02T05:30:00Z'), 120), false);  // Mon 07:30 local
+  assert.equal(isOpen(weekdays, at('2026-11-02T15:00:00Z'), 120), false);  // Mon 17:00 local (end exclusive)
+  assert.equal(isOpen(weekdays, at('2026-11-07T08:00:00Z'), 120), false);  // Saturday
+  assert.equal(isOpen(weekdays, at('2026-12-25T08:00:00Z'), 120), false);  // holiday (Friday)
+  assert.equal(isOpen(undefined, at('2026-11-08T03:00:00Z'), 120), true);  // no schedule = always
+});
+
+test('isOpen: windows crossing midnight belong to the day they start', () => {
+  assert.equal(isOpen(night, at('2026-11-06T20:30:00Z'), 120), true);   // Fri 22:30 local
+  assert.equal(isOpen(night, at('2026-11-07T02:00:00Z'), 120), true);   // Sat 04:00 local (Friday's window)
+  assert.equal(isOpen(night, at('2026-11-07T04:30:00Z'), 120), false);  // Sat 06:30 local
+  assert.equal(isOpen(night, at('2026-11-14T02:00:00Z'), 120), true);   // following Sat 04:00
+  assert.equal(isOpen(night, at('2026-11-13T02:00:00Z'), 120), false);  // Fri 04:00: Thursday has no night window
+  assert.equal(isOpen(night, at('2026-11-05T20:30:00Z'), 120), false);  // Thu 22:30: not a night-window day
+});
+
+test('validateSchedule rejects bad input', () => {
+  assert.ok(validateSchedule({ name: '', windows: [] }));
+  assert.ok(validateSchedule({ name: 'x', windows: [{ days: [7], start: '08:00', end: '09:00' }] }));
+  assert.ok(validateSchedule({ name: 'x', windows: [{ days: [1], start: '8:00', end: '09:00' }] }));
+  assert.ok(validateSchedule({ name: 'x', windows: [], holidays: ['25/12/2026'] }));
+  assert.equal(validateSchedule({ name: 'x', windows: [{ days: [1], start: '08:00', end: '09:00' }] }), undefined);
+});
+
+function setup(simOpts: ConstructorParameters<typeof SimulatorDriver>[0] = {}) {
+  const store = new Store();
+  const sims: Record<string, SimulatorDriver> = {};
+  const host = { async driverFor(d: { id: string }) { const s = (sims[d.id] ??= new SimulatorDriver(simOpts)); if (!s.isConnected()) await s.connect(d as any); return s; } };
+  const svc = new AccessService(store, host as any, [1]);
+  return { store, svc, sims };
+}
+
+test('end to end: card works in hours, is refused outside them, area mapping removes people from other doors', async () => {
+  const { svc, sims } = setup({ tzOffsetMinutes: 120 });
+  const office = svc.saveSchedule(T, { name: 'Office', windows: weekdays.windows });
+  const grp = svc.saveGroup(T, { name: 'Office staff', areaIds: ['office'], scheduleId: office.id });
+  svc.addDevice(T, { id: 'door1', name: 'Office door', vendor: 'simulator', host: 'h', areaId: 'office' });
+  svc.addDevice(T, { id: 'lab', name: 'Lab door', vendor: 'simulator', host: 'h', areaId: 'lab' });
+  const p = svc.savePerson(T, { firstName: 'A', lastName: 'B', accessGroupIds: [grp.id] });
+  svc.addCredential(T, p.id, { type: 'card', value: '777' });
+  await svc.engine.runOnce(0);
+  const d = sims.door1, lab = sims.lab;
+  assert.ok(d.users.has(p.id)); assert.ok(!lab.users.has(p.id));          // area mapping
+  assert.equal(d.groups.length, 1); assert.equal(d.schedules.length, 1);   // config pushed
+  const seen: string[] = []; d.onEvent(e => seen.push(e.type + ':' + (e.reason ?? '')));
+  d.presentCard('777', '2026-11-02T06:30:00Z');   // Mon 08:30 local
+  d.presentCard('777', '2026-11-02T20:00:00Z');   // Mon 22:00 local
+  d.presentCard('777', '2026-11-07T08:00:00Z');   // Saturday
+  assert.deepEqual(seen, ['access_granted:', 'access_denied:outside schedule or group', 'access_denied:outside schedule or group']);
+});
+
+test('removing a group from a person revokes them on the device; deleting a group cleans up people', async () => {
+  const { svc, sims } = setup();
+  const g = svc.saveGroup(T, { name: 'G', areaIds: ['a'] });
+  svc.addDevice(T, { id: 'd', name: 'D', vendor: 'simulator', host: 'h', areaId: 'a' });
+  const p = svc.savePerson(T, { firstName: 'A', lastName: 'B', accessGroupIds: [g.id] });
+  await svc.engine.runOnce(0);
+  assert.ok(sims.d.users.has(p.id));
+  svc.deleteGroup(T, g.id);
+  assert.deepEqual(svc.store.getPerson(T, p.id)!.accessGroupIds, []);
+  await svc.engine.runOnce(0);
+  assert.ok(!sims.d.users.has(p.id));
+});
+
+test('referential checks: unknown group/schedule rejected; schedule in use cannot be deleted', () => {
+  const { svc } = setup();
+  assert.throws(() => svc.savePerson(T, { firstName: 'A', lastName: 'B', accessGroupIds: ['nope'] }), HttpError);
+  assert.throws(() => svc.saveGroup(T, { name: 'G', scheduleId: 'nope' }), HttpError);
+  const s = svc.saveSchedule(T, { name: 'S', windows: [] });
+  svc.saveGroup(T, { name: 'G', scheduleId: s.id });
+  assert.throws(() => svc.deleteSchedule(T, s.id), /used by access group/);
+});
+
+test('a device that cannot enforce schedules produces a warning instead of silently ignoring them', async () => {
+  const { svc } = setup({ noSchedules: true });
+  const s = svc.saveSchedule(T, { name: 'S', windows: [{ days: [1], start: '08:00', end: '09:00' }] });
+  svc.saveGroup(T, { name: 'G', scheduleId: s.id });
+  svc.addDevice(T, { id: 'x', name: 'X', vendor: 'simulator', host: 'h' });
+  await svc.engine.runOnce(0);
+  assert.ok(svc.engine.warnings.some(w => w.message.includes('cannot enforce schedules')));
+});

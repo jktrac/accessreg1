@@ -1,0 +1,159 @@
+import { randomBytes, createHash, scrypt, timingSafeEqual, createHmac } from 'node:crypto';
+import { promisify } from 'node:util';
+import { Store } from './store.ts';
+import { HttpError } from './service.ts';
+
+const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+
+export type Role = 'viewer' | 'operator' | 'admin';
+const RANK: Record<Role, number> = { viewer: 1, operator: 2, admin: 3 };
+export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
+
+export interface AdminRecord {
+  username: string; role: Role; hash: string; salt: string;
+  failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; createdAt: string;
+}
+export interface Principal { tenant: string; username: string; role: Role }
+
+export interface AuthPolicy {
+  minLength: number; maxFailures: number; lockoutMs: number; sessionMs: number; requireTotpForAdmins: boolean;
+}
+export const DEFAULT_POLICY: AuthPolicy = {
+  minLength: 12, maxFailures: 5, lockoutMs: 15 * 60_000, sessionMs: 8 * 3_600_000, requireTotpForAdmins: false,
+};
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function b32encode(buf: Buffer) {
+  let bits = '', out = '';
+  for (const b of buf) bits += b.toString(2).padStart(8, '0');
+  for (let i = 0; i < bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return out;
+}
+function b32decode(s: string) {
+  let bits = '';
+  for (const ch of s.replace(/=+$/, '')) bits += B32.indexOf(ch).toString(2).padStart(5, '0');
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+/** RFC 6238 TOTP (SHA-1, 6 digits, 30 s). Accepts the previous and next step for clock drift. */
+export function totp(secretB32: string, atMs = Date.now()): string[] {
+  const key = b32decode(secretB32);
+  return [-1, 0, 1].map(d => {
+    const counter = Math.floor(atMs / 30_000) + d;
+    const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(counter));
+    const h = createHmac('sha1', key).update(msg).digest();
+    const o = h[h.length - 1] & 0xf;
+    const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+    return String(n % 1_000_000).padStart(6, '0');
+  });
+}
+
+export function checkPasswordPolicy(pw: string, username: string, p: AuthPolicy) {
+  if (pw.length < p.minLength) throw new HttpError(400, `password must be at least ${p.minLength} characters`);
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(r => r.test(pw)).length;
+  if (classes < 3) throw new HttpError(400, 'password needs at least 3 of: lowercase, uppercase, digit, symbol');
+  if (pw.toLowerCase().includes(username.toLowerCase())) throw new HttpError(400, 'password must not contain the username');
+}
+
+export class AuthService {
+  private store: Store;
+  policy: AuthPolicy;
+  constructor(store: Store, policy: Partial<AuthPolicy> = {}) { this.store = store; this.policy = { ...DEFAULT_POLICY, ...policy }; }
+
+  private async hashPw(pw: string, salt: Buffer) { return (await scryptAsync(pw, salt, 64)).toString('hex'); }
+
+  async createAdmin(tenant: string, username: string, password: string, role: Role, actor = 'system') {
+    if (!/^[A-Za-z0-9._@-]{3,64}$/.test(username)) throw new HttpError(400, 'username must be 3-64 chars: letters, digits . _ @ -');
+    if (!RANK[role]) throw new HttpError(400, 'invalid role');
+    if (this.store.getAdmin(tenant, username)) throw new HttpError(409, 'username already exists');
+    checkPasswordPolicy(password, username, this.policy);
+    const salt = randomBytes(16);
+    const rec: AdminRecord = { username, role, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
+    this.store.putAdmin(tenant, username, rec);
+    this.store.audit(tenant, actor, 'admin.create', { username, role });
+  }
+
+  async login(tenant: string, username: string, password: string, code?: string, now = Date.now()): Promise<{ token: string; role: Role; expiresAt: number }> {
+    const generic = new HttpError(401, 'invalid credentials');
+    const rec = this.store.getAdmin(tenant, username) as AdminRecord | undefined;
+    // always do the hash work so timing does not reveal whether the user exists
+    const salt = rec ? Buffer.from(rec.salt, 'hex') : Buffer.alloc(16);
+    const got = Buffer.from(await this.hashPw(String(password ?? ''), salt), 'hex');
+    if (!rec) throw generic;
+    if (rec.lockedUntil > now) { this.store.audit(tenant, username, 'login.locked', {}); throw new HttpError(429, 'account temporarily locked'); }
+    const ok = timingSafeEqual(got, Buffer.from(rec.hash, 'hex'));
+    let totpOk = true;
+    if (ok && rec.totpEnabled) totpOk = !!code && totp(rec.totpSecret!, now).includes(String(code));
+    if (!ok || !totpOk) {
+      rec.failed += 1;
+      if (rec.failed >= this.policy.maxFailures) { rec.lockedUntil = now + this.policy.lockoutMs; rec.failed = 0; this.store.audit(tenant, username, 'login.lockout', {}); }
+      this.store.putAdmin(tenant, username, rec);
+      this.store.audit(tenant, username, 'login.fail', { reason: ok ? 'bad code' : 'bad password' });
+      throw generic;
+    }
+    if (this.policy.requireTotpForAdmins && rec.role === 'admin' && !rec.totpEnabled) {
+      // allowed to sign in so they can enrol, but flagged in the audit trail
+      this.store.audit(tenant, username, 'login.2fa_not_enrolled', {});
+    }
+    rec.failed = 0; rec.lockedUntil = 0; this.store.putAdmin(tenant, username, rec);
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = now + this.policy.sessionMs;
+    this.store.putSession(sha(token), tenant, username, expiresAt); // only the hash is stored
+    this.store.audit(tenant, username, 'login.ok', {});
+    return { token, role: rec.role, expiresAt };
+  }
+
+  authenticate(token: string, now = Date.now()): Principal | undefined {
+    if (!token) return undefined;
+    const s = this.store.getSession(sha(token));
+    if (!s) return undefined;
+    if (s.expires < now) { this.store.dropSession(sha(token)); return undefined; }
+    const rec = this.store.getAdmin(s.tenant, s.username) as AdminRecord | undefined;
+    if (!rec) return undefined;
+    return { tenant: s.tenant, username: s.username, role: rec.role };
+  }
+
+  logout(token: string) { this.store.dropSession(sha(token)); }
+
+  listAdmins(tenant: string) {
+    return (this.store.listAdmins(tenant) as AdminRecord[]).map(a => ({ username: a.username, role: a.role, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt }));
+  }
+
+  async changePassword(p: Principal, oldPw: string, newPw: string) {
+    const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
+    const got = Buffer.from(await this.hashPw(oldPw, Buffer.from(rec.salt, 'hex')), 'hex');
+    if (!timingSafeEqual(got, Buffer.from(rec.hash, 'hex'))) throw new HttpError(403, 'current password is wrong');
+    checkPasswordPolicy(newPw, p.username, this.policy);
+    const salt = randomBytes(16);
+    rec.salt = salt.toString('hex'); rec.hash = await this.hashPw(newPw, salt);
+    this.store.putAdmin(p.tenant, p.username, rec);
+    this.store.dropSessionsOf(p.tenant, p.username); // force re-login everywhere
+    this.store.audit(p.tenant, p.username, 'password.change', {});
+  }
+
+  removeAdmin(p: Principal, username: string) {
+    if (username === p.username) throw new HttpError(409, 'you cannot delete your own account');
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined;
+    if (!rec) throw new HttpError(404, 'admin not found');
+    this.store.db.prepare('delete from admin where tenant=? and username=?').run(p.tenant, username);
+    this.store.dropSessionsOf(p.tenant, username);
+    this.store.audit(p.tenant, p.username, 'admin.delete', { username });
+  }
+
+  /** Step 1 of 2FA: returns a secret to add to an authenticator app. Not active until confirmed. */
+  beginTotp(p: Principal) {
+    const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
+    rec.totpSecret = b32encode(randomBytes(20)); rec.totpEnabled = false;
+    this.store.putAdmin(p.tenant, p.username, rec);
+    return { secret: rec.totpSecret, otpauth: `otpauth://totp/AccessControl:${encodeURIComponent(p.username)}?secret=${rec.totpSecret}&issuer=AccessControl` };
+  }
+  confirmTotp(p: Principal, code: string) {
+    const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
+    if (!rec.totpSecret || !totp(rec.totpSecret).includes(String(code))) throw new HttpError(400, 'code did not match');
+    rec.totpEnabled = true; this.store.putAdmin(p.tenant, p.username, rec);
+    this.store.audit(p.tenant, p.username, '2fa.enabled', {});
+  }
+}

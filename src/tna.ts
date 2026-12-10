@@ -1,0 +1,216 @@
+import { randomUUID } from 'node:crypto';
+import type { AccessEvent, Person } from './types.ts';
+import type { AccessService } from './service.ts';
+import { HttpError } from './service.ts';
+
+export interface Shift { id: string; tenantId: string; name: string; start: string; end: string; breakMinutes: number; graceLateMinutes: number; graceEarlyMinutes: number; days: number[] }
+export interface TnaRules {
+  /** Site clock as a fixed offset from UTC in minutes (SAST = 120). Daylight-saving regions are not supported. */
+  tzOffsetMinutes: number;
+  /** Overtime shorter than this is ignored. */
+  minOvertimeMinutes: number;
+  /** Overtime is rounded DOWN to a multiple of this (0 = no rounding). */
+  overtimeRoundMinutes: number;
+  overtimeRate: number; sundayRate: number; holidayRate: number;
+  holidays: string[]; // YYYY-MM-DD
+}
+// Typical South African practice (overtime 1.5x; Sunday and public holiday 2x for people who do not ordinarily work them).
+// These are defaults only: confirm against your policies, agreements and the BCEA before paying anyone on them.
+export const DEFAULT_RULES: TnaRules = { tzOffsetMinutes: 120, minOvertimeMinutes: 15, overtimeRoundMinutes: 0, overtimeRate: 1.5, sundayRate: 2, holidayRate: 2, holidays: [] };
+
+export type DayStatus = 'present' | 'absent' | 'rest' | 'worked_rest' | 'incomplete' | 'future';
+export interface DayRow {
+  personId: string; name: string; employeeNo: string; date: string; dayType: 'weekday' | 'sunday' | 'holiday' | 'rest'; shift: string;
+  scheduledMin: number; firstIn?: string; lastOut?: string; workedMin: number;
+  normalMin: number; overtimeMin: number; sundayMin: number; holidayMin: number; lateMin: number; earlyMin: number;
+  status: DayStatus; edited: boolean; note?: string;
+}
+export interface Adjustment { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string; by: string; at: string }
+
+const DAY = 86_400_000, MIN = 60_000;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
+const hm = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+const ymd = (ms: number, off: number) => new Date(ms + off * MIN).toISOString().slice(0, 10);
+const dow = (date: string) => new Date(date + 'T00:00:00Z').getUTCDay();
+const addDays = (date: string, n: number) => new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+const localToMs = (date: string, minutes: number, off: number) => Date.parse(date + 'T00:00:00Z') + minutes * MIN - off * MIN;
+export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
+
+export class TnaService {
+  private svc: AccessService;
+  constructor(svc: AccessService) { this.svc = svc; }
+  private get store() { return this.svc.store; }
+
+  // ---- configuration
+  rules(tenant: string): TnaRules {
+    const raw = this.store.getSetting(tenant, 'tna.rules');
+    return { ...DEFAULT_RULES, ...(raw ? JSON.parse(raw) : {}) };
+  }
+  setRules(tenant: string, input: Partial<TnaRules>, actor = 'system'): TnaRules {
+    const r = { ...this.rules(tenant), ...input };
+    if (!Number.isInteger(r.tzOffsetMinutes) || Math.abs(r.tzOffsetMinutes) > 14 * 60) throw new HttpError(400, 'tzOffsetMinutes must be a whole number of minutes between -840 and 840');
+    for (const k of ['minOvertimeMinutes', 'overtimeRoundMinutes'] as const) if (!Number.isInteger(r[k]) || r[k] < 0 || r[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
+    for (const k of ['overtimeRate', 'sundayRate', 'holidayRate'] as const) if (typeof r[k] !== 'number' || r[k] < 1 || r[k] > 5) throw new HttpError(400, `${k} must be between 1 and 5`);
+    if (!Array.isArray(r.holidays) || !r.holidays.every(h => typeof h === 'string' && DATE.test(h))) throw new HttpError(400, 'holidays must be YYYY-MM-DD dates');
+    r.holidays = [...new Set(r.holidays)].sort();
+    this.store.setSetting(tenant, 'tna.rules', JSON.stringify(r));
+    this.store.audit(tenant, actor, 'tna.rules', r);
+    return r;
+  }
+  saveShift(tenant: string, input: Partial<Shift> & { name: string }, actor = 'system'): Shift {
+    if (typeof input.name !== 'string' || !input.name.trim()) throw new HttpError(400, 'name required');
+    if (!HHMM.test(String(input.start)) || !HHMM.test(String(input.end))) throw new HttpError(400, 'start and end must be HH:MM');
+    if (input.start === input.end) throw new HttpError(400, 'a shift cannot start and end at the same time');
+    const s: Shift = { breakMinutes: 0, graceLateMinutes: 0, graceEarlyMinutes: 0, days: [1, 2, 3, 4, 5], ...input, id: input.id ?? randomUUID(), tenantId: tenant } as Shift;
+    if (!Array.isArray(s.days) || !s.days.length || !s.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6)) throw new HttpError(400, 'days must be 0 (Sunday) to 6');
+    for (const k of ['breakMinutes', 'graceLateMinutes', 'graceEarlyMinutes'] as const) if (!Number.isInteger(s[k]) || s[k] < 0 || s[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
+    const len = (hm(s.end) - hm(s.start) + 1440) % 1440;
+    if (s.breakMinutes >= len) throw new HttpError(400, 'break is longer than the shift');
+    this.store.saveShift(tenant, s);
+    this.store.audit(tenant, actor, 'tna.shift.save', { id: s.id, name: s.name });
+    return s;
+  }
+  deleteShift(tenant: string, id: string, actor = 'system') {
+    const user = this.store.listPeople(tenant).find(p => p.shiftId === id);
+    if (user) throw new HttpError(409, `shift is assigned to ${user.firstName} ${user.lastName}`);
+    this.store.deleteShift(tenant, id); this.store.audit(tenant, actor, 'tna.shift.delete', { id });
+  }
+  shifts(tenant: string): Shift[] { return this.store.listShifts(tenant); }
+
+  adjust(tenant: string, a: { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string }, actor: string, now = Date.now()): Adjustment {
+    const p = this.store.getPerson(tenant, a.personId);
+    if (!p) throw new HttpError(404, 'person not found');
+    if (!DATE.test(String(a.date))) throw new HttpError(400, 'date must be YYYY-MM-DD');
+    if (!a.note || !String(a.note).trim()) throw new HttpError(400, 'a note explaining the change is required');
+    for (const k of ['firstIn', 'lastOut'] as const) if (a[k] !== undefined && Number.isNaN(Date.parse(a[k]!))) throw new HttpError(400, `${k} must be an ISO time`);
+    if (a.firstIn && a.lastOut && Date.parse(a.lastOut) <= Date.parse(a.firstIn)) throw new HttpError(400, 'lastOut must be after firstIn');
+    if (a.firstIn && Date.parse(a.firstIn) > now + DAY) throw new HttpError(400, 'times in the future are not allowed');
+    const rec: Adjustment = { personId: a.personId, date: a.date, firstIn: a.firstIn, lastOut: a.lastOut, absent: a.absent, note: String(a.note).slice(0, 300), by: actor, at: new Date(now).toISOString() };
+    this.store.saveAdjust(tenant, a.personId, a.date, rec);
+    this.store.audit(tenant, actor, 'tna.adjust', { personId: a.personId, date: a.date, note: rec.note });
+    return rec;
+  }
+  removeAdjustment(tenant: string, personId: string, date: string, actor: string) {
+    this.store.deleteAdjust(tenant, personId, date); this.store.audit(tenant, actor, 'tna.adjust.remove', { personId, date });
+  }
+
+  // ---- computation
+  /** Daily timesheet rows for everyone linked to T&A (or one person) between two local dates, inclusive. */
+  timesheet(tenant: string, from: string, to: string, personId?: string, now = Date.now()): DayRow[] {
+    if (!DATE.test(from) || !DATE.test(to)) throw new HttpError(400, 'from and to must be YYYY-MM-DD');
+    if (to < from) throw new HttpError(400, 'to is before from');
+    if ((Date.parse(to) - Date.parse(from)) / DAY > 62) throw new HttpError(400, 'a timesheet period is limited to 63 days');
+    const rules = this.rules(tenant), off = rules.tzOffsetMinutes;
+    const shifts = new Map(this.shifts(tenant).map(s => [s.id, s]));
+    const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (!personId || p.id === personId));
+    const adjusts = new Map<string, Adjustment>(this.store.listAdjusts(tenant, from, to).map((a: Adjustment) => [a.personId + '|' + a.date, a]));
+    const events = this.store.eventsBetween(tenant, new Date(localToMs(addDays(from, -1), 0, off)).toISOString(), new Date(localToMs(addDays(to, 2), 0, off)).toISOString())
+      .filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out' || e.direction === 'both'));
+    const byPerson = new Map<string, AccessEvent[]>();
+    for (const e of events) { const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l); }
+    const today = ymd(now, off), rows: DayRow[] = [];
+    for (const p of people) {
+      const shift = p.shiftId ? shifts.get(p.shiftId) : undefined;
+      const overnight = !!shift && hm(shift.end) <= hm(shift.start);
+      const perDay = new Map<string, AccessEvent[]>();
+      for (const e of byPerson.get(p.id) ?? []) {
+        const local = Date.parse(e.time) + off * MIN, minutes = Math.floor((local % DAY + DAY) % DAY / MIN);
+        let d = new Date(local).toISOString().slice(0, 10);
+        if (overnight && minutes < 12 * 60) d = addDays(d, -1); // early-morning punches belong to the shift that started the evening before
+        const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
+      }
+      for (let d = from; d <= to; d = addDays(d, 1)) rows.push(this.day(p, shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today));
+    }
+    return rows;
+  }
+
+  private day(p: Person, shift: Shift | undefined, date: string, evs: AccessEvent[], adj: Adjustment | undefined, rules: TnaRules, today: string): DayRow {
+    const off = rules.tzOffsetMinutes, w = dow(date), holiday = rules.holidays.includes(date);
+    const working = !!shift && shift.days.includes(w);
+    const dayType: DayRow['dayType'] = holiday ? 'holiday' : working ? 'weekday' : w === 0 ? 'sunday' : 'rest';
+    const scheduledMin = working && !holiday && shift ? ((hm(shift.end) - hm(shift.start) + 1440) % 1440) - shift.breakMinutes : 0;
+    const row: DayRow = { personId: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', date, dayType, shift: shift?.name ?? '(no shift)', scheduledMin,
+      workedMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, lateMin: 0, earlyMin: 0, status: 'rest', edited: !!adj, note: adj?.note };
+
+    let ins = evs.filter(e => e.direction === 'in').map(e => Date.parse(e.time)).sort((a, b) => a - b);
+    let outs = evs.filter(e => e.direction === 'out').map(e => Date.parse(e.time)).sort((a, b) => a - b);
+    if (!ins.length && !outs.length) { // single reader that cannot tell in from out: alternate in, out, in, out
+      const both = evs.filter(e => e.direction === 'both').map(e => Date.parse(e.time)).sort((a, b) => a - b);
+      ins = both.filter((_, i) => i % 2 === 0); outs = both.filter((_, i) => i % 2 === 1);
+    }
+    let first: number | undefined = ins[0], last: number | undefined = outs.length ? outs[outs.length - 1] : undefined;
+    if (first !== undefined && last !== undefined && last <= first) last = undefined;
+    if (adj?.firstIn) first = Date.parse(adj.firstIn);
+    if (adj?.lastOut) last = Date.parse(adj.lastOut);
+    if (adj?.absent) { first = undefined; last = undefined; }
+    const touched = evs.length > 0 || !!adj?.firstIn || !!adj?.lastOut;
+    if (first !== undefined) row.firstIn = new Date(first).toISOString();
+    if (last !== undefined) row.lastOut = new Date(last).toISOString();
+
+    if (date > today) { row.status = 'future'; return row; }
+    if (adj?.absent) { row.status = working && !holiday ? 'absent' : 'rest'; return row; }
+    if (!touched) { row.status = working && !holiday && date < today ? 'absent' : date === today && working && !holiday ? 'future' : 'rest'; return row; }
+    if (date === today && first !== undefined && last === undefined) { row.status = 'future'; row.note = 'in progress (still clocked in)'; return row; }
+    if (first === undefined || last === undefined) { row.status = 'incomplete'; row.note = row.note ?? (first === undefined ? 'missing clock-in' : 'missing clock-out'); return row; }
+
+    const span = Math.round((last - first) / MIN);
+    row.workedMin = Math.max(0, span - (shift && span >= 300 ? shift.breakMinutes : 0));
+    row.status = dayType === 'weekday' ? 'present' : 'worked_rest';
+    if (dayType === 'holiday') row.holidayMin = row.workedMin;
+    else if (dayType === 'sunday') row.sundayMin = row.workedMin;
+    else if (dayType === 'rest') row.overtimeMin = this.ot(row.workedMin, rules);
+    else {
+      row.normalMin = Math.min(row.workedMin, scheduledMin);
+      row.overtimeMin = this.ot(row.workedMin - scheduledMin, rules);
+      const start = localToMs(date, hm(shift!.start), off), end = localToMs(date, hm(shift!.end), off) + (hm(shift!.end) <= hm(shift!.start) ? DAY : 0);
+      const late = Math.round((first - start) / MIN), early = Math.round((end - last) / MIN);
+      row.lateMin = late > shift!.graceLateMinutes ? late : 0;
+      row.earlyMin = early > shift!.graceEarlyMinutes ? early : 0;
+    }
+    return row;
+  }
+  private ot(extra: number, r: TnaRules) {
+    if (extra < r.minOvertimeMinutes || extra <= 0) return 0;
+    return r.overtimeRoundMinutes ? Math.floor(extra / r.overtimeRoundMinutes) * r.overtimeRoundMinutes : extra;
+  }
+
+  /** One line per person for the period: the basis of the payroll export. */
+  summary(tenant: string, from: string, to: string, personId?: string, now = Date.now()) {
+    const m = new Map<string, any>();
+    for (const r of this.timesheet(tenant, from, to, personId, now)) {
+      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0 };
+      if (r.status === 'present' || r.status === 'worked_rest') s.daysWorked++;
+      if (r.status === 'absent') s.daysAbsent++;
+      if (r.status === 'incomplete') s.incompleteDays++;
+      if (r.lateMin) { s.lateCount++; s.lateMin += r.lateMin; }
+      s.normalMin += r.normalMin; s.overtimeMin += r.overtimeMin; s.sundayMin += r.sundayMin; s.holidayMin += r.holidayMin;
+      m.set(r.personId, s);
+    }
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Payroll rows in decimal hours. Refuses to export while any day is incomplete, so nobody is silently underpaid. */
+  payroll(tenant: string, from: string, to: string, now = Date.now()) {
+    const rows = this.summary(tenant, from, to, undefined, now), bad = rows.filter(r => r.incompleteDays > 0);
+    if (bad.length) throw new HttpError(409, `${bad.length} person(s) have days with a missing clock-in or clock-out (${bad.slice(0, 3).map(b => b.name).join(', ')}${bad.length > 3 ? ', …' : ''}). Fix them on the timesheet first.`);
+    const r = this.rules(tenant);
+    return rows.map(x => ({ employeeNo: x.employeeNo, name: x.name, normalHours: hours(x.normalMin), overtimeHours: hours(x.overtimeMin), sundayHours: hours(x.sundayMin), holidayHours: hours(x.holidayMin),
+      daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate }));
+  }
+
+  report(tenant: string, kind: string, from: string, to: string, now = Date.now()) {
+    const ts = this.timesheet(tenant, from, to, undefined, now);
+    const pick = (f: (r: DayRow) => boolean) => ts.filter(f);
+    switch (kind) {
+      case 'late': return pick(r => r.lateMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, firstIn: r.firstIn, lateMin: r.lateMin }));
+      case 'early': return pick(r => r.earlyMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, lastOut: r.lastOut, earlyMin: r.earlyMin }));
+      case 'absent': return pick(r => r.status === 'absent').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift }));
+      case 'present': return pick(r => r.status === 'present' || r.status === 'worked_rest').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut, workedHours: hours(r.workedMin) }));
+      case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));
+      case 'firstinlastout': return pick(r => !!r.firstIn).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut ?? '', workedHours: hours(r.workedMin), status: r.status }));
+      case 'incomplete': return pick(r => r.status === 'incomplete').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', problem: r.note }));
+      case 'hours': return this.summary(tenant, from, to, undefined, now).map(s => ({ name: s.name, employeeNo: s.employeeNo, daysWorked: s.daysWorked, normalHours: hours(s.normalMin), overtimeHours: hours(s.overtimeMin), sundayHours: hours(s.sundayMin), holidayHours: hours(s.holidayMin) }));
+      default: throw new HttpError(404, 'unknown report');
+    }
+  }
+}

@@ -1,0 +1,66 @@
+# accessctl (phase-one core)
+Vendor-neutral access control core. Run tests: `npm test` (Node 22.18+, no dependencies).
+- src/types.ts        domain model (tenant-scoped), normalised events, driver capabilities
+- src/drivers/        DeviceDriver contract, registry, host (local now; remote site-agent later), simulator
+- src/sync/engine.ts  per-device outbox, capability-aware push, backoff retries
+- src/store.ts        SQLite store (maps to PostgreSQL for SaaS)
+Planned drivers: VIRDI/UBio, uFace (Union Community), Hikvision (ISAPI).
+
+## Run
+    # demo: simulated devices; prints a one-off admin password on start-up
+    ACCESSCTL_DEMO=1 PORT=8080 node --no-warnings src/main.ts
+    # real: first admin is created once from ACCESSCTL_BOOTSTRAP="tenant:username:password"
+    ACCESSCTL_SECRET_KEY="$(openssl rand -hex 24)" ACCESSCTL_BOOTSTRAP="acme:jk:A-Strong-Passphrase-1" ACCESSCTL_DB=./data.db node --no-warnings src/main.ts
+Open http://localhost:8080 and sign in with tenant, username, password (and 2FA code once enabled).
+
+## Accounts and security (built)
+Roles viewer / operator / admin; scrypt password hashing; password policy (12+ chars, 3 character classes);
+lockout after 5 failures for 15 min; login rate limit; hashed session tokens (8 h); optional TOTP 2FA;
+tenant isolation on every query; credential values never returned or audited; audit trail of admin actions.
+`ACCESSCTL_TOKENS="token:tenant"` still works as full-admin API keys for integrations. Treat them like root passwords.
+
+## Access rules (built)
+Schedules (weekly windows, past-midnight windows, holidays), access groups, areas. A device with an area only holds people whose
+groups cover that area (removed from the device otherwise); a device with no area holds everyone. Schedules and groups are pushed to
+devices that support them; devices that cannot enforce schedules raise a visible warning. Times are the device's local time, so the
+device clock and time zone must be right (device time-zone management is not built yet).
+
+## SaaS site agent (built)
+Terminals sit on customer LANs, so the cloud core cannot reach them. A small agent (`src/agent-main.ts`) runs at the site and makes only
+OUTBOUND HTTPS calls: long-poll for commands, post results and events. No inbound firewall changes at the customer.
+    ACCESSCTL_CLOUD_URL=https://acs.example.com ACCESSCTL_AGENT_KEY=agk_... node --no-warnings src/agent-main.ts
+Create the agent (and its one-time key) on the Sites screen. One agent per site; a device with `siteId` goes through that site's agent.
+Security: key stored hashed, tenant derived from the key, events accepted only for that site's devices, agent runs only an allow-list of
+driver methods, agent refuses to send its key over plain HTTP. Events are buffered at the agent while the cloud is unreachable.
+Limits: command queue is in memory (single cloud instance; use a shared queue for multi-instance), no mutual TLS yet, no log gap-fill after outages yet.
+
+## Visitors and contractors (built)
+Invite -> check in -> check out, with QR pass (signed, expiring, no personal data inside), optional temporary card, host notifications
+(recorded; email/SMS delivery not connected), blacklist, contractor permit expiry (check-in denied if a permit has lapsed), overstay flag,
+and POPIA retention purge. Visitors have NO access until check-in and lose all access on check-out, cancellation, denial or expiry.
+ID numbers are never stored: only a keyed hash (blacklist matching) and the last 4 characters. Requires ACCESSCTL_SECRET_KEY (16+ chars).
+Not covered here: ID/passport OCR, selfie capture and face matching (Visitor Verify), kiosk UI, escort enforcement, induction/NDA capture.
+Housekeeping jobs (expire visits, sweep person expiries) run every minute inside the server.
+
+## Reports (built)
+Access history (filter by person, device, area, group, event type, dates), who is on site, headcount by area, emergency muster list,
+upcoming expiry, inactive users, device success rates. Screen + CSV download (exports are audited; spreadsheet formulas in names are neutralised).
+On-site logic uses the reader direction (set each terminal as entry or exit). 'Both' readers cannot tell in from out and are ignored.
+Someone "in" for more than 16 h is flagged stale: excluded from headcount but kept on the muster list. Look-back for on-site is 3 days.
+Events store the area/direction they had when they happened. Not built: custom report builder, scheduled report emails, Power BI feed.
+
+## Time & attendance
+
+Turn on "Time & attendance" for a person and give them a shift (Time & Attendance screen). Clock-ins come from the same device events as access control, so one terminal serves both.
+
+- Reader direction decides in/out. Single readers (direction "both") alternate in, out, in, out.
+- Shifts: start/end (overnight supported, the early-morning punch belongs to the day the shift began), unpaid break, grace for late/early, working days.
+- Per day: worked, normal, overtime, Sunday, public-holiday, late and early minutes. Statuses: present, absent, rest, worked on a rest day, incomplete (missing punch), in progress.
+- Payroll export refuses (HTTP 409) while any day in the range has a missing clock-in/out. Fix those with a correction (admin, reason required, audited; original punches are kept).
+- Reports: daily timesheet, period summary, late, early, absent, present, overtime, first-in/last-out, missing punches, hours. All export to CSV.
+- Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
+- Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
+
+## Not built yet
+TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),
+T&A, reports, anti-passback, vendor drivers.

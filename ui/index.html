@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access Control Admin</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --mute:#667085; --line:#e3e6ea; --accent:#1f6feb; --ok:#1a7f37; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --card:#1d2127; --ink:#e8eaed; --mute:#98a2b3; --line:#2d333b; --accent:#5b9dff; --ok:#4cc26b; --bad:#ff7b72; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:12px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:17px; margin:0 auto 0 0; }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  button, input, select { font:inherit; color:inherit; }
+  button { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  input, select { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; min-width:0; }
+  main { padding:16px; max-width:1100px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:14px; overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mute); font-weight:600; font-size:13px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  .pill { padding:2px 8px; border-radius:99px; font-size:12px; border:1px solid currentColor; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .mute { color:var(--mute); }
+  #login { max-width:380px; margin:12vh auto; }
+  #msg { color:var(--bad); min-height:1.4em; }
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h1>Access Control Admin</h1>
+  <form id="loginForm">
+    <div class="row"><input id="ten" placeholder="Tenant" autocomplete="organization" style="flex:1"></div>
+    <div class="row"><input id="usr" placeholder="Username" autocomplete="username" style="flex:1"></div>
+    <div class="row"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" style="flex:1"></div>
+    <div class="row"><input id="code" placeholder="2FA code (if enabled)" inputmode="numeric" autocomplete="one-time-code" style="flex:1"><button class="primary" id="go" type="submit">Sign in</button></div>
+  </form>
+  <div id="msg"></div>
+</div>
+<div id="app" hidden>
+  <header><h1>Access Control</h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <main id="view"></main>
+</div>
+<script>
+let token = '', role = 'viewer', tab = 'devices', timer;
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  for (const kid of kids.flat()) e.append(kid instanceof Node ? kid : document.createTextNode(kid ?? ''));
+  return e;   // text only ever goes through text nodes, never innerHTML
+}
+async function api(method, path, body) {
+  const r = await fetch('/api/' + path, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const table = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))));
+const fmt = t => new Date(t).toLocaleString();
+const warn = e => { alert(e.message); };
+
+const views = {
+  async devices() {
+    const list = await api('GET', 'devices');
+    const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'Direction: not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t)));
+    const vendor = h('select', {}, ['simulator'].map(v => h('option', {}, v)));
+    const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, area, site, dir,
+        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
+      h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Users', ''], list.map(d => [
+        d.name, d.vendor,
+        h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'), h('span', { class: 'pill ' + (d.online ? 'ok' : 'bad') }, d.online ? 'online' : 'offline'),
+        d.firmware || '', d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
+        h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')])))];
+  },
+  async people() {
+    const [list, groups] = await Promise.all([api('GET', 'people'), api('GET', 'groups')]);
+    const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
+    const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), c = h('input', { placeholder: 'Card number (optional)' });
+    const gsel = h('select', { multiple: '', size: Math.min(4, Math.max(2, groups.length)), title: 'Access groups' }, groups.map(g => h('option', { value: g.id }, g.name)));
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
+        h('button', { class: 'primary', onclick: async () => { try {
+          const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
+          if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
+          render(); } catch (e) { warn(e); } } }, 'Add person'))),
+      h('div', { class: 'card' }, table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], list.map(p => [
+        `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
+        p.credentials.filter(x => !x.revokedAt).map(x => x.type).join(', '),
+        h('span', {}, h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
+          h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])))];
+  },
+  async events() {
+    const [list, people] = await Promise.all([api('GET', 'events?limit=100'), api('GET', 'people')]);
+    const names = Object.fromEntries(people.map(p => [p.id, `${p.firstName} ${p.lastName}`]));
+    return [h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason'], list.map(e => [
+      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace('_', ' ')), names[e.userId] || e.userId || '', e.reason || ''])))];
+  },
+  async sync() {
+    const s = await api('GET', 'sync/status');
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, `Pending changes: ${s.pending}`),
+      h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'sync/run'); render(); } catch (e) { warn(e); } } }, 'Sync now')),
+      s.warnings.length ? table(['Device', 'Person', 'Warning'], s.warnings.map(w => [w.deviceId, w.personId, w.message])) : h('p', { class: 'mute' }, 'No warnings.'))];
+  },
+  async access() {
+    const [schedules, groups] = await Promise.all([api('GET', 'schedules'), api('GET', 'groups')]);
+    const sname = Object.fromEntries(schedules.map(x => [x.id, x.name]));
+    const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const sn = h('input', { placeholder: 'Schedule name' }), st = h('input', { type: 'time', value: '08:00' }), en = h('input', { type: 'time', value: '17:00' });
+    const hol = h('input', { placeholder: 'Holidays YYYY-MM-DD, comma separated', style: 'min-width:260px' });
+    const days = DAYS.map((d, i) => h('label', {}, h('input', { type: 'checkbox', value: String(i), ...(i > 0 && i < 6 ? { checked: '' } : {}) }), ' ' + d + ' '));
+    const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
+    const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
+    const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
+    return [h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
+        h('div', { class: 'row' }, sn, st, '–', en, hol),
+        h('div', { class: 'row' }, days, h('button', { class: 'primary', onclick: async () => { try {
+          await api('POST', 'schedules', { name: sn.value, windows: [{ days: days.map(l => l.firstChild).filter(i => i.checked).map(i => Number(i.value)), start: st.value, end: en.value }], holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+          render(); } catch (e) { warn(e); } } }, 'Add schedule')),
+        table(['Name', 'Windows', 'Holidays', ''], schedules.map(x => [x.name, x.windows.map(w => w.days.map(d => DAYS[d]).join(' ') + ' ' + w.start + '–' + w.end).join('; '), (x.holidays || []).join(', '), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')]))),
+      h('div', { class: 'card' }, h('h3', {}, 'Access groups'),
+        h('div', { class: 'row' }, gn, ga, gs, h('button', { class: 'primary', onclick: async () => { try {
+          await api('POST', 'groups', { name: gn.value, areaIds: ga.value.split(',').map(x => x.trim()).filter(Boolean), scheduleId: gs.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add group')),
+        table(['Name', 'Areas', 'Schedule', ''], groups.map(g => [g.name, g.areaIds.join(', '), sname[g.scheduleId] || 'always', h('button', { onclick: del('groups/' + g.id, g.name) }, 'Delete')]))),
+      h('p', { class: 'mute' }, 'Times are the site\u2019s local time. A device only holds people whose groups cover its area; devices with no area hold everyone.')];
+  },
+  async sites() {
+    const list = await api('GET', 'agents');
+    const site = h('input', { placeholder: 'Site name (e.g. jhb-warehouse)' });
+    const shown = h('div', { class: 'mute' });
+    return [h('div', { class: 'card' }, h('p', { class: 'mute' }, 'A site agent runs on the customer\u2019s network next to the terminals and connects out to this system. Terminals at a site with an agent are managed through it.'),
+        h('div', { class: 'row' }, site, h('button', { class: 'primary', onclick: async () => { try {
+          const r = await api('POST', 'agents', { site: site.value });
+          shown.replaceChildren(h('strong', {}, 'Agent key (shown once, copy it now): '), h('code', {}, r.key));
+        } catch (e) { warn(e); } } }, 'Create agent')), shown),
+      h('div', { class: 'card' }, table(['Site', 'Status', ''], list.map(a => [a.site,
+        h('span', { class: 'pill ' + (a.online ? 'ok' : 'bad') }, a.online ? 'online' : 'offline'),
+        h('button', { onclick: async () => { if (!confirm('Remove the agent for ' + a.site + '?')) return; try { await api('DELETE', 'agents/' + a.id); render(); } catch (e) { warn(e); } } }, 'Remove')])))];
+  },
+  async reports() {
+    const REPORTS = { onsite: 'Who is on site', muster: 'Emergency muster list', headcount: 'Headcount by area', transactions: 'Access history',
+      devices: 'Device success rates', expiry: 'Upcoming expiry', inactivity: 'Inactive users' };
+    const kind = h('select', {}, Object.entries(REPORTS).map(([k, v]) => h('option', { value: k }, v)));
+    const pad = n => String(n).padStart(2, '0'), loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const from = h('input', { type: 'datetime-local', value: loc(new Date(Date.now() - 7 * 864e5)) }), to = h('input', { type: 'datetime-local', value: loc(new Date()) });
+    const days = h('input', { type: 'number', value: '30', min: '1', max: '365', style: 'width:80px' });
+    const person = h('input', { placeholder: 'Device or area (optional)' });
+    const note = h('p', { class: 'mute' }), out = h('div', { class: 'card' }, h('p', { class: 'mute' }, 'Choose a report and press Run.'));
+    const query = (csv) => {
+      const k = kind.value, p = new URLSearchParams();
+      if (k === 'transactions' || k === 'devices') { p.set('from', new Date(from.value).toISOString()); p.set('to', new Date(new Date(to.value).getTime() + 59_999).toISOString()); } // the box has minute precision: include the whole minute
+      if (k === 'transactions' && person.value) p.set('areaId', person.value);
+      if (k === 'expiry' || k === 'inactivity') p.set('days', days.value);
+      if (csv) p.set('format', 'csv');
+      return `reports/${k}?${p}`;
+    };
+    const run = async () => { try {
+      const r = await api('GET', query(false));
+      note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). Times: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const heads = r.rows.length ? Object.keys(r.rows[0]).filter(k => k !== 'personId') : [];
+      out.replaceChildren(r.rows.length ? table(heads, r.rows.map(x => heads.map(k => /^(time|since|expiresAt)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k])))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+    } catch (e) { warn(e); } };
+    const download = async () => { try {
+      const r = await fetch('/api/' + query(true), { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value + '.csv' }); document.body.append(a); a.click(); a.remove();
+    } catch (e) { warn(e); } };
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, kind, h('label', {}, 'From ', from), h('label', {}, 'To ', to), h('label', {}, 'Days ', days), person,
+      h('button', { class: 'primary', onclick: run }, 'Run'), h('button', { onclick: download }, 'Download CSV')), note), out];
+  },
+  async visitors() {
+    const [visits, people, groups, vg, bl, notes, permits] = await Promise.all([api('GET', 'visits'), api('GET', 'people'), api('GET', 'groups'),
+      api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60')]);
+    const out = [];
+    if (!vg.groupId) {
+      const sel = h('select', {}, groups.map(g => h('option', { value: g.id }, g.name)));
+      out.push(h('div', { class: 'card' }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
+        h('div', { class: 'row' }, sel, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'settings/visitor-group', { groupId: sel.value }); render(); } catch (e) { warn(e); } } }, 'Save'))));
+      if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access screen first.'));
+      return out;
+    }
+    const hosts = people.filter(p => p.kind === 'employee' && p.status === 'active');
+    const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Email' });
+    const idn = h('input', { placeholder: 'ID / passport no. (for blacklist check)' }), pur = h('input', { placeholder: 'Purpose' });
+    const kind = h('select', {}, ['visitor', 'contractor'].map(k => h('option', {}, k)));
+    const host = h('select', {}, hosts.map(p => h('option', { value: p.id }, p.firstName + ' ' + p.lastName)));
+    const pad = n => String(n).padStart(2, '0'), local = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const from = h('input', { type: 'datetime-local', value: local(new Date()) }), to = h('input', { type: 'datetime-local', value: local(new Date(Date.now() + 4 * 3600e3)) });
+    const permit = h('input', { placeholder: 'Permit (contractors): type' }), permitExp = h('input', { type: 'date', title: 'Permit expiry' });
+    const shown = h('div', { class: 'mute' });
+    const act = (id, what, body) => async () => { try { await api('POST', `visits/${id}/${what}`, body); render(); } catch (e) { warn(e); } };
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Invite a visitor or contractor'),
+      h('div', { class: 'row' }, f, l, co, em), h('div', { class: 'row' }, idn, pur, kind, host),
+      h('div', { class: 'row' }, h('label', {}, 'From ', from), h('label', {}, 'To ', to), permit, permitExp,
+        h('button', { class: 'primary', onclick: async () => { try {
+          const r = await api('POST', 'visits', { firstName: f.value, lastName: l.value, company: co.value || undefined, email: em.value || undefined, idNumber: idn.value || undefined,
+            purpose: pur.value, kind: kind.value, hostPersonId: host.value, expectedFrom: new Date(from.value).toISOString(), expectedTo: new Date(to.value).toISOString(),
+            permits: permit.value && permitExp.value ? [{ type: permit.value, expiresAt: new Date(permitExp.value + 'T23:59:59').toISOString() }] : undefined });
+          shown.replaceChildren(h('strong', {}, 'Invited. QR pass: '), h('code', { style: 'word-break:break-all' }, r.pass)); } catch (e) { warn(e); } } }, 'Invite')), shown));
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', ''], visits.map(v => [
+      v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.hostName, v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
+      h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')),
+      h('span', {}, v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
+    const bid = h('input', { placeholder: 'ID number to blacklist' }), brs = h('input', { placeholder: 'Reason' });
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Blacklist'), role === 'admin' ? h('div', { class: 'row' }, bid, brs,
+      h('button', { onclick: async () => { try { await api('POST', 'blacklist', { idNumber: bid.value, reason: brs.value }); render(); } catch (e) { warn(e); } } }, 'Add')) : '',
+      table(['ID (last 4)', 'Reason', 'Added', ''], bl.map(b => ['…' + b.idLast4, b.reason, fmt(b.addedAt), role === 'admin' ? h('button', { onclick: async () => { try { await api('DELETE', 'blacklist/' + b.id); render(); } catch (e) { warn(e); } } }, 'Remove') : '']))));
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Permits expiring within 60 days'), permits.length ? table(['Name', 'Permit', 'Expires', ''], permits.map(p => [p.name, p.type, fmt(p.expiresAt), p.expired ? h('span', { class: 'bad' }, 'expired') : ''])) : h('p', { class: 'mute' }, 'None.')));
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Host notifications'), h('p', { class: 'mute' }, 'Recorded here. Email/SMS delivery is not connected yet.'),
+      table(['Time', 'Type', 'To', 'Message'], notes.slice(0, 20).map(n => [fmt(n.at), n.kind, n.toEmail || '', n.message]))));
+    return out;
+  },
+  async admins() {
+    const list = await api('GET', 'admins');
+    const u = h('input', { placeholder: 'Username' }), p = h('input', { type: 'password', placeholder: 'Password (12+ chars)', autocomplete: 'new-password' });
+    const r = h('select', {}, ['viewer', 'operator', 'admin'].map(x => h('option', {}, x)));
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, u, p, r,
+        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value }); render(); } catch (e) { warn(e); } } }, 'Add admin'))),
+      h('div', { class: 'card' }, table(['Username', 'Role', '2FA', ''], list.map(a => [a.username, a.role, a.totpEnabled ? 'on' : 'off',
+        h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove')])))];
+  },
+  async account() {
+    const me = await api('GET', 'me');
+    const oldp = h('input', { type: 'password', placeholder: 'Current password', autocomplete: 'current-password' });
+    const newp = h('input', { type: 'password', placeholder: 'New password', autocomplete: 'new-password' });
+    const out = h('div', { class: 'mute' });
+    const code = h('input', { placeholder: '6-digit code', inputmode: 'numeric' });
+    return [h('div', { class: 'card' }, h('p', {}, `Signed in as ${me.username} (${me.role}) on tenant ${me.tenant}`)),
+      h('div', { class: 'card' }, h('h3', {}, 'Change password'), h('div', { class: 'row' }, oldp, newp,
+        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'me/password', { oldPassword: oldp.value, newPassword: newp.value }); alert('Password changed. Please sign in again.'); signOut(); } catch (e) { warn(e); } } }, 'Change'))),
+      h('div', { class: 'card' }, h('h3', {}, 'Two-factor authentication'),
+        h('div', { class: 'row' }, h('button', { onclick: async () => { try { const t = await api('POST', 'me/totp'); out.textContent = 'Add this key to your authenticator app, then enter a code below: ' + t.secret; } catch (e) { warn(e); } } }, 'Set up'), code,
+          h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'me/totp/confirm', { code: code.value }); out.textContent = 'Two-factor is now on.'; } catch (e) { warn(e); } } }, 'Confirm')), out)];
+  },
+  async tna() {
+    const [shifts, rules, people] = await Promise.all([api('GET', 'tna/shifts'), api('GET', 'tna/rules'), api('GET', 'people')]);
+    const isAdmin = role === 'admin';
+    const today = new Date(Date.now() + rules.tzOffsetMinutes * 60000).toISOString().slice(0, 10);
+    const from = h('input', { type: 'date', value: new Date(Date.parse(today) - 6 * 864e5).toISOString().slice(0, 10) }), to = h('input', { type: 'date', value: today });
+    const REP = { timesheet: 'Daily timesheet', summary: 'Period summary', late: 'Late arrivals', early: 'Early departures', absent: 'Absent', present: 'Present', overtime: 'Overtime', firstinlastout: 'First in / last out', incomplete: 'Missing clock-in/out', hours: 'Hours worked' };
+    const kind = h('select', {}, Object.entries(REP).map(([k, v]) => h('option', { value: k }, v)));
+    const note = h('p', { class: 'mute' }), out = h('div', { class: 'card' }, h('p', { class: 'mute' }, 'Choose a report and press Run. Times use the site clock (UTC' + (rules.tzOffsetMinutes >= 0 ? '+' : '') + rules.tzOffsetMinutes / 60 + ').'));
+    const path = (k, csv) => { const p = new URLSearchParams({ from: from.value, to: to.value }); if (csv) p.set('format', 'csv'); return k === 'timesheet' || k === 'summary' || k === 'payroll' ? `tna/${k}?${p}` : `tna/report/${k}?${p}`; };
+    const run = async () => { try {
+      const r = await api('GET', path(kind.value));
+      const rows = r.rows ?? r; note.textContent = rows.length + ' row(s)';
+      const heads = rows.length ? Object.keys(rows[0]).filter(k => !['personId', 'edited'].includes(k)) : [];
+      out.replaceChildren(rows.length ? table(heads, rows.map(x => heads.map(k => /^(firstIn|lastOut)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k] ?? '')))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+    } catch (e) { warn(e); } };
+    const dl = k0 => async () => { try {
+      const k = k0 || kind.value;
+      const r = await fetch('/api/' + path(k, true), { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: 'tna-' + k + '.csv' }); document.body.append(a); a.click(); a.remove();
+    } catch (e) { warn(e); } };
+    const cards = [h('div', { class: 'card' }, h('div', { class: 'row' }, kind, h('label', {}, 'From ', from), h('label', {}, 'To ', to),
+      h('button', { class: 'primary', onclick: run }, 'Run'), h('button', { onclick: dl(null) }, 'Download CSV'),
+      isAdmin ? h('button', { onclick: dl('payroll') }, 'Payroll export (CSV)') : ''), note), out];
+    if (!isAdmin) return cards;
+    const nm = h('input', { placeholder: 'Shift name' }), st = h('input', { type: 'time', value: '08:00' }), en = h('input', { type: 'time', value: '17:00' }), br = h('input', { type: 'number', value: '60', min: '0', style: 'width:80px', title: 'Unpaid break (minutes)' });
+    cards.push(h('div', { class: 'card' }, h('h3', {}, 'Shifts'), h('div', { class: 'row' }, nm, st, en, h('label', {}, 'Break ', br),
+      h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'tna/shifts', { name: nm.value, start: st.value, end: en.value, breakMinutes: Number(br.value) }); render(); } catch (e) { warn(e); } } }, 'Add shift')),
+      table(['Shift', 'Start', 'End', 'Break', ''], shifts.map(s => [s.name, s.start, s.end, s.breakMinutes + ' min',
+        h('button', { onclick: async () => { if (!confirm('Delete shift ' + s.name + '?')) return; try { await api('DELETE', 'tna/shifts/' + s.id); render(); } catch (e) { warn(e); } } }, 'Delete')]))));
+    const hol = h('input', { value: rules.holidays.join(', '), placeholder: 'Public holidays, YYYY-MM-DD, comma separated', style: 'flex:1;min-width:260px' });
+    const num = (v, t, step) => h('input', { type: 'number', value: String(v), step: step || '1', style: 'width:90px', title: t });
+    const tz = num(rules.tzOffsetMinutes, 'Site clock offset from UTC, minutes (SAST = 120)'), minOt = num(rules.minOvertimeMinutes, 'Ignore overtime below this many minutes'), rnd = num(rules.overtimeRoundMinutes, 'Round overtime down to this many minutes (0 = none)');
+    const r1 = num(rules.overtimeRate, 'Overtime rate', '0.1'), r2 = num(rules.sundayRate, 'Sunday rate', '0.1'), r3 = num(rules.holidayRate, 'Public holiday rate', '0.1');
+    cards.push(h('div', { class: 'card' }, h('h3', {}, 'Pay rules'), h('p', { class: 'mute' }, 'These start as typical South African defaults. Check them against your policy and the BCEA before using payroll output.'),
+      h('div', { class: 'row' }, h('label', {}, 'UTC offset (min) ', tz), h('label', {}, 'Min overtime (min) ', minOt), h('label', {}, 'Round overtime (min) ', rnd)),
+      h('div', { class: 'row' }, h('label', {}, 'Overtime × ', r1), h('label', {}, 'Sunday × ', r2), h('label', {}, 'Holiday × ', r3)),
+      h('div', { class: 'row' }, hol, h('button', { class: 'primary', onclick: async () => { try {
+        await api('POST', 'tna/rules', { tzOffsetMinutes: Number(tz.value), minOvertimeMinutes: Number(minOt.value), overtimeRoundMinutes: Number(rnd.value), overtimeRate: Number(r1.value), sundayRate: Number(r2.value), holidayRate: Number(r3.value), holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+        render(); } catch (e) { warn(e); } } }, 'Save rules'))));
+    cards.push(h('div', { class: 'card' }, h('h3', {}, 'Who is on time & attendance'), table(['Person', 'Time & attendance', 'Shift'], people.filter(p => p.kind === 'employee').map(p => {
+      const cb = h('input', { type: 'checkbox' }); cb.checked = !!p.tna;
+      const sel = h('select', {}, [h('option', { value: '' }, 'none'), ...shifts.map(s => h('option', { value: s.id }, s.name))]); sel.value = p.shiftId || '';
+      const save = async () => { try { await api('PATCH', 'people/' + p.id, { tna: cb.checked, shiftId: sel.value }); } catch (e) { warn(e); render(); } };
+      cb.onchange = save; sel.onchange = save;
+      return [p.firstName + ' ' + p.lastName, cb, sel];
+    }))));
+    const pid = h('select', {}, people.filter(p => p.tna).map(p => h('option', { value: p.id }, p.firstName + ' ' + p.lastName)));
+    const ad = h('input', { type: 'date', value: today }), fi = h('input', { type: 'time' }), lo = h('input', { type: 'time' }), why = h('input', { placeholder: 'Reason (required)', style: 'flex:1;min-width:200px' });
+    const iso = (d, t) => new Date(Date.parse(d + 'T' + t + ':00Z') - rules.tzOffsetMinutes * 60000).toISOString();
+    cards.push(h('div', { class: 'card' }, h('h3', {}, 'Correct a day'), h('p', { class: 'mute' }, 'Fill the missing time (site clock). The original punches are kept and the correction is audited.'),
+      h('div', { class: 'row' }, pid, ad, h('label', {}, 'In ', fi), h('label', {}, 'Out ', lo), why,
+        h('button', { class: 'primary', onclick: async () => { try {
+          await api('POST', 'tna/adjust', { personId: pid.value, date: ad.value, firstIn: fi.value ? iso(ad.value, fi.value) : undefined, lastOut: lo.value ? iso(ad.value, lo.value) : undefined, note: why.value });
+          why.value = ''; run(); } catch (e) { warn(e); } } }, 'Save correction'),
+        h('button', { onclick: async () => { try { await api('DELETE', `tna/adjust?personId=${pid.value}&date=${ad.value}`); run(); } catch (e) { warn(e); } } }, 'Remove correction'))));
+    return cards;
+  },
+  async audit() {
+    const list = await api('GET', 'audit');
+    return [h('div', { class: 'card' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, a.detail])))];
+  },
+};
+async function render() {
+  const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : true;
+  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
+  try { $('view').replaceChildren(...await views[tab]()); }
+  catch (e) { if (e.message === 'unauthorised') return signOut(); $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
+}
+function signOut() { token = ''; role = 'viewer'; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+$('loginForm').onsubmit = async ev => {
+  ev.preventDefault();
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tenant: $('ten').value, username: $('usr').value, password: $('pw').value, code: $('code').value || undefined }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
+    token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
+    $('login').hidden = true; $('app').hidden = false; tab = 'devices'; render();
+    timer = setInterval(() => { if (['events', 'devices'].includes(tab) && !document.activeElement?.matches('input,select')) render(); }, 4000);
+  } catch (e) { $('msg').textContent = e.message; }
+};
+$('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };
+</script>
+</body>
+</html>

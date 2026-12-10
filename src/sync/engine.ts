@@ -1,0 +1,130 @@
+import type { AccessGroup, Credential, Device, DeviceUser, Person } from '../types.ts';
+import type { DriverHost } from '../drivers/host.ts';
+import type { Store } from '../store.ts';
+
+export interface SyncWarning { deviceId: string; personId: string; message: string }
+
+/** Resolve person + credentials into what one specific device can hold (capability-aware). */
+export function buildDeviceUser(
+  person: Person, creds: Credential[], caps: ReturnType<import('../drivers/driver.ts').DeviceDriver['capabilities']>,
+  now = new Date().toISOString(),
+): { user: DeviceUser; warnings: string[] } {
+  const warnings: string[] = [];
+  const live = creds.filter(c => !c.revokedAt && (!c.validTo || c.validTo >= now));
+  const cards = live.filter(c => c.type === 'card').map(c => c.value);
+  if (cards.length > caps.maxCardsPerUser) {
+    warnings.push(`${cards.length} cards, device holds ${caps.maxCardsPerUser}; extra cards not sent`);
+    cards.length = caps.maxCardsPerUser;
+  }
+  const qr = live.filter(c => c.type === 'qr').map(c => c.value);
+  if (qr.length && !caps.credentials.includes('qr')) warnings.push('device does not support qr; skipped');
+  const templates: DeviceUser['templates'] = [];
+  for (const c of live) {
+    if (c.type === 'fingerprint' || c.type === 'face' || c.type === 'iris') {
+      if (caps.credentials.includes(c.type)) templates.push({ type: c.type, format: c.format, data: c.value });
+      else warnings.push(`device does not support ${c.type}; skipped`);
+    }
+  }
+  const pin = live.find(c => c.type === 'pin' && caps.credentials.includes('pin'))?.value;
+  const blocked = person.status !== 'active' || (!!person.expiresAt && person.expiresAt < now);
+  return {
+    warnings,
+    user: {
+      userId: person.id, name: `${person.firstName} ${person.lastName}`.trim(), cards, pin, templates,
+      qr: caps.credentials.includes('qr') ? qr : [],
+      validFrom: caps.userValidity ? person.activeFrom : undefined,
+      validTo: caps.userValidity ? person.expiresAt : undefined,
+      accessGroupIds: person.accessGroupIds, blocked,
+    },
+  };
+}
+
+/**
+ * May this person be on this device? A device with no area accepts everyone (documented default).
+ * A device in an area only holds people who belong to at least one group covering that area.
+ */
+export function eligible(person: Person, device: Device, groups: AccessGroup[]): boolean {
+  if (!device.areaId) return true;
+  return groups.some(g => person.accessGroupIds.includes(g.id) && g.areaIds.includes(device.areaId!));
+}
+
+/** Groups a device needs to know about: those covering its area (all groups if it has no area). */
+export function groupsFor(device: Device, groups: AccessGroup[]): AccessGroup[] {
+  return device.areaId ? groups.filter(g => g.areaIds.includes(device.areaId!)) : groups;
+}
+
+const CONFIG_KEY = '*config';
+
+export class SyncEngine {
+  warnings: SyncWarning[] = [];
+  private store: Store;
+  private host: DriverHost;
+  private backoffMs: number[];
+  constructor(store: Store, host: DriverHost, backoffMs = [5_000, 30_000, 120_000, 600_000]) {
+    this.store = store; this.host = host; this.backoffMs = backoffMs;
+  }
+
+  /** Call whenever a person/credential changes: queue the change for every device in the tenant. */
+  personChanged(tenantId: string, personId: string, removed = false) {
+    for (const d of this.store.listDevices(tenantId))
+      this.store.enqueue(tenantId, d.id, removed ? 'deleteUser' : 'upsertUser', personId);
+  }
+
+  /** Schedules, groups or areas changed: re-push config and re-evaluate every person on every device. */
+  configChanged(tenantId: string) {
+    for (const d of this.store.listDevices(tenantId)) {
+      this.store.enqueue(tenantId, d.id, 'pushConfig', CONFIG_KEY);
+      for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, d.id, 'upsertUser', p.id);
+    }
+  }
+
+  private warn(w: SyncWarning) {
+    if (this.warnings.some(x => x.deviceId === w.deviceId && x.personId === w.personId && x.message === w.message)) return;
+    this.warnings.push(w);
+    if (this.warnings.length > 500) this.warnings.shift();
+  }
+
+  /** Process everything due. Offline devices are retried with backoff; they never block other devices. */
+  async runOnce(now = Date.now()): Promise<{ ok: number; failed: number }> {
+    let ok = 0, failed = 0;
+    const devices = new Map<string, Device>();
+    for (const row of this.store.due(now)) {
+      const key = `${row.tenantId}/${row.deviceId}`;
+      if (!devices.has(key)) {
+        const d = this.store.listDevices(row.tenantId).find(x => x.id === row.deviceId);
+        if (d) devices.set(key, d);
+      }
+      const device = devices.get(key);
+      try {
+        if (!device) { this.store.done(row.id); continue; } // device removed
+        const driver = await this.host.driverFor(device);
+        const groups = this.store.listGroups(row.tenantId);
+        if (row.op === 'pushConfig') {
+          const caps = driver.capabilities();
+          const relevant = groupsFor(device, groups);
+          if (relevant.some(g => g.scheduleId) && !caps.schedules)
+            this.warn({ deviceId: device.id, personId: CONFIG_KEY, message: 'device cannot enforce schedules; time restrictions are NOT applied on this device' });
+          if (caps.schedules && driver.pushSchedules) {
+            const used = new Set(relevant.map(g => g.scheduleId).filter(Boolean));
+            await driver.pushSchedules(this.store.listSchedules(row.tenantId).filter(x => used.has(x.id)));
+          }
+          if (caps.accessGroups && driver.pushAccessGroups) await driver.pushAccessGroups(relevant);
+        } else if (row.op === 'deleteUser') await driver.deleteUser(row.personId);
+        else {
+          const person = this.store.getPerson(row.tenantId, row.personId);
+          if (!person || !eligible(person, device, groups)) await driver.deleteUser(row.personId);
+          else {
+            const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
+            warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));
+            await driver.upsertUser(user);
+          }
+        }
+        this.store.done(row.id); ok++;
+      } catch (e: any) {
+        const wait = this.backoffMs[Math.min(row.attempts, this.backoffMs.length - 1)];
+        this.store.fail(row.id, String(e?.message ?? e), now + wait); failed++;
+      }
+    }
+    return { ok, failed };
+  }
+}

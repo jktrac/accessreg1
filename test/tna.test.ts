@@ -1,0 +1,172 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { Store } from '../src/store.ts';
+import { AccessService, HttpError } from '../src/service.ts';
+import { TnaService } from '../src/tna.ts';
+import { createApi } from '../src/api/server.ts';
+import { SimulatorDriver } from '../src/drivers/simulator.ts';
+
+const T = 't';
+let seq = 0;
+// Week of Mon 2026-11-02 .. Sun 2026-11-08. Site clock = SAST (UTC+2).
+const NOW_AFTER = Date.parse('2026-11-12T12:00:00Z');
+const utc = (local: string) => new Date(Date.parse(local + ':00Z') - 120 * 60_000).toISOString();
+
+function setup() {
+  const store = new Store();
+  const host = { async driverFor(d: any) { const s = new SimulatorDriver(); await s.connect(d); return s; } };
+  const svc = new AccessService(store, host as any, [1]);
+  const tna = new TnaService(svc);
+  svc.addDevice(T, { id: 'in', name: 'In', vendor: 'simulator', host: 'h', direction: 'in' });
+  svc.addDevice(T, { id: 'out', name: 'Out', vendor: 'simulator', host: 'h', direction: 'out' });
+  svc.addDevice(T, { id: 'both', name: 'Both', vendor: 'simulator', host: 'h', direction: 'both' });
+  const office = tna.saveShift(T, { name: 'Office', start: '08:00', end: '17:00', breakMinutes: 60, graceLateMinutes: 5, graceEarlyMinutes: 5 });
+  const person = (first: string, extra: any = {}) => svc.savePerson(T, { firstName: first, lastName: 'T', tna: true, shiftId: office.id, ...extra });
+  const punch = (p: { id: string }, dev: string, local: string, tenant = T) =>
+    svc.ingestEvent(tenant, { deviceId: dev, deviceEventId: String(++seq), time: utc(local), type: 'access_granted', userId: p.id });
+  const day = (rows: any[], pid: string, date: string) => rows.find(r => r.personId === pid && r.date === date);
+  return { store, svc, tna, office, person, punch, day };
+}
+
+test('a full week: late, early, overtime (rounded), absent, holiday, Saturday, Sunday', () => {
+  const { tna, person, punch, day } = setup();
+  tna.setRules(T, { overtimeRoundMinutes: 30, holidays: ['2026-11-06'] });
+  const a = person('Ann');
+  punch(a, 'in', '2026-11-02T07:58'); punch(a, 'out', '2026-11-02T17:05');   // Mon: on time, 7 min extra is below the 15 min minimum
+  punch(a, 'in', '2026-11-03T08:20'); punch(a, 'out', '2026-11-03T16:30');   // Tue: 20 late, 30 early
+  punch(a, 'in', '2026-11-04T08:00'); punch(a, 'out', '2026-11-04T19:20');   // Wed: 140 extra -> rounds down to 120
+  /* Thu: nothing -> absent */
+  punch(a, 'in', '2026-11-06T08:00'); punch(a, 'out', '2026-11-06T12:00');   // Fri: public holiday
+  punch(a, 'in', '2026-11-07T09:00'); punch(a, 'out', '2026-11-07T12:00');   // Sat: rest day
+  punch(a, 'in', '2026-11-08T10:00'); punch(a, 'out', '2026-11-08T14:00');   // Sun
+  const rows = tna.timesheet(T, '2026-11-02', '2026-11-08', undefined, NOW_AFTER);
+  const mon = day(rows, a.id, '2026-11-02'), tue = day(rows, a.id, '2026-11-03'), wed = day(rows, a.id, '2026-11-04');
+  assert.deepEqual([mon.workedMin, mon.normalMin, mon.overtimeMin, mon.lateMin, mon.earlyMin, mon.status], [487, 480, 0, 0, 0, 'present']);
+  assert.deepEqual([tue.workedMin, tue.normalMin, tue.lateMin, tue.earlyMin], [430, 430, 20, 30]);
+  assert.deepEqual([wed.workedMin, wed.normalMin, wed.overtimeMin], [620, 480, 120]);
+  assert.equal(day(rows, a.id, '2026-11-05').status, 'absent');
+  const fri = day(rows, a.id, '2026-11-06'); assert.deepEqual([fri.dayType, fri.scheduledMin, fri.holidayMin, fri.status], ['holiday', 0, 240, 'worked_rest']);
+  const sat = day(rows, a.id, '2026-11-07'); assert.deepEqual([sat.dayType, sat.overtimeMin], ['rest', 180]);
+  const sun = day(rows, a.id, '2026-11-08'); assert.deepEqual([sun.dayType, sun.sundayMin], ['sunday', 240]);
+  const [s] = tna.summary(T, '2026-11-02', '2026-11-08', undefined, NOW_AFTER);
+  assert.deepEqual([s.daysWorked, s.daysAbsent, s.normalMin, s.overtimeMin, s.sundayMin, s.holidayMin, s.lateCount], [6, 1, 1390, 300, 240, 240, 1]);
+  const [pay] = tna.payroll(T, '2026-11-02', '2026-11-08', NOW_AFTER);
+  assert.deepEqual([pay.normalHours, pay.overtimeHours, pay.sundayHours, pay.holidayHours], [23.17, 5, 4, 4]);
+});
+
+test('someone whose shift includes Sunday is not paid the Sunday rate', () => {
+  const { tna, person, punch, day } = setup();
+  const seven = tna.saveShift(T, { name: 'Shopfloor', start: '08:00', end: '16:00', days: [0, 1, 2, 3, 4, 5, 6] });
+  const a = person('Sam', { shiftId: seven.id });
+  punch(a, 'in', '2026-11-08T08:00'); punch(a, 'out', '2026-11-08T16:00');
+  const r = day(tna.timesheet(T, '2026-11-02', '2026-11-08', undefined, NOW_AFTER), a.id, '2026-11-08');
+  assert.deepEqual([r.dayType, r.sundayMin, r.normalMin], ['weekday', 0, 480]);
+});
+
+test('incomplete days: shown, block payroll, fixable by an audited adjustment with a note', () => {
+  const { store, tna, person, punch, day } = setup();
+  const b = person('Bob'); punch(b, 'in', '2026-11-02T08:00');
+  let rows = tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER);
+  assert.deepEqual([day(rows, b.id, '2026-11-02').status, day(rows, b.id, '2026-11-02').note], ['incomplete', 'missing clock-out']);
+  assert.equal(tna.report(T, 'incomplete', '2026-11-02', '2026-11-02', NOW_AFTER).length, 1);
+  assert.throws(() => tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER), /missing clock-in or clock-out/);
+  assert.throws(() => tna.adjust(T, { personId: b.id, date: '2026-11-02', lastOut: utc('2026-11-02T17:00'), note: ' ' }, 'adm', NOW_AFTER), /note/);
+  assert.throws(() => tna.adjust(T, { personId: b.id, date: '2026-11-02', firstIn: utc('2026-11-02T10:00'), lastOut: utc('2026-11-02T09:00'), note: 'x' }, 'adm', NOW_AFTER), /after firstIn/);
+  assert.throws(() => tna.adjust(T, { personId: b.id, date: '2026-11-02', lastOut: utc('2027-12-01T10:00'), firstIn: utc('2027-12-01T08:00'), note: 'x' }, 'adm', NOW_AFTER), /future/);
+  tna.adjust(T, { personId: b.id, date: '2026-11-02', lastOut: utc('2026-11-02T17:00'), note: 'forgot to clock out, confirmed by supervisor' }, 'adm', NOW_AFTER);
+  rows = tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER);
+  const r = day(rows, b.id, '2026-11-02'); assert.deepEqual([r.status, r.workedMin, r.edited], ['present', 480, true]);
+  assert.equal(tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER)[0].normalHours, 8);
+  assert.ok(JSON.stringify(store.auditLog(T)).includes('tna.adjust'));
+  tna.removeAdjustment(T, b.id, '2026-11-02', 'adm');
+  assert.equal(day(tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER), b.id, '2026-11-02').status, 'incomplete');
+});
+
+test('night shift: early-morning clock-out belongs to the shift that began the evening before', () => {
+  const { tna, person, punch, day } = setup();
+  const night = tna.saveShift(T, { name: 'Night', start: '22:00', end: '06:00' });
+  const c = person('Cy', { shiftId: night.id });
+  punch(c, 'in', '2026-11-02T21:55'); punch(c, 'out', '2026-11-03T06:10');
+  const r = day(tna.timesheet(T, '2026-11-02', '2026-11-03', undefined, NOW_AFTER), c.id, '2026-11-02');
+  assert.deepEqual([r.status, r.workedMin, r.scheduledMin, r.overtimeMin, r.lateMin, r.earlyMin], ['present', 495, 480, 15, 0, 0]);
+});
+
+test('single clock reader (direction both) alternates in/out', () => {
+  const { tna, person, punch, day } = setup();
+  const d = person('Dee');
+  for (const t of ['08:00', '12:00', '13:00', '17:00']) punch(d, 'both', `2026-11-02T${t}`);
+  const r = day(tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER), d.id, '2026-11-02');
+  assert.deepEqual([r.status, r.workedMin, r.normalMin], ['present', 480, 480]);
+});
+
+test('today in progress is not an error; future days are not absences; people not linked to T&A are ignored', () => {
+  const { tna, person, punch, day, svc } = setup();
+  const e = person('Eve'); punch(e, 'in', '2026-11-02T07:55');
+  const other = svc.savePerson(T, { firstName: 'No', lastName: 'Tna' }); punch(other, 'in', '2026-11-02T08:00');
+  const now = Date.parse('2026-11-02T08:00:00Z'); // 10:00 local Monday
+  const rows = tna.timesheet(T, '2026-11-02', '2026-11-04', undefined, now);
+  assert.equal(day(rows, e.id, '2026-11-02').status, 'future'); assert.match(day(rows, e.id, '2026-11-02').note, /in progress/);
+  assert.equal(day(rows, e.id, '2026-11-03').status, 'future');
+  assert.equal(rows.some(r => r.personId === other.id), false);
+  assert.doesNotThrow(() => tna.payroll(T, '2026-11-02', '2026-11-04', now));
+});
+
+test('tenants are isolated', () => {
+  const { tna, person, punch } = setup();
+  const a = person('Ann'); punch(a, 'in', '2026-11-02T08:00'); punch(a, 'out', '2026-11-02T17:00');
+  assert.equal(tna.timesheet('other', '2026-11-02', '2026-11-02', undefined, NOW_AFTER).length, 0);
+  assert.equal(tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER).length, 1);
+});
+
+test('reports: late, early, absent, present, overtime, first-in/last-out, hours', () => {
+  const { tna, person, punch } = setup();
+  const a = person('Ann'), z = person('Zed');
+  punch(a, 'in', '2026-11-02T08:30'); punch(a, 'out', '2026-11-02T16:00');
+  punch(z, 'in', '2026-11-02T08:00'); punch(z, 'out', '2026-11-02T18:00');
+  const r = (k: string) => tna.report(T, k, '2026-11-02', '2026-11-02', NOW_AFTER);
+  assert.deepEqual(r('late').map((x: any) => [x.name, x.lateMin]), [['Ann T', 30]]);
+  assert.deepEqual(r('early').map((x: any) => [x.name, x.earlyMin]), [['Ann T', 60]]);
+  assert.deepEqual(r('overtime').map((x: any) => [x.name, x.overtimeHours]), [['Zed T', 1]]);
+  assert.equal(r('present').length, 2); assert.equal(r('absent').length, 0); assert.equal(r('firstinlastout').length, 2);
+  assert.equal(r('hours').length, 2);
+  assert.throws(() => tna.report(T, 'nonsense', '2026-11-02', '2026-11-02'), HttpError);
+});
+
+test('configuration is validated; shifts in use cannot be deleted; unknown shifts rejected', () => {
+  const { tna, person, office, svc } = setup();
+  assert.throws(() => tna.setRules(T, { overtimeRate: 0.5 }), /between 1 and 5/);
+  assert.throws(() => tna.setRules(T, { holidays: ['25-12-2026'] }), /YYYY-MM-DD/);
+  assert.throws(() => tna.setRules(T, { tzOffsetMinutes: 9999 }), /tzOffset/);
+  assert.equal(tna.setRules(T, { holidays: ['2026-12-26', '2026-12-25', '2026-12-25'] }).holidays.length, 2);
+  assert.throws(() => tna.saveShift(T, { name: 'x', start: '8:00', end: '17:00' }), /HH:MM/);
+  assert.throws(() => tna.saveShift(T, { name: 'x', start: '08:00', end: '08:00' }), /same time/);
+  assert.throws(() => tna.saveShift(T, { name: 'x', start: '08:00', end: '09:00', breakMinutes: 90 }), /break/);
+  person('Ann');
+  assert.throws(() => tna.deleteShift(T, office.id), /assigned to/);
+  assert.throws(() => svc.savePerson(T, { firstName: 'A', lastName: 'B', shiftId: 'nope' }), /unknown shift/);
+  assert.throws(() => tna.timesheet(T, '2026-01-01', '2026-06-01'), /63 days/);
+  assert.throws(() => tna.timesheet(T, 'bad', '2026-06-01'), /YYYY-MM-DD/);
+});
+
+test('API: payroll CSV is audited, neutralises formulas, and refuses when days are incomplete', async () => {
+  const { store, svc, tna, person, punch } = setup();
+  const a = person('=Evil', { employeeNo: 'E1' });
+  // a week in the past relative to the real clock
+  punch(a, 'in', '2026-10-19T08:00'); punch(a, 'out', '2026-10-19T17:00');
+  const server = createApi(svc, { tokens: { tokT: T }, tna });
+  await new Promise<void>(r => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const get = (p: string) => fetch(base + p, { headers: { authorization: 'Bearer tokT' } });
+  const ok = await get('/api/tna/payroll?from=2026-10-19&to=2026-10-19&format=csv');
+  assert.equal(ok.status, 200);
+  const csv = await ok.text();
+  assert.ok(csv.startsWith('employeeNo,name,normalHours,overtimeHours')); assert.ok(csv.includes("'=Evil T"));
+  assert.ok(JSON.stringify(store.auditLog(T)).includes('tna.export'));
+  punch(a, 'in', '2026-10-20T08:00');
+  const bad = await get('/api/tna/payroll?from=2026-10-19&to=2026-10-20');
+  assert.equal(bad.status, 409); assert.match(((await bad.json()) as any).error, /missing clock/);
+  assert.equal((await get('/api/tna/timesheet?from=bad')).status, 400);
+  assert.equal((await fetch(base + '/api/tna/shifts')).status, 401);
+  server.close();
+});
