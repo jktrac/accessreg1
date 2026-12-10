@@ -230,8 +230,8 @@ const views = {
     return [h('div', { class: 'card' }, h('p', {}, `Signed in as ${me.username} (${me.role}) on tenant ${me.tenant}`)),
       h('div', { class: 'card' }, h('h3', {}, 'Change password'), h('div', { class: 'row' }, oldp, newp,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'me/password', { oldPassword: oldp.value, newPassword: newp.value }); alert('Password changed. Please sign in again.'); signOut(); } catch (e) { warn(e); } } }, 'Change'))),
-      h('div', { class: 'card' }, h('h3', {}, 'Two-factor authentication'),
-        h('div', { class: 'row' }, h('button', { onclick: async () => { try { const t = await api('POST', 'me/totp'); out.textContent = 'Add this key to your authenticator app, then enter a code below: ' + t.secret; } catch (e) { warn(e); } } }, 'Set up'), code,
+      h('div', { class: 'card' }, h('h3', {}, 'Two-factor authentication'), h('p', { class: 'mute' }, 'Already on? Type a current code first, then press Set up or replace.'),
+        h('div', { class: 'row' }, h('button', { onclick: async () => { try { const t = await api('POST', 'me/totp', { code: code.value || undefined }); code.value = ''; out.textContent = 'Add this key to your authenticator app, then enter a code below: ' + t.secret; } catch (e) { warn(e); } } }, 'Set up or replace'), code,
           h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'me/totp/confirm', { code: code.value }); out.textContent = 'Two-factor is now on.'; } catch (e) { warn(e); } } }, 'Confirm')), out)];
   },
   async tna() {

@@ -115,7 +115,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
       if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
-      if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me));
+      if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
       if (a === 'admins' && opts.auth) {
         need('admin');
@@ -235,7 +235,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); return send(200, svc.updateDevice(tenant, b, body, actor)); }
-      if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce()), pending: svc.store.pending(tenant) });
+      if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce(Date.now(), tenant)), pending: svc.store.pending(tenant) });
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.slice(-50) });
       if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));
       if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }

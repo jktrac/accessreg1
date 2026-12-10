@@ -5,6 +5,8 @@ export type OutboxOp = 'upsertUser' | 'deleteUser' | 'pushConfig';
 export interface OutboxRow {
   id: number; tenantId: string; deviceId: string; op: OutboxOp; personId: string;
   attempts: number; nextAttemptAt: number; lastError?: string;
+  /** Bumped every time the row is (re)queued, so a push that was already in flight cannot clear a newer change. */
+  seq: number;
 }
 
 /** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
@@ -17,7 +19,7 @@ export class Store {
       create table if not exists credential(id text, tenant text, person text, json text, primary key(tenant,id));
       create table if not exists device(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists outbox(id integer primary key autoincrement, tenant text, device text,
-        op text, person text, attempts integer default 0, next_at integer default 0, last_error text);
+        op text, person text, attempts integer default 0, next_at integer default 0, last_error text, seq integer default 0);
       create unique index if not exists outbox_dedupe on outbox(tenant,device,person);
       create table if not exists event(tenant text, device text, dev_event_id text, time text, json text,
         primary key(tenant,device,dev_event_id));
@@ -34,6 +36,8 @@ export class Store {
       create table if not exists session(hash text primary key, tenant text, username text, expires integer);
       create table if not exists audit(id integer primary key autoincrement, tenant text, at text, actor text, action text, detail text);
     `);
+    // databases created before the seq column existed
+    if (!(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
   }
 
   private put(table: string, tenant: string, id: string, obj: unknown, extra?: string) {
@@ -130,19 +134,25 @@ export class Store {
   /** Queue a change for a device. One pending row per (device, person): latest op wins. */
   enqueue(tenant: string, device: string, op: OutboxOp, person: string) {
     this.db.prepare(`insert into outbox(tenant,device,op,person) values(?,?,?,?)
-      on conflict(tenant,device,person) do update set op=excluded.op, attempts=0, next_at=0, last_error=null`)
+      on conflict(tenant,device,person) do update set op=excluded.op, attempts=0, next_at=0, last_error=null, seq=seq+1`)
       .run(tenant, device, op, person);
   }
   due(now: number): OutboxRow[] {
-    return (this.db.prepare('select id,tenant as tenantId,device as deviceId,op,person as personId,attempts,next_at as nextAttemptAt,last_error as lastError from outbox where next_at<=? order by id').all(now)) as any;
+    return (this.db.prepare('select id,tenant as tenantId,device as deviceId,op,person as personId,attempts,next_at as nextAttemptAt,last_error as lastError,seq from outbox where next_at<=? order by id').all(now)) as any;
   }
   pending(tenant?: string): number {
     const r = this.db.prepare(`select count(*) c from outbox ${tenant ? 'where tenant=?' : ''}`).get(...(tenant ? [tenant] : [])) as any;
     return r.c;
   }
-  done(id: number) { this.db.prepare('delete from outbox where id=?').run(id); }
-  fail(id: number, err: string, nextAt: number) {
-    this.db.prepare('update outbox set attempts=attempts+1,last_error=?,next_at=? where id=?').run(err, nextAt, id);
+  /** Clear a row after a push, but only if nothing re-queued it meanwhile (seq unchanged). Returns false if a newer change is waiting. */
+  done(id: number, seq?: number): boolean {
+    const r = seq === undefined ? this.db.prepare('delete from outbox where id=?').run(id) : this.db.prepare('delete from outbox where id=? and seq=?').run(id, seq);
+    return Number(r.changes) > 0;
+  }
+  /** Record a failed push. A row that was re-queued meanwhile is left alone so the newer change goes out straight away. */
+  fail(id: number, err: string, nextAt: number, seq?: number) {
+    if (seq === undefined) this.db.prepare('update outbox set attempts=attempts+1,last_error=?,next_at=? where id=?').run(err, nextAt, id);
+    else this.db.prepare('update outbox set attempts=attempts+1,last_error=?,next_at=? where id=? and seq=?').run(err, nextAt, id, seq);
   }
   outboxRow(id: number) { return this.db.prepare('select * from outbox where id=?').get(id) as any; }
 

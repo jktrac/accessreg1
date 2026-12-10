@@ -11,7 +11,7 @@ export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 
 export interface AdminRecord {
   username: string; role: Role; hash: string; salt: string;
-  failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; createdAt: string;
+  failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; createdAt: string;
 }
 export interface Principal { tenant: string; username: string; role: Role }
 
@@ -143,17 +143,27 @@ export class AuthService {
     this.store.audit(p.tenant, p.username, 'admin.delete', { username });
   }
 
-  /** Step 1 of 2FA: returns a secret to add to an authenticator app. Not active until confirmed. */
-  beginTotp(p: Principal) {
+  /**
+   * Step 1 of 2FA: returns a secret to add to an authenticator app. Not active until confirmed.
+   * If 2FA is already on, a current code is required, and the existing secret keeps protecting the account until the new one is confirmed.
+   */
+  beginTotp(p: Principal, currentCode?: string) {
     const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
-    rec.totpSecret = b32encode(randomBytes(20)); rec.totpEnabled = false;
+    if (rec.totpEnabled && !(currentCode && totp(rec.totpSecret!).includes(String(currentCode)))) {
+      this.store.audit(p.tenant, p.username, '2fa.change_refused', {});
+      throw new HttpError(403, 'two-factor is already on: enter a current code from your authenticator app to replace it');
+    }
+    const secret = b32encode(randomBytes(20));
+    if (rec.totpEnabled) rec.totpPending = secret; else { rec.totpSecret = secret; delete rec.totpPending; }
     this.store.putAdmin(p.tenant, p.username, rec);
-    return { secret: rec.totpSecret, otpauth: `otpauth://totp/AccessControl:${encodeURIComponent(p.username)}?secret=${rec.totpSecret}&issuer=AccessControl` };
+    return { secret, otpauth: `otpauth://totp/AccessControl:${encodeURIComponent(p.username)}?secret=${secret}&issuer=AccessControl` };
   }
   confirmTotp(p: Principal, code: string) {
     const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
-    if (!rec.totpSecret || !totp(rec.totpSecret).includes(String(code))) throw new HttpError(400, 'code did not match');
-    rec.totpEnabled = true; this.store.putAdmin(p.tenant, p.username, rec);
+    const candidate = rec.totpEnabled ? rec.totpPending : rec.totpSecret;
+    if (!candidate || !totp(candidate).includes(String(code))) throw new HttpError(400, 'code did not match');
+    rec.totpSecret = candidate; delete rec.totpPending; rec.totpEnabled = true;
+    this.store.putAdmin(p.tenant, p.username, rec);
     this.store.audit(p.tenant, p.username, '2fa.enabled', {});
   }
 }

@@ -82,7 +82,7 @@ if (demo) {
 setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
 
 // background sync loop + graceful shutdown
-const timer = setInterval(() => { svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
+const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
 server.listen(port, () => console.log(`accessctl listening on :${port}${demo ? ' (DEMO MODE: simulated devices)' : ''}`));
 const stop = () => { clearInterval(timer); server.close(() => process.exit(0)); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);

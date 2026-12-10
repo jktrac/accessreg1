@@ -85,10 +85,23 @@ export class SyncEngine {
   }
 
   /** Process everything due. Offline devices are retried with backoff; they never block other devices. */
-  async runOnce(now = Date.now()): Promise<{ ok: number; failed: number }> {
+  runOnce(now = Date.now(), tenantId?: string): Promise<{ ok: number; failed: number }> {
+    // Runs are strictly one after another: an overlapping run would push the same rows twice.
+    const next = this.chain.then(() => this.run(now, tenantId));
+    this.chain = next.then(() => {}, () => {});
+    this.queued++; next.then(() => { this.queued--; }, () => { this.queued--; });
+    return next;
+  }
+  /** True while a run is in progress or waiting. The background timer skips its tick instead of piling up. */
+  get busy() { return this.queued > 0; }
+  private chain: Promise<void> = Promise.resolve();
+  private queued = 0;
+
+  private async run(now: number, tenantId?: string): Promise<{ ok: number; failed: number }> {
     let ok = 0, failed = 0;
     const devices = new Map<string, Device>();
     for (const row of this.store.due(now)) {
+      if (tenantId && row.tenantId !== tenantId) continue;
       const key = `${row.tenantId}/${row.deviceId}`;
       if (!devices.has(key)) {
         const d = this.store.listDevices(row.tenantId).find(x => x.id === row.deviceId);
@@ -96,7 +109,7 @@ export class SyncEngine {
       }
       const device = devices.get(key);
       try {
-        if (!device) { this.store.done(row.id); continue; } // device removed
+        if (!device) { this.store.done(row.id, row.seq); continue; } // device removed
         const driver = await this.host.driverFor(device);
         const groups = this.store.listGroups(row.tenantId);
         if (row.op === 'pushConfig') {
@@ -119,10 +132,10 @@ export class SyncEngine {
             await driver.upsertUser(user);
           }
         }
-        this.store.done(row.id); ok++;
+        this.store.done(row.id, row.seq); ok++;
       } catch (e: any) {
         const wait = this.backoffMs[Math.min(row.attempts, this.backoffMs.length - 1)];
-        this.store.fail(row.id, String(e?.message ?? e), now + wait); failed++;
+        this.store.fail(row.id, String(e?.message ?? e), now + wait, row.seq); failed++;
       }
     }
     return { ok, failed };
