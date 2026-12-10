@@ -72,33 +72,62 @@ test('an unreachable terminal reports offline instead of hanging', async () => {
   assert.equal(st.online, false); assert.match(st.error!, /unreachable/);
 });
 
-test('records are pulled from the terminal, mapped to our people, de-duplicated, and feed on-site direction', async () => {
+test('records are pulled from the terminal (faces and cards), mapped to our people, de-duplicated, and carry the reader direction', async () => {
   const { fake, store, svc } = await setup();
   const p = svc.savePerson(T, { firstName: 'Thandi', lastName: 'Nkosi' });
-  const now = Date.now();
-  fake.records.push(
-    { id: 101, personId: toDeviceId(p.id), time: now - 3 * 3600_000, type: 'face_0' },
-    { id: 102, personId: 'STRANGERBABY', time: now - 2 * 3600_000, type: 'face_2' },
-    { id: 103, personId: toDeviceId(p.id), time: now - 3600_000, type: 'card_1' },
-    { id: 104, personId: toDeviceId(p.id), time: now + 30 * 86_400_000, type: 'face_0' },   // terminal clock set a month ahead
-    { id: 105, personId: toDeviceId(p.id), time: now - 30 * 86_400_000, type: 'face_0' },   // older than the first look-back
-  );
-  assert.equal(await svc.pollLogs(T, now), 3);
+  const now = Date.now(), me = toDeviceId(p.id);
+  fake.record(101, { personId: me, time: now - 3 * 3600_000, pass: true });                     // face, passed
+  fake.record(102, { time: now - 2 * 3600_000 });                                                // unknown face
+  fake.record(103, { time: now - 90 * 60_000, card: '3207779226' });                             // unknown card
+  fake.record(104, { personId: me, time: now - 3600_000, pass: true, card: '0004521' });         // card, passed (what the real unit logged)
+  fake.record(105, { personId: me, time: now - 30 * 60_000, pass: false, card: '0004521' });     // known person refused
+  fake.records.push({ id: '106', personId: '', idcardNum: '', time: now - 20 * 60_000, isPass: false, type: 3, model: 5, path: '' }); // nobody attached
+  fake.record(107, { personId: me, time: now + 30 * 86_400_000, pass: true });                   // terminal clock a month ahead
+  fake.record(108, { personId: me, time: now - 30 * 86_400_000, pass: true });                   // older than the first look-back
+  assert.equal(await svc.pollLogs(T, now), 5);
   const evs = store.events(T).reverse();
-  assert.deepEqual(evs.map(e => [e.deviceEventId, e.type, e.userId ?? null, e.credentialType, e.direction]), [
-    ['101', 'access_granted', p.id, 'face', 'in'], ['102', 'access_denied', null, 'face', 'in'], ['103', 'access_denied', p.id, 'card', 'in']]);
-  assert.equal(evs[1].reason, 'not recognised');
+  assert.deepEqual(evs.map(e => [e.deviceEventId, e.type, e.userId ?? null, e.credentialType, e.direction, e.reason ?? null]), [
+    ['101', 'access_granted', p.id, 'face', 'in', null], ['102', 'access_denied', null, 'face', 'in', 'not recognised'],
+    ['103', 'access_denied', null, 'card', 'in', 'unknown card'], ['104', 'access_granted', p.id, 'card', 'in', null],
+    ['105', 'access_denied', p.id, 'card', 'in', 'refused by terminal (code 2)']]);
   assert.equal(await svc.pollLogs(T, now), 0, 'second poll adds nothing');
-  fake.records.push({ id: 106, personId: toDeviceId(p.id), time: now - 60_000, type: 'face_0' });
+  fake.record(109, { personId: me, time: now - 60_000, pass: true, card: '0004521' });
   assert.equal(await svc.pollLogs(T, now), 1, 'only the new record');
   fake.stop();
 });
 
-test('more records than one page are all fetched', async () => {
-  const { fake, svc } = await setup();
+test("the terminal's clock zone is learnt from its records, and nothing is missed whichever zone it is in", async () => {
+  for (const zone of [480, 120, -600, 840]) {
+    const { fake, store, svc } = await setup(); fake.clockOffset = zone;
+    const now = Date.now();
+    fake.record(1, { time: now - 5 * 60_000 }); fake.record(2, { time: now - 60_000, card: '1' });
+    assert.equal(await svc.pollLogs(T, now), 2, `zone ${zone}: first poll`);
+    const drv = await svc.host.driverFor(store.listDevices(T)[0]) as any;
+    assert.equal(drv.clockOffsetMinutes, zone);
+    fake.record(3, { time: now - 1000, card: '1' });
+    assert.equal(await svc.pollLogs(T, now), 1, `zone ${zone}: later poll`);
+    fake.stop();
+  }
+});
+
+test('all pages are fetched even when the terminal returns fewer rows per page than asked', async () => {
+  const { fake, svc } = await setup(); fake.maxPage = 20;
   const now = Date.now();
-  for (let i = 0; i < 450; i++) fake.records.push({ id: i + 1, personId: 'STRANGERBABY', time: now - (500 - i) * 1000, type: 'face_2' });
+  for (let i = 0; i < 450; i++) fake.record(i + 1, { time: now - (500 - i) * 1000, card: '9' });
   assert.equal(await svc.pollLogs(T, now), 450);
+  fake.stop();
+});
+
+test('older firmware without the combined record call falls back to the face-only call, and a failing log is reported', async () => {
+  const { fake, svc } = await setup();
+  const real = fake.server.listeners('request')[0] as any;
+  fake.server.removeAllListeners('request');
+  fake.server.on('request', (req: any, res: any) => req.url.startsWith('/newFindRecords') ? (res.writeHead(404), res.end()) : real(req, res));
+  const now = Date.now(); fake.record(1, { time: now - 60_000 });
+  assert.equal(await svc.pollLogs(T, now), 1);
+  fake.password = 'changed-on-terminal';
+  await svc.pollLogs(T, now);
+  assert.match(svc.logErrors.get(`${T}/gate`) ?? '', /password error/);
   fake.stop();
 });
 

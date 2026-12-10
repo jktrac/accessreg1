@@ -5,20 +5,20 @@ import type { DeviceDriver } from './driver.ts';
 /**
  * Uni-Ubi uFace terminals (Uface 5 / CV500 / DV300 families), LAN HTTP interface on port 8090.
  *
- * Endpoint and parameter names come from the vendor's UniversalOfflineSDK. The response envelope
- * ({ success, result, data, msg }) and the record fields are written from the published behaviour of
- * that interface and have NOT yet been run against a physical terminal: see README "uFace driver".
+ * Endpoint and parameter names come from the vendor's UniversalOfflineSDK. Connect, door open, person create/find and
+ * the record log have been checked against one physical terminal (Dec 2026); photos have not. See README "uFace driver".
  * Parsing is deliberately tolerant so a firmware variation degrades to an error message, not bad data.
  *
- * Device options: { password: string, tzOffsetMinutes?: number (default 120), timeoutMs?: number, records?: 'findRecords' | 'newFindRecords' }
+ * Device options: { password: string, tzOffsetMinutes?: number (the terminal's clock vs UTC; learnt automatically if omitted), timeoutMs?: number, records?: 'findRecords' | 'newFindRecords' }
  */
 export class UfaceDriver implements DeviceDriver {
   readonly vendor = 'uface';
   private base = '';
   private pass = '';
-  private tz = 120;
+  private clockOffset: number | undefined;
+  private clockFixed = false;
   private timeoutMs = 8000;
-  private recordsPath = 'findRecords';
+  private recordsPath = 'newFindRecords';
   private connected = false;
   private verbs = new Map<string, 'GET' | 'POST'>();
 
@@ -39,9 +39,9 @@ export class UfaceDriver implements DeviceDriver {
     if (typeof o.password !== 'string' || !o.password) throw new Error('uFace: device password is not set');
     this.base = `http://${device.host}:${device.port ?? 8090}`;
     this.pass = o.password;
-    if (typeof o.tzOffsetMinutes === 'number') this.tz = o.tzOffsetMinutes;
+    if (typeof o.tzOffsetMinutes === 'number') { this.clockOffset = o.tzOffsetMinutes; this.clockFixed = true; }
     if (typeof o.timeoutMs === 'number') this.timeoutMs = o.timeoutMs;
-    if (o.records === 'newFindRecords') this.recordsPath = 'newFindRecords';
+    if (o.records === 'findRecords') this.recordsPath = 'findRecords';
     await this.call('POST', 'getDeviceKey', {}); // proves the address and the password
     this.connected = true;
   }
@@ -125,18 +125,34 @@ export class UfaceDriver implements DeviceDriver {
 
   onEvent() { return () => {}; }
 
-  /** Recognition records since a moment (ISO). The terminal filters on its own local clock, hence the offset. */
+  /**
+   * Access records since a moment (ISO). Verified against a real terminal (Dec 2026):
+   *  - `newFindRecords` returns every kind of record (face, card, other); `findRecords` returns face records only.
+   *  - Each record has `id`, `personId` ("STRANGERBABY" when not recognised), `time` (epoch ms), `isPass`, numeric `type`
+   *    (0 = passed), `model` (0 = face, 3 = card), `idcardNum`, and for face records a photo `path`.
+   *  - The start/end filter is on the terminal's own wall clock, which may be in any time zone (the tested unit was on UTC+8
+   *    in South Africa). Until we know its offset we ask for a window wide enough for every zone; the offset is then learnt
+   *    from the first record that carries a photo path, or set explicitly with the tzOffsetMinutes option.
+   */
   async pullLogs(since: string): Promise<AccessEvent[]> {
-    const local = (ms: number) => new Date(ms + this.tz * 60_000).toISOString().slice(0, 19).replace('T', ' ');
-    const out: AccessEvent[] = [];
+    const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+    const off = this.clockOffset;
+    const start = off === undefined ? Date.parse(since) - 12 * 3_600_000 : Date.parse(since) + off * 60_000 - 60_000;
+    const end = Date.now() + (off === undefined ? 14 * 3_600_000 : off * 60_000) + 86_400_000;
+    const out: AccessEvent[] = [], sinceMs = Date.parse(since);
     for (let index = 0; index < MAX_PAGES; index++) {
-      const d = await this.call('GET', this.recordsPath, {
-        personId: '-1', length: String(PAGE), index: String(index),
-        startTime: local(Date.parse(since)), endTime: local(Date.now() + 86_400_000),
-      });
+      const params = { personId: '-1', length: String(PAGE), index: String(index), startTime: fmt(start), endTime: fmt(end) };
+      let d: any;
+      try { d = await this.call('GET', this.recordsPath, this.recordsPath === 'newFindRecords' ? { ...params, model: '-1', order: '1' } : params); }
+      catch (e: any) {
+        if (e?.refused && /no record|not exist|is 0|empty/i.test(e.message)) break;       // nothing in the window
+        if (index === 0 && this.recordsPath === 'newFindRecords' && (e?.refused || /HTTP 404/.test(e.message))) { this.recordsPath = 'findRecords'; index--; continue; } // older firmware
+        throw e;
+      }
       const records: any[] = Array.isArray(d?.records) ? d.records : Array.isArray(d) ? d : [];
-      for (const r of records) { const e = this.toEvent(r); if (e) out.push(e); }
-      if (records.length < PAGE) break;
+      for (const r of records) { const e = this.toEvent(r); if (e && Date.parse(e.time) >= sinceMs - 60_000) out.push(e); }
+      const pages = Number(d?.pageInfo?.size);
+      if (!records.length || (Number.isFinite(pages) ? index + 1 >= pages : records.length < PAGE)) break;
     }
     return out;
   }
@@ -144,22 +160,36 @@ export class UfaceDriver implements DeviceDriver {
   private toEvent(r: any): AccessEvent | undefined {
     if (!r || typeof r !== 'object') return undefined;
     const t = typeof r.time === 'number' ? r.time : /^\d+$/.test(String(r.time)) ? Number(r.time)
-      : Date.parse(String(r.time).replace(' ', 'T') + 'Z') - this.tz * 60_000; // "yyyy-MM-dd HH:mm:ss" on the terminal's clock
+      : Date.parse(String(r.time).replace(' ', 'T') + 'Z') - (this.clockOffset ?? 0) * 60_000; // "yyyy-MM-dd HH:mm:ss" on the terminal's clock
     if (!Number.isFinite(t)) return undefined;
-    const pid = String(r.personId ?? ''), type = String(r.type ?? '');
+    this.learnClock(r.path, t);
+    const pid = String(r.personId ?? ''), card = String(r.idcardNum ?? ''), type = String(r.type ?? '');
+    if (!pid && !card) return undefined; // records with nobody attached (model 5 on the tested unit; meaning not yet confirmed)
     const stranger = !pid || pid === 'STRANGERBABY';
-    const granted = !stranger && (type ? /_0$/.test(type) : true);
-    const cred: CredentialType = /^card/i.test(type) ? 'card' : 'face';
+    const passed = typeof r.isPass === 'boolean' ? r.isPass : type ? /^0$|_0$/.test(type) : true;
+    const granted = !stranger && passed;
+    const cred: CredentialType = r.qrCode ? 'qr' : (r.model === 3 || card || /^card/i.test(type)) ? 'card' : 'face';
     return {
       deviceId: '', deviceEventId: String(r.id ?? `${t}-${pid}`), time: new Date(t).toISOString(),
       type: granted ? 'access_granted' : 'access_denied',
       userId: stranger ? undefined : fromDeviceId(pid), credentialType: cred,
-      reason: granted ? undefined : stranger ? 'not recognised' : `refused by terminal (${type || 'no code'})`,
+      reason: granted ? undefined : stranger ? (cred === 'card' ? 'unknown card' : 'not recognised') : `refused by terminal (code ${type || '?'})`,
     };
   }
+
+  /** Photo paths look like ".../2026-12-10/23/230622_161_NAME.jpg" in the terminal's wall-clock time; compare with the record's true time. */
+  private learnClock(path: unknown, trueMs: number) {
+    if (this.clockFixed || typeof path !== 'string') return;
+    const m = path.match(/(\d{4}-\d{2}-\d{2})\/\d{2}\/(\d{2})(\d{2})(\d{2})_/);
+    if (!m) return;
+    const off = Math.round((Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) - trueMs) / 900_000) * 15; // zones are multiples of 15 minutes
+    if (Math.abs(off) <= 14 * 60) this.clockOffset = off;
+  }
+  /** The terminal's wall clock relative to UTC, in minutes, once known. */
+  get clockOffsetMinutes() { return this.clockOffset; }
 }
 
-const MAX_FACES = 3, PAGE = 200, MAX_PAGES = 50;
+const MAX_FACES = 3, PAGE = 100, MAX_PAGES = 100;
 /** The terminal accepts only letters and digits in a person id, so the dashes of our ids are dropped on the way in… */
 export const toDeviceId = (id: string) => id.replace(/[^A-Za-z0-9]/g, '');
 /** …and restored on the way out. */

@@ -53,6 +53,8 @@ export class AccessService {
   }
 
   private pollingLogs = false;
+  /** Why the last attempt to read a terminal's log failed (tenant/deviceId -> message). Cleared on the next success. */
+  logErrors = new Map<string, string>();
   /**
    * Fetch access records from terminals that keep their own log (drivers with logPull). This is how events arrive from
    * terminals without a live feed, and it also fills the gap after a terminal or the network was down.
@@ -76,7 +78,8 @@ export class AccessService {
             if (e.time > latest) latest = e.time;
           }
           if (latest !== since) this.store.setSetting(t, key, latest);
-        } catch { /* terminal offline or misconfigured: the device list shows it, and we try again next round */ }
+          this.logErrors.delete(`${t}/${d.id}`);
+        } catch (e: any) { this.logErrors.set(`${t}/${d.id}`, String(e?.message ?? e)); } // shown on the Sync screen; we try again next round
       }
     } finally { this.pollingLogs = false; }
     return added;

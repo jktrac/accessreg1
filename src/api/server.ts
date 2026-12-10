@@ -241,7 +241,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, (() => {
         const dn = new Map(svc.store.listDevices(tenant).map(x => [x.id, x.name])), pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
         const label = <T extends { deviceId: string; personId: string }>(x: T) => ({ ...x, deviceId: dn.get(x.deviceId) ?? x.deviceId, personId: x.personId === '*config' ? '(settings)' : pn.get(x.personId) ?? x.personId });
-        return { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).map(label) };
+        return { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).map(label),
+          logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/')).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
       })());
       if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));
       if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }

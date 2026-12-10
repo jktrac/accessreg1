@@ -103,6 +103,7 @@ const views = {
     const s = await api('GET', 'sync/status');
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, `Pending changes: ${s.pending}`),
       h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'sync/run'); render(); } catch (e) { warn(e); } } }, 'Sync now')),
+      (s.logErrors || []).length ? h('div', {}, h('h3', { class: 'bad' }, 'Terminals whose event log could not be read'), table(['Device', 'Error'], s.logErrors.map(x => [x.device, x.message]))) : '',
       (s.failures || []).length ? h('div', {}, h('h3', { class: 'bad' }, 'Changes the terminal has not accepted'), table(['Device', 'Person', 'Tries', 'Last error'], s.failures.map(f => [f.deviceId, f.personId === '*config' ? '(settings)' : f.personId, String(f.attempts), f.lastError || '']))) : '',
       s.warnings.length ? table(['Device', 'Person', 'Warning'], s.warnings.map(w => [w.deviceId, w.personId, w.message])) : h('p', { class: 'mute' }, 'No warnings.'))];
   },

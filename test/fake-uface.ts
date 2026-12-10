@@ -12,6 +12,15 @@ export class FakeUface {
   records: any[] = [];
   calls: string[] = [];
   doorOpened = 0;
+  clockOffset = 480;
+  maxPage = 1000;
+  /** A record shaped like the real terminal's. */
+  record(id: number, o: { personId?: string; time: number; pass?: boolean; card?: string; face?: boolean }) {
+    const face = o.face ?? !o.card, w = new Date(o.time + this.clockOffset * 60_000).toISOString();
+    const pid = o.personId ?? 'STRANGERBABY';
+    this.records.push({ id: String(id), personId: pid, time: o.time, isPass: !!o.pass, type: o.pass ? 0 : 2, model: face ? 0 : 3, idcardNum: o.card ?? '', qrCode: '', name: '',
+      path: face ? `ftp://x:8010/IdentifyRecords/${w.slice(0, 10)}/${w.slice(11, 13)}/${w.slice(11, 19).replace(/:/g, '')}_161_${pid}.jpg` : '' });
+  }
   server: Server;
   constructor(password = 'pw12345678') {
     this.password = password;
@@ -50,11 +59,13 @@ export class FakeUface {
           this.faces.set(p('faceId'), { faceId: p('faceId'), personId: p('personId'), imgBase64: p('imgBase64') }); return reply(true);
         case 'face/delete': return reply(this.faces.delete(p('faceId')));
         case 'device/openDoorControl': this.doorOpened++; return reply(true);
-        case 'findRecords': {
-          const local = (ms: number) => new Date(ms + 120 * 60_000).toISOString().slice(0, 19).replace('T', ' ');
-          const all = this.records.filter(r => local(r.time) >= p('startTime') && local(r.time) <= p('endTime'));
-          const len = Number(p('length')), i = Number(p('index'));
-          return reply(true, { pageInfo: { index: i, length: len, total: all.length }, records: all.slice(i * len, (i + 1) * len) });
+        case 'findRecords': case 'newFindRecords': case 'findICRecords': {
+          // as on the real unit: wall clock on UTC+8, filter on that wall clock, findRecords = face only, newFindRecords = everything
+          const local = (ms: number) => new Date(ms + this.clockOffset * 60_000).toISOString().slice(0, 19).replace('T', ' ');
+          const kind = (r: any) => path === 'newFindRecords' ? true : path === 'findRecords' ? r.model === 0 : r.model === 3;
+          const all = this.records.filter(r => kind(r) && local(r.time) >= p('startTime') && local(r.time) <= p('endTime'));
+          const len = Math.min(Number(p('length')), this.maxPage), i = Number(p('index'));
+          return reply(true, { pageInfo: { index: i, length: len, size: Math.ceil(all.length / len), total: all.length }, records: all.slice(i * len, (i + 1) * len) }, 'search successful');
         }
         default: res.writeHead(404); return res.end();
       }

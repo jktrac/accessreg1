@@ -55,11 +55,15 @@ Add a device with type "Uni-Ubi uFace", its IP address and the terminal password
 
 - People are created on the terminal with their name, one card number, and up to three face photos (a `face` credential whose value is a base64 JPEG, under about 700 KB). An unchanged photo is not sent again.
 - Suspended, expired, deleted or no-longer-eligible people are removed from the terminal, because it has no "blocked" flag.
-- Access records are fetched from the terminal's own log every 5 seconds, so events appear a few seconds late, and anything recorded while the server or network was down is collected afterwards (first look-back: 7 days).
+- Access records (face and card) are fetched from the terminal's own log every 5 seconds, so events appear a few seconds late, and anything recorded while the server or network was down is collected afterwards (first look-back: 7 days).
 - Remote door open is supported.
 - Not supported on this terminal: weekly schedules and access groups (the Sync screen warns when a group with a schedule covers a uFace device), fingerprints, PINs, more than one card per person.
 
-**Not yet proven on a real terminal.** Endpoint and parameter names come from the vendor SDK you supplied, but the reply format and record fields are written from how this interface is generally known to behave, and the tests run against a stand-in terminal in `test/fake-uface.ts`. Before relying on it, test against one device: add it, sync one person with a card and a photo, badge in, check the event appears, and open the door. Things most likely to need adjusting: the person-id rules, the record field names (`time`, `type`, `personId`), and the `type=1` argument of door open.
+**Checked on one real terminal (Dec 2026):** connecting, door open, creating and looking up people, and the format of the record log (face and card records). **Not yet checked on a real terminal:** photos, updating and deleting people, and what the "nobody attached" records (model 5) mean; those are currently ignored.
+
+The terminal's own clock can be in any time zone (the test unit was on UTC+8 in South Africa). Event times are still correct, because the terminal reports absolute times, and the driver works out the terminal's zone from its records. Set the terminal's time zone correctly anyway, or the time shown on its screen and its own time-window rules will be wrong.
+
+If a terminal's log cannot be read, the Sync screen lists it under "Terminals whose event log could not be read".
 
 The terminal password is sent over plain HTTP on the site LAN (that is how the terminal works) and is stored in the database unencrypted for now.
 
