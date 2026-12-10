@@ -4,6 +4,7 @@ import { createApi } from './api/server.ts';
 import { DriverRegistry } from './drivers/driver.ts';
 import { LocalDriverHost } from './drivers/host.ts';
 import { SimulatorDriver } from './drivers/simulator.ts';
+import { UfaceDriver } from './drivers/uface.ts';
 import { AuthService } from './auth.ts';
 import { AgentHub, CompositeHost } from './agent/hub.ts';
 import { randomBytes } from 'node:crypto';
@@ -22,7 +23,8 @@ for (const pair of (process.env.ACCESSCTL_TOKENS ?? '').split(',').filter(Boolea
 if (demo && !Object.keys(tokens).length) tokens['demo-token'] = 'demo';
 
 const registry = new DriverRegistry();
-registry.register('simulator', () => new SimulatorDriver()); // real vendors register here as they are built
+registry.register('simulator', () => new SimulatorDriver());
+registry.register('uface', () => new UfaceDriver()); // Uni-Ubi uFace over LAN HTTP; other vendors register here as they are built
 const localHost = new LocalDriverHost(registry);
 const store = new Store(dbPath);
 const hub = new AgentHub(store);
@@ -80,6 +82,8 @@ if (demo) {
 }
 
 setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
+
+setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)); }, 5000).unref();
 
 // background sync loop + graceful shutdown
 const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);

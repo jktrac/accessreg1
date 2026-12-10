@@ -66,10 +66,11 @@ const views = {
   async devices() {
     const list = await api('GET', 'devices');
     const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'Direction: not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t)));
-    const vendor = h('select', {}, ['simulator'].map(v => h('option', {}, v)));
+    const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace']].map(([v, t]) => h('option', { value: v }, t)));
+    const dpw = h('input', { type: 'password', placeholder: 'Terminal password (uFace)', autocomplete: 'off' });
     const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
-    return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, area, site, dir,
-        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
+    return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
+        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Users', ''], list.map(d => [
         d.name, d.vendor,
         h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'), h('span', { class: 'pill ' + (d.online ? 'ok' : 'bad') }, d.online ? 'online' : 'offline'),

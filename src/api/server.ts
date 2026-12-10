@@ -129,7 +129,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'devices' && !b && m === 'POST') {
         need('admin');
         for (const k of ['name', 'vendor', 'host']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
-        return send(201, svc.addDevice(tenant, body, actor));
+        if (body.port !== undefined && !(Number.isInteger(body.port) && body.port > 0 && body.port < 65536)) throw new HttpError(400, 'port must be 1-65535');
+        const { options: _o, ...dev } = svc.addDevice(tenant, body, actor); // options hold the terminal password: never sent back
+        return send(201, dev);
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
@@ -234,7 +236,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'groups' && !b && m === 'GET') return send(200, svc.store.listGroups(tenant));
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
-      if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); return send(200, svc.updateDevice(tenant, b, body, actor)); }
+      if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
       if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce(Date.now(), tenant)), pending: svc.store.pending(tenant) });
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.slice(-50) });
       if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));

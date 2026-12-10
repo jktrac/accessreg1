@@ -52,6 +52,36 @@ export class AccessService {
     return isNew;
   }
 
+  private pollingLogs = false;
+  /**
+   * Fetch access records from terminals that keep their own log (drivers with logPull). This is how events arrive from
+   * terminals without a live feed, and it also fills the gap after a terminal or the network was down.
+   * A cursor per device remembers how far we got; records are de-duplicated on ingest, so overlap is harmless.
+   */
+  async pollLogs(tenantId?: string, now = Date.now()): Promise<number> {
+    if (this.pollingLogs) return 0;
+    this.pollingLogs = true; let added = 0;
+    try {
+      for (const t of tenantId ? [tenantId] : this.store.tenants()) for (const d of this.store.listDevices(t)) {
+        try {
+          const drv = await this.host.driverFor(d);
+          if (!drv.capabilities().logPull || !drv.pullLogs) continue;
+          const key = 'logcursor:' + d.id;
+          const since = this.store.getSetting(t, key) ?? new Date(now - 7 * 86_400_000).toISOString();
+          let latest = since;
+          for (const e of await drv.pullLogs(since)) {
+            const ms = Date.parse(e.time);
+            if (!Number.isFinite(ms) || ms > now + 86_400_000) continue; // a terminal with a wildly wrong clock must not write future events
+            if (this.ingestEvent(t, { ...e, deviceId: d.id })) added++;
+            if (e.time > latest) latest = e.time;
+          }
+          if (latest !== since) this.store.setSetting(t, key, latest);
+        } catch { /* terminal offline or misconfigured: the device list shows it, and we try again next round */ }
+      }
+    } finally { this.pollingLogs = false; }
+    return added;
+  }
+
   subscribe(cb: (tenantId: string, e: AccessEvent) => void) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
   // ---- devices

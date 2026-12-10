@@ -1,5 +1,6 @@
 import { DriverRegistry } from './drivers/driver.ts';
 import { SimulatorDriver } from './drivers/simulator.ts';
+import { UfaceDriver } from './drivers/uface.ts';
 import { SiteAgent } from './agent/agent.ts';
 
 // Runs at the customer site, next to the terminals. Only makes outbound HTTPS calls.
@@ -12,7 +13,8 @@ if (host.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(host.host
 }
 
 const registry = new DriverRegistry();
-registry.register('simulator', () => new SimulatorDriver()); // real vendor drivers register here as they are built
+registry.register('simulator', () => new SimulatorDriver());
+registry.register('uface', () => new UfaceDriver());
 
 const agent = new SiteAgent({ cloudUrl, key, registry, log: m => console.log(new Date().toISOString(), m) });
 console.log('accessctl site agent started, cloud:', host.origin);

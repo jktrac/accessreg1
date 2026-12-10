@@ -49,6 +49,20 @@ On-site logic uses the reader direction (set each terminal as entry or exit). 'B
 Someone "in" for more than 16 h is flagged stale: excluded from headcount but kept on the muster list. Look-back for on-site is 3 days.
 Events store the area/direction they had when they happened. Not built: custom report builder, scheduled report emails, Power BI feed.
 
+## uFace driver (Uni-Ubi)
+
+Add a device with type "Uni-Ubi uFace", its IP address and the terminal password (port 8090 is assumed). At a SaaS site, give the device the site name so the site agent talks to it.
+
+- People are created on the terminal with their name, one card number, and up to three face photos (a `face` credential whose value is a base64 JPEG, under about 700 KB). An unchanged photo is not sent again.
+- Suspended, expired, deleted or no-longer-eligible people are removed from the terminal, because it has no "blocked" flag.
+- Access records are fetched from the terminal's own log every 5 seconds, so events appear a few seconds late, and anything recorded while the server or network was down is collected afterwards (first look-back: 7 days).
+- Remote door open is supported.
+- Not supported on this terminal: weekly schedules and access groups (the Sync screen warns when a group with a schedule covers a uFace device), fingerprints, PINs, more than one card per person.
+
+**Not yet proven on a real terminal.** Endpoint and parameter names come from the vendor SDK you supplied, but the reply format and record fields are written from how this interface is generally known to behave, and the tests run against a stand-in terminal in `test/fake-uface.ts`. Before relying on it, test against one device: add it, sync one person with a card and a photo, badge in, check the event appears, and open the door. Things most likely to need adjusting: the person-id rules, the record field names (`time`, `type`, `personId`), and the `type=1` argument of door open.
+
+The terminal password is sent over plain HTTP on the site LAN (that is how the terminal works) and is stored in the database unencrypted for now.
+
 ## Time & attendance
 
 Turn on "Time & attendance" for a person and give them a shift (Time & Attendance screen). Clock-ins come from the same device events as access control, so one terminal serves both.
