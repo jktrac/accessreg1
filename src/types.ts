@@ -66,6 +66,8 @@ export interface Device {
   direction?: 'in' | 'out' | 'both';
   /** IANA time zone the terminal's own clock should be on, e.g. Africa/Johannesburg. Set when an admin sets the clock; the clock is then kept in step automatically. */
   timeZone?: string;
+  /** True for a reader that must not count as a clock for time & attendance (an internal door, for example). */
+  excludeFromTna?: boolean;
   options?: Record<string, unknown>;
 }
 

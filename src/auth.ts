@@ -11,7 +11,7 @@ export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 
 export interface AdminRecord {
   username: string; role: Role; hash: string; salt: string;
-  failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; createdAt: string;
+  failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
 export interface Principal { tenant: string; username: string; role: Role }
 
@@ -86,7 +86,13 @@ export class AuthService {
     if (rec.lockedUntil > now) { this.store.audit(tenant, username, 'login.locked', {}); throw new HttpError(429, 'account temporarily locked'); }
     const ok = timingSafeEqual(got, Buffer.from(rec.hash, 'hex'));
     let totpOk = true;
-    if (ok && rec.totpEnabled) totpOk = !!code && totp(rec.totpSecret!, now).includes(String(code));
+    let step: number | undefined;
+    if (ok && rec.totpEnabled) {
+      const i = code ? totp(rec.totpSecret!, now).indexOf(String(code)) : -1;
+      step = i < 0 ? undefined : Math.floor(now / 30_000) + i - 1;
+      // a code that was already used (or an older one) is refused, so a code seen over someone's shoulder is worthless
+      totpOk = step !== undefined && step > (rec.totpLastStep ?? 0);
+    }
     if (!ok || !totpOk) {
       rec.failed += 1;
       if (rec.failed >= this.policy.maxFailures) { rec.lockedUntil = now + this.policy.lockoutMs; rec.failed = 0; this.store.audit(tenant, username, 'login.lockout', {}); }
@@ -98,7 +104,7 @@ export class AuthService {
       // allowed to sign in so they can enrol, but flagged in the audit trail
       this.store.audit(tenant, username, 'login.2fa_not_enrolled', {});
     }
-    rec.failed = 0; rec.lockedUntil = 0; this.store.putAdmin(tenant, username, rec);
+    rec.failed = 0; rec.lockedUntil = 0; if (step !== undefined) rec.totpLastStep = step; this.store.putAdmin(tenant, username, rec);
     const token = randomBytes(32).toString('base64url');
     const expiresAt = now + this.policy.sessionMs;
     this.store.putSession(sha(token), tenant, username, expiresAt); // only the hash is stored
@@ -162,7 +168,7 @@ export class AuthService {
     const rec = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
     const candidate = rec.totpEnabled ? rec.totpPending : rec.totpSecret;
     if (!candidate || !totp(candidate).includes(String(code))) throw new HttpError(400, 'code did not match');
-    rec.totpSecret = candidate; delete rec.totpPending; rec.totpEnabled = true;
+    rec.totpSecret = candidate; delete rec.totpPending; delete rec.totpLastStep; rec.totpEnabled = true; // a new secret starts a new sequence of codes
     this.store.putAdmin(p.tenant, p.username, rec);
     this.store.audit(p.tenant, p.username, '2fa.enabled', {});
   }

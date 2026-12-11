@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { personFields } from '../validate.ts';
+import { importPeople } from '../import.ts';
 import { AccessService, HttpError } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
@@ -60,41 +63,15 @@ function makeLoginLimiter(maxPerMinute: number) {
     const recent = (attempts.get(ip) ?? []).filter(t => now - t < 60_000);
     if (recent.length >= maxPerMinute) throw new HttpError(429, 'too many attempts, try again shortly');
     recent.push(now); attempts.set(ip, recent);
+    if (attempts.size > 5000) for (const [k, v] of attempts) if (!v.some(t => now - t < 60_000)) attempts.delete(k); // do not grow without bound
   };
 }
 
-/**
- * The only person fields a caller may set, each checked. Tenant, id, visitor ID hashes and internal flags can never be set from outside.
- * Fields that are absent are left as they are; an empty string or null clears an optional field.
- */
-function personFields(body: any): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const text = (k: string, max: number, required = false) => {
-    if (body[k] === undefined) return;
-    if (body[k] === null || body[k] === '') { if (required) throw new HttpError(400, `${k} cannot be empty`); out[k] = undefined; return; }
-    if (typeof body[k] !== 'string' || body[k].length > max) throw new HttpError(400, `${k} must be text of at most ${max} characters`);
-    out[k] = body[k].trim();
-    if (required && !out[k]) throw new HttpError(400, `${k} cannot be empty`);
-  };
-  text('firstName', 80, true); text('employeeNo', 40); text('email', 120); text('phone', 40); text('company', 120); text('shiftId', 64);
-  if (body.lastName !== undefined) { if (typeof body.lastName !== 'string' || body.lastName.length > 80) throw new HttpError(400, 'lastName must be text of at most 80 characters'); out.lastName = body.lastName.trim(); }
-  if (out.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(out.email))) throw new HttpError(400, 'email does not look like an email address');
-  const pick = (k: string, allowed: string[]) => { if (body[k] === undefined) return; if (!allowed.includes(body[k])) throw new HttpError(400, `${k} must be one of: ${allowed.join(', ')}`); out[k] = body[k]; };
-  pick('kind', ['employee', 'contractor', 'visitor']); pick('status', ['active', 'suspended', 'inactive', 'blacklist']);
-  for (const k of ['activeFrom', 'expiresAt']) {
-    if (body[k] === undefined) continue;
-    if (body[k] === null || body[k] === '') { out[k] = undefined; continue; }
-    if (typeof body[k] !== 'string' || !Number.isFinite(Date.parse(body[k]))) throw new HttpError(400, `${k} must be a date`);
-    out[k] = new Date(body[k]).toISOString();
-  }
-  for (const k of ['antiPassback', 'tna']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
-  if (body.accessGroupIds !== undefined) { if (!Array.isArray(body.accessGroupIds) || !body.accessGroupIds.every((g: unknown) => typeof g === 'string')) throw new HttpError(400, 'accessGroupIds must be a list'); out.accessGroupIds = body.accessGroupIds; }
-  if (body.permits !== undefined) {
-    if (!Array.isArray(body.permits) || !body.permits.every((x: any) => x && typeof x.type === 'string' && typeof x.expiresAt === 'string' && Number.isFinite(Date.parse(x.expiresAt)))) throw new HttpError(400, 'permits must be a list of { type, expiresAt }');
-    out.permits = body.permits.map((x: any) => ({ type: x.type, expiresAt: x.expiresAt }));
-  }
-  return out;
-}
+/** Sent with every response: no MIME sniffing, no framing by other sites, no referrer leakage. API responses allow nothing to load at all. */
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'cross-origin-resource-policy': 'same-origin',
+};
 
 /** The running version, from package.json. Shown in the header after sign-in (not before, so it is not advertised to strangers). */
 const VERSION: string = (() => { try { return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })();
@@ -105,12 +82,20 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
 
   return createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const send = (code: number, body: unknown, type = 'application/json') => {
-      res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...SECURITY_HEADERS });
       res.end(type === 'application/json' ? JSON.stringify(body) : String(body));
     };
     try {
       const url = new URL(req.url ?? '/', 'http://x');
-      if (req.method === 'GET' && url.pathname === '/') return send(200, page(), 'text/html; charset=utf-8');
+      if (req.method === 'GET' && url.pathname === '/') {
+        // The page's one script runs only with this request's nonce, so injected markup can never execute script.
+        // Styles keep 'unsafe-inline' because the page uses style attributes; no script, frame, form target or base URL from elsewhere is allowed.
+        const nonce = randomBytes(16).toString('base64');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS,
+          'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+          'permissions-policy': 'camera=(self), microphone=(), geolocation=()' });
+        return res.end(page().replace(/<script>/g, `<script nonce="${nonce}">`));
+      }
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
       if (url.pathname.startsWith('/agent/') && opts.hub) {
         const hub = opts.hub;
@@ -195,6 +180,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return send(200, svc.savePerson(tenant, { ...cur, ...personFields(body) }, actor));
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'people' && b === 'import' && !c && m === 'POST') {
+        need('admin');
+        if (typeof body.csv !== 'string' || !body.csv.trim()) throw new HttpError(400, 'csv required');
+        return send(200, importPeople(svc, tenant, body.csv, { dryRun: body.dryRun !== false, updateExisting: body.updateExisting === true }, actor));
+      }
       if (a === 'people' && b && c === 'pin' && m === 'POST') return send(201, svc.newPin(tenant, b, actor));
       if (a === 'people' && b && c === 'pin' && m === 'DELETE') return send(200, svc.removePin(tenant, b, actor));
       if (a === 'people' && b && c === 'face-capture' && m === 'POST') {
@@ -239,7 +229,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="tna-${b}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="tna-${b}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(rows, Object.keys(rows[0] ?? { info: '' }).map(k => ({ key: k, label: k })) as any));
         };
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
@@ -268,7 +258,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         else return send(404, { error: 'unknown report' });
         if (q('format') === 'csv') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, rows: rows.length }); // exports contain personal data: keep a record
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${b}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${b}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(rows, cols.map(([key, label]) => ({ key, label })) as any));
         }
         return send(200, { rows, truncated });

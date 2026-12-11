@@ -109,7 +109,7 @@ export class AccessService {
   }
 
   /** Change a device's name or area. An area change re-evaluates who may be on every device. */
-  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string }, actor = 'system'): Device {
+  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string; excludeFromTna?: boolean }, actor = 'system'): Device {
     const d = this.store.listDevices(tenantId).find(x => x.id === id);
     if (!d) throw new HttpError(404, 'device not found');
     const next: Device = { ...d };
@@ -128,6 +128,7 @@ export class AccessService {
       next.port = patch.port ?? undefined;
     }
     if (patch.siteId !== undefined) next.siteId = patch.siteId || undefined;
+    if (patch.excludeFromTna !== undefined) { if (typeof patch.excludeFromTna !== 'boolean') throw new HttpError(400, 'excludeFromTna must be true or false'); next.excludeFromTna = patch.excludeFromTna || undefined; }
     if (patch.password !== undefined && patch.password !== '') {
       if (typeof patch.password !== 'string' || patch.password.length > 128) throw new HttpError(400, 'password must be text of at most 128 characters');
       next.options = { ...(d.options ?? {}), password: patch.password };
@@ -209,7 +210,7 @@ export class AccessService {
         if (stuck) out.push(`${stuck} change${stuck > 1 ? 's' : ''} not accepted by the terminal. See the Sync screen.`);
         return out;
       };
-      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
+      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       try {
         const drv = await this.host.driverFor(d);
         const info = await drv.info();

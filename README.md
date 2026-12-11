@@ -83,6 +83,19 @@ Devices > Edit (admins) changes a terminal's name, address, port, password, area
 
 `npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
 
+## Importing people from a spreadsheet
+
+People > "Import from CSV" (admins). Save the spreadsheet as CSV with a heading row; comma, semicolon or tab separated all work. Headings recognised (several spellings each): Employee no, First name, Last name (or Full name), Email, Phone, Company, Card, Groups (several separated by `;`), Status, Expires (YYYY-MM-DD or DD/MM/YYYY). Other columns are ignored and listed.
+
+- Choosing a file only checks it: the screen shows how many people would be added, updated or left alone, and each problem with its line number. Nothing is saved until "Import" is pressed.
+- People are matched by employee number. Existing people are changed only when "Also update people who already exist" is ticked, and then an empty cell leaves that value as it is.
+- Rows with a problem are skipped and the rest are imported. A card that belongs to someone else is never taken from them. Importing the same file twice changes nothing.
+- Up to 5,000 people and about 900 KB per file.
+
+## Security headers and sign-in hardening
+
+Every response carries headers that stop the pages being framed by another site or loading anything from elsewhere, and the admin page's script only runs with a one-time value issued with that page (a Content Security Policy with a nonce). A two-factor code can be used once only. Expired sessions are deleted every minute.
+
 ## Version, status and passwords on screen
 
 - The running version (from `package.json`) is shown next to the title after sign-in.
@@ -142,6 +155,10 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Per day: worked, normal, overtime, Sunday, public-holiday, late and early minutes. Statuses: present, absent, rest, worked on a rest day, incomplete (missing punch), in progress.
 - Payroll export refuses (HTTP 409) while any day in the range has a missing clock-in/out. Fix those with a correction (admin, reason required, audited; original punches are kept).
 - Reports: daily timesheet, period summary, late, early, absent, present, overtime, first-in/last-out, missing punches, hours. All export to CSV.
+- Double taps: a second tap by the same person at the same reader within 60 seconds (configurable) is ignored.
+- A reader can be marked "Do not count for time & attendance" (Devices > Edit), for internal doors.
+- Optional rule: do not pay time between clocking out and back in during the day (the larger of that time and the break is deducted). The timesheet shows the minutes away either way.
+- Optional rule: credit normal shift hours for a rostered public holiday that is not worked.
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
 - Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
 

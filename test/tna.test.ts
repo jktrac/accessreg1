@@ -170,3 +170,40 @@ test('API: payroll CSV is audited, neutralises formulas, and refuses when days a
   assert.equal((await fetch(base + '/api/tna/shifts')).status, 401);
   server.close();
 });
+
+test('double taps are ignored, excluded readers do not count, time off site can be deducted, unworked holidays can be paid', () => {
+  const { svc, tna, person, punch, day } = setup();
+  const a = person('Ann');
+  // Monday: double tap in the morning on a single reader would otherwise flip in/out for the whole day
+  for (const t of ['08:00', '17:00']) punch(a, 'both', `2026-11-02T${t}`);
+  svc.ingestEvent(T, { deviceId: 'both', deviceEventId: 'dbl', time: new Date(Date.parse(utc('2026-11-02T08:00')) + 20_000).toISOString(), type: 'access_granted', userId: a.id });
+  let r = day(tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER), a.id, '2026-11-02');
+  assert.deepEqual([r.status, r.workedMin], ['present', 480]);
+  tna.setRules(T, { duplicatePunchSeconds: 0 });
+  assert.equal(day(tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER), a.id, '2026-11-02').workedMin, 0, 'without the rule the second tap is read as clocking out 20 seconds after arriving');
+  tna.setRules(T, { duplicatePunchSeconds: 60 });
+  // Tuesday: out for 2.5 hours in the middle of the day
+  punch(a, 'in', '2026-11-03T08:00'); punch(a, 'out', '2026-11-03T11:00'); punch(a, 'in', '2026-11-03T13:30'); punch(a, 'out', '2026-11-03T17:00');
+  r = day(tna.timesheet(T, '2026-11-03', '2026-11-03', undefined, NOW_AFTER), a.id, '2026-11-03');
+  assert.deepEqual([r.awayMin, r.workedMin], [150, 480], 'by default only the break is deducted');
+  tna.setRules(T, { deductTimeOffSite: true });
+  r = day(tna.timesheet(T, '2026-11-03', '2026-11-03', undefined, NOW_AFTER), a.id, '2026-11-03');
+  assert.deepEqual([r.awayMin, r.workedMin, r.normalMin], [150, 390, 390], 'the 150 minutes away replace the 60 minute break');
+  // Wednesday: passes an internal door that is not a clock
+  svc.addDevice(T, { id: 'inner', name: 'Server room', vendor: 'simulator', host: 'h', direction: 'out' });
+  punch(a, 'in', '2026-11-04T08:00'); punch(a, 'inner', '2026-11-04T10:00'); punch(a, 'out', '2026-11-04T17:00'); punch(a, 'inner', '2026-11-04T17:30');
+  assert.equal(day(tna.timesheet(T, '2026-11-04', '2026-11-04', undefined, NOW_AFTER), a.id, '2026-11-04').workedMin, 510, 'the inner door stretches the day while it counts');
+  svc.updateDevice(T, 'inner', { excludeFromTna: true });
+  r = day(tna.timesheet(T, '2026-11-04', '2026-11-04', undefined, NOW_AFTER), a.id, '2026-11-04');
+  assert.deepEqual([r.workedMin, r.awayMin], [480, 0]);
+  // Thursday is a public holiday she is rostered on and does not work
+  tna.setRules(T, { holidays: ['2026-11-05'] });
+  r = day(tna.timesheet(T, '2026-11-05', '2026-11-05', undefined, NOW_AFTER), a.id, '2026-11-05');
+  assert.deepEqual([r.normalMin, r.status], [0, 'rest']);
+  tna.setRules(T, { payHolidayNotWorked: true });
+  r = day(tna.timesheet(T, '2026-11-05', '2026-11-05', undefined, NOW_AFTER), a.id, '2026-11-05');
+  assert.deepEqual([r.normalMin, r.holidayMin, r.note], [480, 0, 'paid public holiday (not worked)']);
+  assert.equal(tna.payroll(T, '2026-11-05', '2026-11-05', NOW_AFTER)[0].normalHours, 8);
+  assert.throws(() => tna.setRules(T, { duplicatePunchSeconds: 9999 }), /0-600/);
+  assert.throws(() => tna.setRules(T, { deductTimeOffSite: 'yes' as any }), /true or false/);
+});

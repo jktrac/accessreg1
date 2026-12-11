@@ -104,3 +104,37 @@ test('a terminal can be re-addressed, given a new password, and deleted', async 
   assert.equal((await call('DELETE', '/api/devices/gate')).status, 404);
   svc.savePerson('t', { ...ann, firstName: 'Anne' }); assert.equal(store.pending('t'), 0, 'nothing is queued for a deleted device');
 });
+
+test('a two-factor code works once: the same code, or an older one, is refused afterwards', async () => {
+  const { totp } = await import('../src/auth.ts');
+  const store = new Store(), auth = new AuthService(store);
+  await auth.createAdmin('t', 'admin', 'Correct-Horse-9x', 'admin');
+  const me = { tenant: 't', username: 'admin', role: 'admin' as const };
+  const { secret } = auth.beginTotp(me); auth.confirmTotp(me, totp(secret)[1]);
+  const t0 = Date.parse('2026-12-11T10:00:10Z'), code = totp(secret, t0)[1];
+  await auth.login('t', 'admin', 'Correct-Horse-9x', code, t0);
+  await assert.rejects(auth.login('t', 'admin', 'Correct-Horse-9x', code, t0 + 5000), /invalid credentials/, 'replayed within its window');
+  await assert.rejects(auth.login('t', 'admin', 'Correct-Horse-9x', totp(secret, t0)[0], t0 + 6000), /invalid credentials/, 'the previous code');
+  await auth.login('t', 'admin', 'Correct-Horse-9x', totp(secret, t0 + 30_000)[1], t0 + 30_000);
+  assert.ok(JSON.stringify(store.auditLog('t')).includes('bad code'));
+});
+
+test('expired sessions are removed; the page and the API send strict security headers', async t => {
+  const store = new Store(), svc = new AccessService(store, new LocalDriverHost(registry()), [1]), auth = new AuthService(store);
+  await auth.createAdmin('t', 'admin', 'Correct-Horse-9x', 'admin');
+  const old = await auth.login('t', 'admin', 'Correct-Horse-9x', undefined, Date.now() - 9 * 3600_000), live = await auth.login('t', 'admin', 'Correct-Horse-9x');
+  assert.equal(store.purgeSessions(), 1);
+  assert.equal(auth.authenticate(old.token), undefined); assert.ok(auth.authenticate(live.token));
+  const server = createApi(svc, { auth }); await new Promise<void>(r => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const page = await fetch(base + '/'), html = await page.text(), csp = page.headers.get('content-security-policy')!;
+  const nonce = csp.match(/script-src 'nonce-([^']+)'/)![1];
+  assert.ok(html.includes(`<script nonce="${nonce}">`)); assert.equal(/<script>/.test(html), false, 'no script without the nonce');
+  assert.equal(/script-src[^;]*unsafe-inline/.test(csp), false);
+  for (const need of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"]) assert.ok(csp.includes(need), need);
+  assert.notEqual((await fetch(base + '/')).headers.get('content-security-policy'), csp, 'a fresh nonce each time');
+  const api = await fetch(base + '/api/people', { headers: { authorization: 'Bearer ' + live.token } });
+  assert.deepEqual([api.headers.get('x-frame-options'), api.headers.get('x-content-type-options'), api.headers.get('referrer-policy'), api.headers.get('content-security-policy')],
+    ['DENY', 'nosniff', 'no-referrer', "default-src 'none'; frame-ancestors 'none'"]);
+});

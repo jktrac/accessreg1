@@ -100,14 +100,16 @@ const views = {
       const di = h('select', { id: 'de-dir' }, [['', 'Not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t))); di.value = d.direction || '';
       const err = h('p', { class: 'bad', id: 'de-error' }), close = () => { dedit.hidden = true; dedit.replaceChildren(); holdRefresh = false; };
       const wipe = h('input', { type: 'checkbox', id: 'de-wipe' }); wipe.checked = true;
+      const noTna = h('input', { type: 'checkbox', id: 'de-notna' }); noTna.checked = !!d.excludeFromTna;
       const tz = h('input', { id: 'de-tz', value: d.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Johannesburg', title: 'Time zone name, e.g. Africa/Johannesburg', style: 'min-width:220px' }), clk = h('span', { id: 'de-clockmsg', class: 'mute' });
       dedit.replaceChildren(h('h3', {}, 'Edit ' + d.name),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), fld('New terminal password', pw)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Area', ar), fld('Site', si), fld('Direction', di)),
+        h('label', { style: 'display:block;margin-top:10px' }, noTna, ' Do not count this reader for time & attendance (an internal door, for example)'),
         h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
           err.textContent = '';
-          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
         ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),
@@ -330,13 +332,44 @@ const views = {
           h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
     };
     find.oninput = () => { peopleFilter = find.value; draw(); };
-    const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count), holder);
+    const imp = h('div', { class: 'card', hidden: '', id: 'imp' });
+    const TEMPLATE = 'Employee no,First name,Last name,Email,Phone,Company,Card,Groups,Status,Expires\nE1001,Thandi,Nkosi,thandi@example.co.za,082 000 0000,,0004521,Office staff,active,\nE1002,Pieter,Botha,,,,,Office staff;Warehouse,active,2027-06-30\n';
+    const openImport = () => {
+      const file = h('input', { type: 'file', accept: '.csv,text/csv,text/plain', id: 'imp-file' }), upd = h('input', { type: 'checkbox', id: 'imp-update' });
+      const out = h('div', { id: 'imp-out' }), close = () => { imp.hidden = true; imp.replaceChildren(); };
+      let csv = '';
+      const show = (r, done) => {
+        const kids = [h('p', { id: 'imp-summary' }, done ? `Imported. ${r.created} added, ${r.updated} updated, ${r.unchanged} left as they were` + (r.errors.length ? `, ${r.errors.length} row(s) skipped.` : '.')
+          : `${r.total} row(s) read: ${r.created} to add, ${r.updated} to update, ${r.unchanged} already up to date` + (r.errors.length ? `, ${r.errors.length} with a problem (these will be skipped).` : '.'))];
+        if (r.ignoredColumns.length) kids.push(h('p', { class: 'mute' }, 'Columns not used: ' + r.ignoredColumns.join(', ') + '.'));
+        if (r.errors.length) kids.push(table(['Line in file', 'Problem'], r.errors.map(e => [String(e.line), h('span', { class: 'bad', style: 'white-space:normal' }, e.message)])));
+        if (!done && r.created + r.updated > 0) kids.push(h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'imp-go', onclick: async () => {
+          try { const res = await api('POST', 'people/import', { csv, dryRun: false, updateExisting: upd.checked }); list.splice(0, list.length, ...(await api('GET', 'people'))); draw(); show(res, true); } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Not imported: ' + e.message)); } } },
+          `Import ${r.created + r.updated} ${r.created + r.updated === 1 ? 'person' : 'people'}`)));
+        if (!done && r.created + r.updated === 0) kids.push(h('p', { class: 'mute' }, 'Nothing to import from this file.'));
+        out.replaceChildren(...kids);
+      };
+      const check = async () => { if (!csv) return; out.replaceChildren(h('p', { class: 'mute' }, 'Checking the file…'));
+        try { show(await api('POST', 'people/import', { csv, dryRun: true, updateExisting: upd.checked }), false); } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, e.message)); } };
+      file.onchange = async () => { const f = file.files[0]; if (!f) return;
+        if (f.size > 900000) { out.replaceChildren(h('p', { class: 'bad' }, 'That file is too large (900 KB at most). Split it into smaller files.')); return; }
+        csv = await f.text(); check(); };
+      upd.onchange = check;
+      const tpl = h('a', { href: URL.createObjectURL(new Blob([TEMPLATE], { type: 'text/csv' })), download: 'people-template.csv' }, 'Download a template');
+      imp.replaceChildren(h('h3', {}, 'Import people from a CSV file'),
+        h('p', { class: 'mute' }, 'Save your spreadsheet as CSV. The first row must be headings: First name and Last name are needed; Employee no, Email, Phone, Company, Card, Groups (separate several with ;), Status and Expires are optional. Nothing is saved until you press Import.'),
+        h('div', { class: 'row' }, file, tpl),
+        h('label', { style: 'display:block;margin:10px 0' }, upd, ' Also update people who already exist (matched by employee number)'),
+        out, h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: close }, 'Close')));
+      imp.hidden = false; imp.scrollIntoView({ block: 'nearest' });
+    };
+    const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count, role === 'admin' ? h('button', { id: 'imp-open', onclick: openImport }, 'Import from CSV') : ''), holder);
     draw();
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
-          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed,
+          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed, imp,
       peopleCard];
   },
   async events() {
@@ -533,11 +566,17 @@ const views = {
     const num = (v, t, step) => h('input', { type: 'number', value: String(v), step: step || '1', style: 'width:90px', title: t });
     const tz = num(rules.tzOffsetMinutes, 'Site clock offset from UTC, minutes (SAST = 120)'), minOt = num(rules.minOvertimeMinutes, 'Ignore overtime below this many minutes'), rnd = num(rules.overtimeRoundMinutes, 'Round overtime down to this many minutes (0 = none)');
     const r1 = num(rules.overtimeRate, 'Overtime rate', '0.1'), r2 = num(rules.sundayRate, 'Sunday rate', '0.1'), r3 = num(rules.holidayRate, 'Public holiday rate', '0.1');
+    const dup = num(rules.duplicatePunchSeconds, 'A second tap by the same person at the same reader within this time is ignored (0 = keep all)');
+    const away = h('input', { type: 'checkbox', id: 'tna-away' }); away.checked = !!rules.deductTimeOffSite;
+    const paidHol = h('input', { type: 'checkbox', id: 'tna-paidhol' }); paidHol.checked = !!rules.payHolidayNotWorked;
     cards.push(h('div', { class: 'card' }, h('h3', {}, 'Pay rules'), h('p', { class: 'mute' }, 'These start as typical South African defaults. Check them against your policy and the BCEA before using payroll output.'),
       h('div', { class: 'row' }, h('label', {}, 'UTC offset (min) ', tz), h('label', {}, 'Min overtime (min) ', minOt), h('label', {}, 'Round overtime (min) ', rnd)),
       h('div', { class: 'row' }, h('label', {}, 'Overtime × ', r1), h('label', {}, 'Sunday × ', r2), h('label', {}, 'Holiday × ', r3)),
+      h('div', { class: 'row' }, h('label', {}, 'Ignore a repeat tap within (seconds) ', dup)),
+      h('div', {}, h('label', { style: 'display:block;margin:6px 0' }, away, ' Do not pay time between clocking out and back in during the day (the larger of that time and the break is deducted)'),
+        h('label', { style: 'display:block;margin:6px 0 10px' }, paidHol, ' Credit normal shift hours for a rostered public holiday that is not worked')),
       h('div', { class: 'row' }, hol, h('button', { class: 'primary', onclick: async () => { try {
-        await api('POST', 'tna/rules', { tzOffsetMinutes: Number(tz.value), minOvertimeMinutes: Number(minOt.value), overtimeRoundMinutes: Number(rnd.value), overtimeRate: Number(r1.value), sundayRate: Number(r2.value), holidayRate: Number(r3.value), holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+        await api('POST', 'tna/rules', { tzOffsetMinutes: Number(tz.value), minOvertimeMinutes: Number(minOt.value), overtimeRoundMinutes: Number(rnd.value), overtimeRate: Number(r1.value), sundayRate: Number(r2.value), holidayRate: Number(r3.value), duplicatePunchSeconds: Number(dup.value), deductTimeOffSite: away.checked, payHolidayNotWorked: paidHol.checked, holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
         render(); } catch (e) { warn(e); } } }, 'Save rules'))));
     cards.push(h('div', { class: 'card' }, h('h3', {}, 'Who is on time & attendance'), table(['Person', 'Time & attendance', 'Shift'], people.filter(p => p.kind === 'employee').map(p => {
       const cb = h('input', { type: 'checkbox' }); cb.checked = !!p.tna;

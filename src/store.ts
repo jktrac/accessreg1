@@ -163,6 +163,8 @@ export class Store {
   getSession(hash: string): { tenant: string; username: string; expires: number } | undefined {
     return this.db.prepare('select tenant,username,expires from session where hash=?').get(hash) as any;
   }
+  /** Remove sessions that have expired. Returns how many. */
+  purgeSessions(now = Date.now()): number { return Number(this.db.prepare('delete from session where expires<?').run(now).changes); }
   dropSession(hash: string) { this.db.prepare('delete from session where hash=?').run(hash); }
   dropSessionsOf(t: string, u: string) { this.db.prepare('delete from session where tenant=? and username=?').run(t, u); }
   deletePerson(t: string, id: string) {
