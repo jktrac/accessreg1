@@ -26,7 +26,18 @@ const registry = new DriverRegistry();
 registry.register('simulator', () => new SimulatorDriver());
 registry.register('uface', () => new UfaceDriver()); // Uni-Ubi uFace over LAN HTTP; other vendors register here as they are built
 const localHost = new LocalDriverHost(registry);
-const store = new Store(dbPath);
+// Secret for QR passes, ID-number hashes and encryption of stored secrets (cards, photos, terminal passwords, 2FA).
+// It must never change for an existing database: stored secrets could no longer be read.
+let secret = process.env.ACCESSCTL_SECRET_KEY ?? '';
+if (!secret) {
+  if (!demo) { console.error('Set ACCESSCTL_SECRET_KEY to a long random string (at least 16 characters). Keep it safe and never change it: it encrypts stored card numbers, photos and terminal passwords, and protects QR passes and blacklist hashes.'); process.exit(1); }
+  secret = randomBytes(24).toString('hex'); console.log('Demo mode: using a temporary secret key (passes and blacklist hashes will not survive a restart).');
+}
+let store: Store;
+try { store = new Store(dbPath, process.env.ACCESSCTL_SECRET_KEY || undefined); } // demo mode without a key stores plainly
+catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
+try { const n = store.encryptExisting(); if (n) console.log(`Encrypted ${n} stored value(s) that were saved before encryption was on.`); }
+catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
 const hub = new AgentHub(store);
 const host = new CompositeHost(store, hub, localHost); // devices at a site with an agent go through the agent
 const svc = new AccessService(store, host);
@@ -45,12 +56,6 @@ if (!Object.keys(tokens).length && !store.countAdmins(boot?.[0] ?? '') && !demo)
   console.error('No way to sign in. Set ACCESSCTL_BOOTSTRAP="tenant:username:password" (or ACCESSCTL_DEMO=1).'); process.exit(1);
 }
 
-// Secret for QR passes and ID-number hashes. Changing it invalidates issued passes and the blacklist hashes.
-let secret = process.env.ACCESSCTL_SECRET_KEY ?? '';
-if (!secret) {
-  if (!demo) { console.error('Set ACCESSCTL_SECRET_KEY to a long random string (at least 16 characters). Keep it safe: it protects QR passes and blacklist hashes.'); process.exit(1); }
-  secret = randomBytes(24).toString('hex'); console.log('Demo mode: using a temporary secret key (passes and blacklist hashes will not survive a restart).');
-}
 const visits = new VisitService(svc, secret);
 
 const server = createApi(svc, {

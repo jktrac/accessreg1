@@ -29,6 +29,7 @@ class EventingHost implements DriverHost {
     }
     return d;
   }
+  forget(device: Device) { this.wired.delete(`${device.tenantId}/${device.id}`); this.inner.forget?.(device); }
 }
 
 /** Application service: the only thing the API (or a future UI/CLI) talks to. */
@@ -101,7 +102,7 @@ export class AccessService {
   }
 
   /** Change a device's name or area. An area change re-evaluates who may be on every device. */
-  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null }, actor = 'system'): Device {
+  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string }, actor = 'system'): Device {
     const d = this.store.listDevices(tenantId).find(x => x.id === id);
     if (!d) throw new HttpError(404, 'device not found');
     const next: Device = { ...d };
@@ -111,10 +112,50 @@ export class AccessService {
       if (patch.direction && !['in', 'out', 'both'].includes(patch.direction)) throw new HttpError(400, 'direction must be in, out or both');
       next.direction = (patch.direction || undefined) as Device['direction'];
     }
+    if (patch.host !== undefined) {
+      if (typeof patch.host !== 'string' || !/^[A-Za-z0-9.\-:]{1,253}$/.test(patch.host.trim())) throw new HttpError(400, 'the address must be an IP address or host name, without http:// or a port');
+      next.host = patch.host.trim();
+    }
+    if (patch.port !== undefined) {
+      if (patch.port !== null && !(Number.isInteger(patch.port) && patch.port > 0 && patch.port < 65536)) throw new HttpError(400, 'port must be 1-65535');
+      next.port = patch.port ?? undefined;
+    }
+    if (patch.siteId !== undefined) next.siteId = patch.siteId || undefined;
+    if (patch.password !== undefined && patch.password !== '') {
+      if (typeof patch.password !== 'string' || patch.password.length > 128) throw new HttpError(400, 'password must be text of at most 128 characters');
+      next.options = { ...(d.options ?? {}), password: patch.password };
+    }
+    const reconnect = next.host !== d.host || next.port !== d.port || next.siteId !== d.siteId || next.options !== d.options;
     this.store.saveDevice(next);
-    this.store.audit(tenantId, actor, 'device.update', { id, areaId: next.areaId });
+    if (reconnect) { this.host.forget?.(d); this.logErrors.delete(`${tenantId}/${id}`); }
+    // never write the password into the audit trail
+    this.store.audit(tenantId, actor, 'device.update', { id, name: next.name, host: next.host, port: next.port, areaId: next.areaId, siteId: next.siteId, passwordChanged: next.options !== d.options || undefined });
     this.engine.configChanged(tenantId);
     return next;
+  }
+
+  /**
+   * Remove a terminal from this system. Its past events stay in the log.
+   * With removePeople, the people this system put on the terminal are deleted from it first, so the door stops opening for them;
+   * if that cannot be done (terminal offline) nothing is deleted, and the caller can choose to delete without it.
+   */
+  async deleteDevice(tenantId: string, id: string, opts: { removePeople?: boolean } = {}, actor = 'system') {
+    const d = this.device(tenantId, id);
+    let removed = 0;
+    if (opts.removePeople) {
+      try {
+        const drv = await this.host.driverFor(d);
+        const ours = new Set(this.store.listPeople(tenantId).map(p => p.id));
+        for (const uid of await drv.listUserIds()) if (ours.has(uid)) { await drv.deleteUser(uid); removed++; }
+      } catch (e: any) {
+        throw new HttpError(502, `Could not remove people from ${d.name} (${String(e?.message ?? e).replace(/^uFace [^:]+: /, '')}). Nothing was deleted. Bring the terminal online and try again, or delete it without removing people.`);
+      }
+    }
+    this.store.deleteDevice(tenantId, id);
+    this.host.forget?.(d); this.logErrors.delete(`${tenantId}/${id}`);
+    this.engine.warnings = this.engine.warnings.filter(w => w.deviceId !== id);
+    this.store.audit(tenantId, actor, 'device.delete', { id, name: d.name, peopleRemovedFromTerminal: opts.removePeople ? removed : 'not requested' });
+    return { deleted: true, peopleRemovedFromTerminal: removed };
   }
 
   // ---- schedules and access groups
@@ -153,7 +194,7 @@ export class AccessService {
 
   async deviceStatuses(tenantId: string): Promise<DeviceStatus[]> {
     return Promise.all(this.store.listDevices(tenantId).map(async d => {
-      const base = { id: d.id, name: d.name, vendor: d.vendor };
+      const base = { id: d.id, name: d.name, vendor: d.vendor, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       try {
         const drv = await this.host.driverFor(d);
         const info = await drv.info();

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import type { AccessEvent, AccessGroup, Credential, Device, Person, Schedule } from './types.ts';
 
 export type OutboxOp = 'upsertUser' | 'deleteUser' | 'pushConfig';
@@ -9,10 +10,19 @@ export interface OutboxRow {
   seq: number;
 }
 
+const SEALED = 'enc:v1:';
+
 /** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
 export class Store {
   db: DatabaseSync;
-  constructor(path = ':memory:') {
+  private key?: Buffer;
+  /**
+   * With a secret, the sensitive values are encrypted before they reach the disk (AES-256-GCM): card numbers, PINs, face photos
+   * and other templates, terminal passwords, two-factor secrets, and the numbers of unknown cards. Names, events and settings are not.
+   * The secret must stay the same for the life of the database: without it those values cannot be read back.
+   */
+  constructor(path = ':memory:', secret?: string) {
+    if (secret) this.key = scryptSync(secret, 'accessctl-at-rest-v1', 32);
     this.db = new DatabaseSync(path);
     this.db.exec(`
       create table if not exists person(id text, tenant text, json text, primary key(tenant,id));
@@ -36,8 +46,48 @@ export class Store {
       create table if not exists session(hash text primary key, tenant text, username text, expires integer);
       create table if not exists audit(id integer primary key autoincrement, tenant text, at text, actor text, action text, detail text);
     `);
+    // A marker sealed with the key, so a wrong or missing key is caught at start-up instead of surfacing later as unreadable data.
+    const mark = this.getSetting('', 'keycheck');
+    if (mark) this.open(mark); else if (this.key) this.setSetting('', 'keycheck', this.seal('ok') as string);
     // databases created before the seq column existed
     if (!(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
+  }
+
+  private seal<T>(v: T): T | string {
+    if (!this.key || typeof v !== 'string' || v.startsWith(SEALED)) return v;
+    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', this.key, iv);
+    const ct = Buffer.concat([c.update(v, 'utf8'), c.final()]);
+    return SEALED + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
+  }
+  private open<T>(v: T): T | string {
+    if (typeof v !== 'string' || !v.startsWith(SEALED)) return v; // written before encryption was switched on
+    if (!this.key) throw new Error('This database holds encrypted values. Start the app with the ACCESSCTL_SECRET_KEY it was created with.');
+    try {
+      const raw = Buffer.from(v.slice(SEALED.length), 'base64'), d = createDecipheriv('aes-256-gcm', this.key, raw.subarray(0, 12));
+      d.setAuthTag(raw.subarray(12, 28));
+      return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+    } catch { throw new Error('Stored secrets cannot be read: ACCESSCTL_SECRET_KEY is not the one this database was created with.'); }
+  }
+  private eventOut(json: string): AccessEvent { const e = JSON.parse(json); if (e.cardNumber) e.cardNumber = this.open(e.cardNumber); return e; }
+  private adminOut(json: string): any { const a = JSON.parse(json); for (const k of ['totpSecret', 'totpPending']) if (a[k]) a[k] = this.open(a[k]); return a; }
+  private deviceOut(json: string): Device { const { optionsEnc, ...d } = JSON.parse(json); return optionsEnc ? { ...d, options: JSON.parse(this.open(optionsEnc) as string) } : d; }
+
+  /** Encrypt anything that was stored before a secret was configured. Safe to run on every start. Returns how many rows changed. */
+  encryptExisting(): number {
+    if (!this.key) return 0;
+    let n = 0;
+    const each = (table: string, hit: (j: any) => boolean, fix: (j: any) => unknown) => {
+      for (const r of this.db.prepare(`select rowid as id, json from ${table}`).all() as any[]) {
+        const j = JSON.parse(r.json); if (!hit(j)) continue;
+        this.db.prepare(`update ${table} set json=? where rowid=?`).run(JSON.stringify(fix(j)), r.id); n++;
+      }
+    };
+    const plain = (v: unknown) => typeof v === 'string' && v !== '' && !v.startsWith(SEALED);
+    each('credential', j => plain(j.value), j => ({ ...j, value: this.seal(j.value) }));
+    each('device', j => !!j.options, ({ options, ...j }) => ({ ...j, optionsEnc: this.seal(JSON.stringify(options)) }));
+    each('admin', j => plain(j.totpSecret) || plain(j.totpPending), j => ({ ...j, totpSecret: this.seal(j.totpSecret), totpPending: this.seal(j.totpPending) }));
+    each('event', j => plain(j.cardNumber), j => ({ ...j, cardNumber: this.seal(j.cardNumber) }));
+    return n;
   }
 
   private put(table: string, tenant: string, id: string, obj: unknown, extra?: string) {
@@ -84,7 +134,7 @@ export class Store {
   listBlacklist(tenant: string): any[] { return (this.db.prepare('select json from blacklist where tenant=?').all(tenant) as any[]).map(r => { const j = JSON.parse(r.json); delete j.hash; return j; }); }
   removeBlacklist(tenant: string, id: string): boolean { return Number(this.db.prepare('delete from blacklist where tenant=? and id=?').run(tenant, id).changes) > 0; }
   addNotification(tenant: string, n: unknown) { this.db.prepare('insert into notification(tenant,json) values(?,?)').run(tenant, JSON.stringify(n)); }
-  listNotifications(tenant: string, limit = 100): any[] { return (this.db.prepare('select json from notification where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => JSON.parse(r.json)); }
+  listNotifications(tenant: string, limit = 100): any[] { return (this.db.prepare('select json from notification where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => this.eventOut(r.json)); }
   getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }
   setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
   tenants(): string[] { return (this.db.prepare('select tenant from person union select tenant from device union select tenant from visit').all() as any[]).map(r => r.tenant); }
@@ -93,16 +143,16 @@ export class Store {
   deleteShift(tenant: string, id: string) { this.db.prepare('delete from shift where tenant=? and id=?').run(tenant, id); }
   saveAdjust(tenant: string, person: string, date: string, a: unknown) { this.db.prepare('insert or replace into tna_adjust(tenant,person,date,json) values(?,?,?,?)').run(tenant, person, date, JSON.stringify(a)); }
   deleteAdjust(tenant: string, person: string, date: string) { this.db.prepare('delete from tna_adjust where tenant=? and person=? and date=?').run(tenant, person, date); }
-  listAdjusts(tenant: string, from: string, to: string): any[] { return (this.db.prepare('select json from tna_adjust where tenant=? and date>=? and date<=?').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json)); }
+  listAdjusts(tenant: string, from: string, to: string): any[] { return (this.db.prepare('select json from tna_adjust where tenant=? and date>=? and date<=?').all(tenant, from, to) as any[]).map(r => this.eventOut(r.json)); }
   getAdmin(t: string, u: string): any | undefined {
     const r = this.db.prepare('select json from admin where tenant=? and username=?').get(t, u) as any;
-    return r ? JSON.parse(r.json) : undefined;
+    return r ? this.adminOut(r.json) : undefined;
   }
-  putAdmin(t: string, u: string, a: unknown) {
-    this.db.prepare('insert or replace into admin(tenant,username,json) values(?,?,?)').run(t, u, JSON.stringify(a));
+  putAdmin(t: string, u: string, a: any) {
+    this.db.prepare('insert or replace into admin(tenant,username,json) values(?,?,?)').run(t, u, JSON.stringify({ ...a, totpSecret: this.seal(a.totpSecret), totpPending: this.seal(a.totpPending) }));
   }
   listAdmins(t: string): any[] {
-    return (this.db.prepare('select json from admin where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+    return (this.db.prepare('select json from admin where tenant=?').all(t) as any[]).map(r => this.adminOut(r.json));
   }
   countAdmins(t: string): number {
     return (this.db.prepare('select count(*) c from admin where tenant=?').get(t) as any).c;
@@ -122,13 +172,22 @@ export class Store {
   auditLog(t: string, limit = 100) {
     return this.db.prepare('select at,actor,action,detail from audit where tenant=? order by id desc limit ?').all(t, limit);
   }
-  saveCredential(c: Credential) { this.put('credential', c.tenantId, c.id, c, c.personId); }
+  saveCredential(c: Credential) { this.put('credential', c.tenantId, c.id, { ...c, value: this.seal(c.value) }, c.personId); }
   credentialsOf(t: string, personId: string): Credential[] {
-    return (this.db.prepare('select json from credential where tenant=? and person=?').all(t, personId) as any[]).map(r => JSON.parse(r.json));
+    return (this.db.prepare('select json from credential where tenant=? and person=?').all(t, personId) as any[]).map(r => { const c = JSON.parse(r.json); c.value = this.open(c.value); return c; });
   }
-  saveDevice(d: Device) { this.put('device', d.tenantId, d.id, d); }
+  saveDevice(d: Device) {
+    const { options, ...rest } = d; // options hold the terminal password
+    this.put('device', d.tenantId, d.id, options && this.key ? { ...rest, optionsEnc: this.seal(JSON.stringify(options)) } : d);
+  }
+  /** Remove a device with its queued changes and per-device settings. Its events stay. */
+  deleteDevice(t: string, id: string) {
+    this.db.prepare('delete from device where tenant=? and id=?').run(t, id);
+    this.db.prepare('delete from outbox where tenant=? and device=?').run(t, id);
+    this.db.prepare('delete from setting where tenant=? and k in (?,?)').run(t, 'logcursor:' + id, 'reconcile-ignore:' + id);
+  }
   listDevices(t: string): Device[] {
-    return (this.db.prepare('select json from device where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+    return (this.db.prepare('select json from device where tenant=?').all(t) as any[]).map(r => this.deviceOut(r.json));
   }
 
   /** Queue a change for a device. One pending row per (device, person): latest op wins. */
@@ -163,7 +222,7 @@ export class Store {
   /** Returns true if the event was new. */
   saveEvent(tenant: string, e: AccessEvent): boolean {
     const r = this.db.prepare('insert or ignore into event(tenant,device,dev_event_id,time,json) values(?,?,?,?,?)')
-      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant }));
+      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant, cardNumber: this.seal(e.cardNumber) }));
     return Number(r.changes) > 0;
   }
   /** A marker for "events stored up to now". Based on arrival order, so it does not depend on any terminal's clock. */
@@ -171,18 +230,18 @@ export class Store {
     return Number((this.db.prepare('select max(rowid) as m from event where tenant=?').get(tenant) as any)?.m ?? 0);
   }
   eventsAfter(tenant: string, device: string, cursor: number): AccessEvent[] {
-    return (this.db.prepare('select json from event where tenant=? and device=? and rowid>? order by rowid').all(tenant, device, cursor) as any[]).map(r => JSON.parse(r.json));
+    return (this.db.prepare('select json from event where tenant=? and device=? and rowid>? order by rowid').all(tenant, device, cursor) as any[]).map(r => this.eventOut(r.json));
   }
   getEvent(tenant: string, device: string, deviceEventId: string): AccessEvent | undefined {
     const r = this.db.prepare('select json from event where tenant=? and device=? and dev_event_id=?').get(tenant, device, deviceEventId) as any;
-    return r ? JSON.parse(r.json) : undefined;
+    return r ? this.eventOut(r.json) : undefined;
   }
   /** Forget stored unknown-card numbers: one particular card (after it is assigned), or all seen before a moment. */
   scrubCardNumbers(tenant: string, by: { card?: string; before?: string }): number {
     let n = 0;
     const rows = this.db.prepare(`select rowid as id, json from event where tenant=? and json like '%"cardNumber"%'` + (by.before ? ' and time<?' : '')).all(...(by.before ? [tenant, by.before] : [tenant])) as any[];
     for (const r of rows) {
-      const e = JSON.parse(r.json);
+      const e = this.eventOut(r.json);
       if (by.card !== undefined && e.cardNumber !== by.card) continue;
       delete e.cardNumber; this.db.prepare('update event set json=? where rowid=?').run(JSON.stringify(e), r.id); n++;
     }

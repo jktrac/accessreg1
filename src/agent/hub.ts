@@ -132,6 +132,7 @@ export class CompositeHost implements DriverHost {
     const agent = device.siteId ? this.store.agentForSite(device.tenantId, device.siteId) : undefined;
     return agent ? new RemoteDriver(this.hub, agent, device) : this.local.driverFor(device);
   }
+  forget(device: Device) { this.local.forget?.(device); }
 }
 
 export { ALLOWED_METHODS };

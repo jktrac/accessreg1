@@ -67,6 +67,18 @@ If a terminal's log cannot be read, the Sync screen lists it under "Terminals wh
 
 The terminal password is sent over plain HTTP on the site LAN (that is how the terminal works) and is stored in the database unencrypted for now.
 
+## Stored secrets are encrypted
+
+When `ACCESSCTL_SECRET_KEY` is set (always, outside demo mode), these are encrypted before they are written to the database: card numbers, PINs, face photos and other templates, terminal passwords, two-factor secrets, and the numbers of unknown cards. Names, events and settings are not encrypted.
+
+- **Never change or lose the key.** Without it those values cannot be read, and the app refuses to start with a different key rather than run with unreadable data. Back the key up separately from the database.
+- A database written before this feature is encrypted in place the next time the app starts.
+- Demo mode without a key stores everything plainly, as before.
+
+## Editing and deleting terminals
+
+Devices > Edit (admins) changes a terminal's name, address, port, password, area, site and direction. A new address or password takes effect at once. "Delete terminal" removes it from the system and keeps its past events; by default it first removes this system's people from the terminal so the door stops opening for them, and refuses if the terminal cannot be reached (untick the box to delete anyway).
+
 ## Adding a card by swiping it
 
 Nobody has to type a card number. There are two ways:

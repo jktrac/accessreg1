@@ -83,10 +83,38 @@ const views = {
     const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace']].map(([v, t]) => h('option', { value: v }, t)));
     const dpw = h('input', { type: 'password', placeholder: 'Terminal password (uFace)', autocomplete: 'off' });
     const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
+    const dedit = h('div', { class: 'card', hidden: '', id: 'dedit' });
+    const editDev = d => {
+      holdRefresh = true; chk.hidden = true;
+      const fld = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
+      const nm = h('input', { id: 'de-name', value: d.name }), ip = h('input', { id: 'de-host', value: d.host || '' }), pt = h('input', { id: 'de-port', type: 'number', min: '1', max: '65535', value: d.port ?? '', placeholder: 'default', style: 'width:110px' });
+      const pw = h('input', { id: 'de-pw', type: 'password', placeholder: 'Leave empty to keep', autocomplete: 'new-password' });
+      const ar = h('input', { id: 'de-area', value: d.areaId || '', placeholder: 'blank = all people allowed' }), si = h('input', { id: 'de-site', value: d.siteId || '', placeholder: 'only if behind an agent' });
+      const di = h('select', { id: 'de-dir' }, [['', 'Not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t))); di.value = d.direction || '';
+      const err = h('p', { class: 'bad', id: 'de-error' }), close = () => { dedit.hidden = true; dedit.replaceChildren(); holdRefresh = false; };
+      const wipe = h('input', { type: 'checkbox', id: 'de-wipe' }); wipe.checked = true;
+      dedit.replaceChildren(h('h3', {}, 'Edit ' + d.name),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), fld('New terminal password', pw)),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Area', ar), fld('Site', si), fld('Direction', di)),
+        h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
+        h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
+          err.textContent = '';
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value }); close(); render(); }
+          catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
+        h('h3', { style: 'margin-top:22px' }, 'Delete this terminal'),
+        h('p', { class: 'mute' }, 'Removes it from this system. Its past events stay in the log and reports.'),
+        h('label', { style: 'display:block;margin-bottom:10px' }, wipe, ' First remove this system\u2019s people from the terminal, so the door stops opening for them. Untick only if the terminal is gone or broken.'),
+        h('button', { id: 'de-delete', class: 'bad', onclick: async () => {
+          if (!confirm(`Delete ${d.name}?` + (wipe.checked ? ' Its people will be removed from the terminal first.' : ' People already on the terminal will STAY on it and can still open the door.'))) return;
+          err.textContent = '';
+          try { await api('DELETE', `devices/${d.id}` + (wipe.checked ? '?removePeople=1' : '')); close(); render(); }
+          catch (e) { err.textContent = e.message; err.scrollIntoView({ block: 'nearest' }); } } }, 'Delete terminal'));
+      dedit.hidden = false; dedit.scrollIntoView({ block: 'nearest' });
+    };
     // Clean-up check: shows who is on a terminal that this system does not know, and lets an admin decide what happens to them.
     const chk = h('div', { class: 'card', hidden: '', id: 'chk' });
     const check = async (d, msg) => {
-      holdRefresh = true; chk.hidden = false;
+      holdRefresh = true; chk.hidden = false; dedit.hidden = true;
       chk.replaceChildren(h('h3', {}, 'Users on ' + d.name), h('p', { class: 'mute' }, 'Reading the terminal…'));
       let r; try { r = await api('GET', `devices/${d.id}/users`); } catch (e) { chk.replaceChildren(h('h3', {}, 'Users on ' + d.name), h('p', { class: 'bad' }, e.message), h('button', { onclick: () => { chk.hidden = true; holdRefresh = false; } }, 'Close')); return; }
       const admin = role === 'admin', boxes = new Map();
@@ -131,7 +159,7 @@ const views = {
         d.name, d.vendor,
         h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'), h('span', { class: 'pill ' + (d.online ? 'ok' : 'bad') }, d.online ? 'online' : 'offline'),
         d.firmware || '', d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
-        h('span', {}, h('button', { onclick: () => check(d) }, 'Check users'), ' ', h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), chk];
+        h('span', {}, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ' ', h('button', { onclick: () => check(d) }, 'Check users'), ' ', h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), dedit, chk];
   },
   async people() {
     const [list, groups] = await Promise.all([api('GET', 'people'), api('GET', 'groups')]);

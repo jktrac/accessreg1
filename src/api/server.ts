@@ -296,6 +296,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
+      if (a === 'devices' && b && !c && m === 'DELETE') { need('admin'); return send(200, await svc.deleteDevice(tenant, b, { removePeople: url.searchParams.get('removePeople') === '1' }, actor)); }
       if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce(Date.now(), tenant)), pending: svc.store.pending(tenant) });
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, (() => {
         const dn = new Map(svc.store.listDevices(tenant).map(x => [x.id, x.name])), pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
@@ -315,6 +316,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       return send(404, { error: 'not found' });
     } catch (e: any) {
       if (e instanceof HttpError) return send(e.status, { error: e.message });
+      if (e?.code === 'ERR_SQLITE_ERROR' && /readonly|disk I\/O|unable to open/i.test(String(e?.errstr ?? e?.message)))
+        { console.error(e); return send(503, { error: 'The database file was moved, deleted or locked while the app was running. Stop the app and start it again.' }); }
       console.error(e); // details stay in the server log, not the response
       return send(500, { error: 'internal error' });
     }
