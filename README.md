@@ -79,6 +79,10 @@ When `ACCESSCTL_SECRET_KEY` is set (always, outside demo mode), these are encryp
 
 Devices > Edit (admins) changes a terminal's name, address, port, password, area, site and direction. A new address or password takes effect at once. "Delete terminal" removes it from the system and keeps its past events; by default it first removes this system's people from the terminal so the door stops opening for them, and refuses if the terminal cannot be reached (untick the box to delete anyway).
 
+## Development checks
+
+`npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
+
 ## Version, status and passwords on screen
 
 - The running version (from `package.json`) is shown next to the title after sign-in.

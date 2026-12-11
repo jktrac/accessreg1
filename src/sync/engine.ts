@@ -1,6 +1,6 @@
 import type { AccessGroup, Credential, Device, DeviceUser, Person } from '../types.ts';
 import type { DriverHost } from '../drivers/host.ts';
-import type { Store } from '../store.ts';
+import type { OutboxRow, Store } from '../store.ts';
 
 export interface SyncWarning { deviceId: string; personId: string; message: string }
 
@@ -55,6 +55,8 @@ export function groupsFor(device: Device, groups: AccessGroup[]): AccessGroup[] 
 }
 
 const CONFIG_KEY = '*config';
+/** How many terminals are pushed to at the same time. */
+const MAX_PARALLEL_TERMINALS = 8;
 
 export class SyncEngine {
   warnings: SyncWarning[] = [];
@@ -73,10 +75,13 @@ export class SyncEngine {
 
   /** Schedules, groups or areas changed: re-push config and re-evaluate every person on every device. */
   configChanged(tenantId: string) {
-    for (const d of this.store.listDevices(tenantId)) {
-      this.store.enqueue(tenantId, d.id, 'pushConfig', CONFIG_KEY);
-      for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, d.id, 'upsertUser', p.id);
-    }
+    const people = this.store.listPeople(tenantId);
+    this.store.tx(() => {
+      for (const d of this.store.listDevices(tenantId)) {
+        this.store.enqueue(tenantId, d.id, 'pushConfig', CONFIG_KEY);
+        for (const p of people) this.store.enqueue(tenantId, d.id, 'upsertUser', p.id);
+      }
+    });
   }
 
   private warn(w: SyncWarning) {
@@ -99,46 +104,53 @@ export class SyncEngine {
   private queued = 0;
 
   private async run(now: number, tenantId?: string): Promise<{ ok: number; failed: number }> {
-    let ok = 0, failed = 0;
-    const devices = new Map<string, Device>();
+    // One queue per terminal: rows for a terminal go in order, but terminals are worked in parallel,
+    // so a slow or unreachable terminal no longer holds up the others.
+    const queues = new Map<string, OutboxRow[]>();
     for (const row of this.store.due(now)) {
       if (tenantId && row.tenantId !== tenantId) continue;
       const key = `${row.tenantId}/${row.deviceId}`;
-      if (!devices.has(key)) {
-        const d = this.store.listDevices(row.tenantId).find(x => x.id === row.deviceId);
-        if (d) devices.set(key, d);
-      }
-      const device = devices.get(key);
-      try {
-        if (!device) { this.store.done(row.id, row.seq); continue; } // device removed
-        const driver = await this.host.driverFor(device);
-        const groups = this.store.listGroups(row.tenantId);
-        if (row.op === 'pushConfig') {
-          const caps = driver.capabilities();
-          const relevant = groupsFor(device, groups);
-          if (relevant.some(g => g.scheduleId) && !caps.schedules)
-            this.warn({ deviceId: device.id, personId: CONFIG_KEY, message: 'device cannot enforce schedules; time restrictions are NOT applied on this device' });
-          if (caps.schedules && driver.pushSchedules) {
-            const used = new Set(relevant.map(g => g.scheduleId).filter(Boolean));
-            await driver.pushSchedules(this.store.listSchedules(row.tenantId).filter(x => used.has(x.id)));
-          }
-          if (caps.accessGroups && driver.pushAccessGroups) await driver.pushAccessGroups(relevant);
-        } else if (row.op === 'deleteUser') await driver.deleteUser(row.personId);
-        else {
-          const person = this.store.getPerson(row.tenantId, row.personId);
-          if (!person || !eligible(person, device, groups)) await driver.deleteUser(row.personId);
-          else {
-            const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
-            warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));
-            await driver.upsertUser(user);
+      (queues.get(key) ?? queues.set(key, []).get(key)!).push(row);
+    }
+    let ok = 0, failed = 0;
+    const work = [...queues.values()];
+    const worker = async () => {
+      for (let rows = work.shift(); rows; rows = work.shift()) {
+        const device = this.store.listDevices(rows[0].tenantId).find(x => x.id === rows[0].deviceId);
+        for (const row of rows) {
+          try {
+            if (!device) { this.store.done(row.id, row.seq); continue; } // device removed
+            const driver = await this.host.driverFor(device);
+            const groups = this.store.listGroups(row.tenantId);
+            if (row.op === 'pushConfig') {
+              const caps = driver.capabilities();
+              const relevant = groupsFor(device, groups);
+              if (relevant.some(g => g.scheduleId) && !caps.schedules)
+                this.warn({ deviceId: device.id, personId: CONFIG_KEY, message: 'device cannot enforce schedules; time restrictions are NOT applied on this device' });
+              if (caps.schedules && driver.pushSchedules) {
+                const used = new Set(relevant.map(g => g.scheduleId).filter(Boolean));
+                await driver.pushSchedules(this.store.listSchedules(row.tenantId).filter(x => used.has(x.id)));
+              }
+              if (caps.accessGroups && driver.pushAccessGroups) await driver.pushAccessGroups(relevant);
+            } else if (row.op === 'deleteUser') await driver.deleteUser(row.personId);
+            else {
+              const person = this.store.getPerson(row.tenantId, row.personId);
+              if (!person || !eligible(person, device, groups)) await driver.deleteUser(row.personId);
+              else {
+                const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
+                warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));
+                await driver.upsertUser(user);
+              }
+            }
+            this.store.done(row.id, row.seq); ok++;
+          } catch (e: any) {
+            const wait = this.backoffMs[Math.min(row.attempts, this.backoffMs.length - 1)];
+            this.store.fail(row.id, String(e?.message ?? e), now + wait, row.seq); failed++;
           }
         }
-        this.store.done(row.id, row.seq); ok++;
-      } catch (e: any) {
-        const wait = this.backoffMs[Math.min(row.attempts, this.backoffMs.length - 1)];
-        this.store.fail(row.id, String(e?.message ?? e), now + wait, row.seq); failed++;
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_TERMINALS, work.length) }, worker));
     return { ok, failed };
   }
 }

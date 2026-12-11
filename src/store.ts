@@ -190,6 +190,14 @@ export class Store {
     return (this.db.prepare('select json from device where tenant=?').all(t) as any[]).map(r => this.deviceOut(r.json));
   }
 
+  /** Run several writes as one transaction: all or nothing, and far faster than one disk sync per row. */
+  tx<T>(fn: () => T): T {
+    if (this.inTx) return fn();
+    this.inTx = true; this.db.exec('begin');
+    try { const r = fn(); this.db.exec('commit'); return r; } catch (e) { this.db.exec('rollback'); throw e; } finally { this.inTx = false; }
+  }
+  private inTx = false;
+
   /** Queue a change for a device. One pending row per (device, person): latest op wins. */
   enqueue(tenant: string, device: string, op: OutboxOp, person: string) {
     this.db.prepare(`insert into outbox(tenant,device,op,person) values(?,?,?,?)

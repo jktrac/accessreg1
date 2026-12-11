@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AccessEvent, AccessGroup, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
+import { isTimeZone, zoneOffsetMinutes } from './time.ts';
+export { isTimeZone, zoneOffsetMinutes };
 import { validateSchedule } from './schedule.ts';
 import type { DriverHost } from './drivers/host.ts';
 import type { DeviceDriver } from './drivers/driver.ts';
@@ -99,8 +101,10 @@ export class AccessService {
     this.store.saveDevice(dev);
     this.store.audit(tenantId, actor, 'device.add', { id: dev.id, vendor: dev.vendor });
     // bring the new device up to date with everyone already in the tenant
-    this.store.enqueue(tenantId, dev.id, 'pushConfig', '*config');
-    for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, dev.id, 'upsertUser', p.id);
+    this.store.tx(() => {
+      this.store.enqueue(tenantId, dev.id, 'pushConfig', '*config');
+      for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, dev.id, 'upsertUser', p.id);
+    });
     return dev;
   }
 
@@ -494,15 +498,6 @@ export class AccessService {
       credentials: this.store.credentialsOf(tenantId, p.id).map(c => ({ id: c.id, type: c.type, revokedAt: c.revokedAt })),
     }));
   }
-}
-
-export function isTimeZone(z: string): boolean {
-  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return /^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+)+$|^UTC$/.test(z); } catch { return false; }
-}
-/** Minutes ahead of UTC that a time zone is at this moment (handles daylight saving). */
-export function zoneOffsetMinutes(z: string, at = new Date()): number {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: z, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(at).map(x => [x.type, Number(x.value)]));
-  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at.getTime()) / 60_000);
 }
 
 export class HttpError extends Error {

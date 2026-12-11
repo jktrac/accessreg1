@@ -98,3 +98,31 @@ test('a database created before the fix is upgraded in place when it is opened',
   assert.equal(store.due(Date.now())[0].seq, 1);
   store.db.close(); rmSync(file);
 });
+
+test('a slow terminal does not hold up the others: terminals are pushed to in parallel, each in its own order', async () => {
+  const order: string[] = []; let releaseSlow: () => void = () => {};
+  const slowGate = new Promise<void>(r => { releaseSlow = r; });
+  const drivers = new Map<string, any>();
+  const host = { async driverFor(d: any) {
+    if (!drivers.has(d.id)) { const sim = new SimulatorDriver(); await sim.connect(d); const drv: any = Object.create(sim);
+      drv.upsertUser = async (u: any) => { if (d.id === 'slow') await slowGate; order.push(`${d.id}:${u.name}`); return sim.upsertUser(u); };
+      drivers.set(d.id, drv); }
+    return drivers.get(d.id); } };
+  const store = new Store(), svc = new AccessService(store, host as any, [1]);
+  svc.addDevice(T, { id: 'slow', name: 'Slow', vendor: 'simulator', host: 'h' }); svc.addDevice(T, { id: 'fast', name: 'Fast', vendor: 'simulator', host: 'h' });
+  svc.savePerson(T, { firstName: 'A', lastName: '1' }); svc.savePerson(T, { firstName: 'B', lastName: '2' });
+  const run = svc.engine.runOnce();
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(order, ['fast:A 1', 'fast:B 2'], 'the fast terminal finished while the slow one was still busy');
+  releaseSlow();
+  assert.deepEqual(await run, { ok: 6, failed: 0 });
+  assert.deepEqual(order.slice(2), ['slow:A 1', 'slow:B 2'], 'order is kept within a terminal');
+});
+
+test('queueing everyone for every terminal is one transaction, and a failure inside it leaves nothing half-done', () => {
+  const store = new Store();
+  assert.throws(() => store.tx(() => { store.enqueue(T, 'd', 'upsertUser', 'p1'); throw new Error('boom'); }), /boom/);
+  assert.equal(store.pending(T), 0);
+  store.tx(() => { store.enqueue(T, 'd', 'upsertUser', 'p1'); store.tx(() => store.enqueue(T, 'd', 'upsertUser', 'p2')); });
+  assert.equal(store.pending(T), 2);
+});

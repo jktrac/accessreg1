@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser, DeviceUserSummary } from '../types.ts';
 import type { DeviceDriver } from './driver.ts';
+import { zoneOffsetMinutes } from '../time.ts';
 
 /**
  * Uni-Ubi uFace terminals (Uface 5 / CV500 / DV300 families), LAN HTTP interface on port 8090.
@@ -17,6 +18,7 @@ export class UfaceDriver implements DeviceDriver {
   private pass = '';
   private clockOffset: number | undefined;
   private clockFixed = false;
+  private clockConfirmed = false;
   private timeoutMs = 8000;
   private recordsPath = 'newFindRecords';
   private connected = false;
@@ -126,7 +128,9 @@ export class UfaceDriver implements DeviceDriver {
   async setClock(timeZone: string) {
     await this.call('POST', 'device/setTimeZone', { timeZone });
     await this.call('POST', 'setTime', { timestamp: String(Date.now()) });
-    if (!this.clockFixed) this.clockOffset = undefined;
+    // The terminal accepted both calls, so report the new zone at once. Until a record made on the terminal confirms it,
+    // the log is still queried with a window wide enough for any zone, so nothing can be missed if the terminal did not apply it.
+    if (!this.clockFixed) { this.clockOffset = zoneOffsetMinutes(timeZone); this.clockConfirmed = false; }
   }
 
   /**
@@ -181,7 +185,7 @@ export class UfaceDriver implements DeviceDriver {
    */
   async pullLogs(since: string): Promise<AccessEvent[]> {
     const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
-    const off = this.clockOffset;
+    const off = this.clockFixed || this.clockConfirmed ? this.clockOffset : undefined;
     const start = off === undefined ? Date.parse(since) - 12 * 3_600_000 : Date.parse(since) + off * 60_000 - 60_000;
     const end = Date.now() + (off === undefined ? 14 * 3_600_000 : off * 60_000) + 86_400_000;
     const out: AccessEvent[] = [], sinceMs = Date.parse(since);
@@ -229,7 +233,7 @@ export class UfaceDriver implements DeviceDriver {
     const m = path.match(/(\d{4}-\d{2}-\d{2})\/\d{2}\/(\d{2})(\d{2})(\d{2})_/);
     if (!m) return;
     const off = Math.round((Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) - trueMs) / 900_000) * 15; // zones are multiples of 15 minutes
-    if (Math.abs(off) <= 14 * 60) this.clockOffset = off;
+    if (Math.abs(off) <= 14 * 60) { this.clockOffset = off; this.clockConfirmed = true; }
   }
   /** The terminal's wall clock relative to UTC, in minutes, once known. */
   get clockOffsetMinutes() { return this.clockOffset; }

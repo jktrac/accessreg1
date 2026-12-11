@@ -78,6 +78,8 @@ function drawJpeg(source, w, hgt) {
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
 let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
+let flash = ''; // one-off confirmation shown at the top of the Devices screen after a change
+let peopleFilter = '';
 let scanStop; // stops waiting for a card swipe
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
@@ -105,12 +107,12 @@ const views = {
         h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
           err.textContent = '';
-          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value }); close(); render(); }
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
         ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),
           h('div', { class: 'row' }, tz, h('button', { id: 'de-clock', onclick: async () => { clk.textContent = ''; clk.className = 'mute';
-            try { const o = await api('POST', `devices/${d.id}/clock`, { timeZone: tz.value.trim() }); clk.textContent = `Clock set to ${o.timeZone} (UTC${o.offsetMinutes >= 0 ? '+' : '-'}${Math.abs(o.offsetMinutes) / 60}). Check the time on the terminal\u2019s screen.`; }
+            try { const o = await api('POST', `devices/${d.id}/clock`, { timeZone: tz.value.trim() }); flash = `Clock of ${d.name} set to ${o.timeZone} (UTC${o.offsetMinutes >= 0 ? '+' : '-'}${Math.abs(o.offsetMinutes) / 60}). Check the time on the terminal\u2019s screen.`; close(); render(); }
             catch (e) { clk.className = 'bad'; clk.textContent = 'Not set: ' + e.message; } } }, 'Set terminal clock'), clk)] : []),
         h('h3', { style: 'margin-top:22px' }, 'Delete this terminal'),
         h('p', { class: 'mute' }, 'Removes it from this system. Its past events stay in the log and reports.'),
@@ -118,7 +120,7 @@ const views = {
         h('button', { id: 'de-delete', class: 'bad', onclick: async () => {
           if (!confirm(`Delete ${d.name}?` + (wipe.checked ? ' Its people will be removed from the terminal first.' : ' People already on the terminal will STAY on it and can still open the door.'))) return;
           err.textContent = '';
-          try { await api('DELETE', `devices/${d.id}` + (wipe.checked ? '?removePeople=1' : '')); close(); render(); }
+          try { const o = await api('DELETE', `devices/${d.id}` + (wipe.checked ? '?removePeople=1' : '')); flash = `${d.name} deleted.` + (wipe.checked ? ` ${o.peopleRemovedFromTerminal} person(s) removed from it first.` : ''); close(); render(); }
           catch (e) { err.textContent = e.message; err.scrollIntoView({ block: 'nearest' }); } } }, 'Delete terminal'));
       dedit.hidden = false; dedit.scrollIntoView({ block: 'nearest' });
     };
@@ -161,10 +163,11 @@ const views = {
         r.missing.length ? h('div', {}, table(['Person'], r.missing.map(x => [x.name])),
           admin ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', onclick: async () => { try { const o = await api('POST', `devices/${d.id}/users`, { action: 'resend' }); await check(d, [`${o.queued} person(s) queued to be sent again. Check the Sync screen in a few seconds.`]); } catch (e) { warn(e); } } }, 'Send them again')) : '')
           : h('p', { class: 'mute' }, 'None.'),
-        h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { onclick: () => check(d) }, 'Check again'), h('button', { onclick: () => { chk.hidden = true; chk.replaceChildren(); holdRefresh = false; } }, 'Close')));
+        h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { onclick: () => check(d) }, 'Check again'), h('button', { onclick: () => { chk.hidden = true; chk.replaceChildren(); holdRefresh = false; render(); } }, 'Close')));
       chk.scrollIntoView({ block: 'nearest' });
     };
-    return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
+    const said = flash; flash = '';
+    return [said ? h('div', { class: 'card', id: 'flash', role: 'status' }, h('span', { class: 'ok' }, said)) : '', h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Clock', 'Users', ''], list.map(d => [
         d.name, d.vendor,
@@ -303,16 +306,29 @@ const views = {
         } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')));
       ed.hidden = false; ed.scrollIntoView({ block: 'nearest' }); fn.focus();
     };
+    // Search box: filters the list as you type (name, employee number, status, group or credential type).
+    const find = h('input', { id: 'people-find', type: 'search', placeholder: 'Search people…', value: peopleFilter, style: 'min-width:260px', 'aria-label': 'Search people' });
+    const count = h('span', { class: 'mute', id: 'people-count' }), holder = h('div', {});
+    const text = p => [p.firstName, p.lastName, p.employeeNo, p.status, p.email, p.company, ...p.accessGroupIds.map(g => gname[g]), ...p.credentials.filter(x => !x.revokedAt).map(x => x.type)].filter(Boolean).join(' ').toLowerCase();
+    const draw = () => {
+      const words = peopleFilter.toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = list.filter(p => { const t = text(p); return words.every(w => t.includes(w)); }).sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
+      count.textContent = words.length ? `${shown.length} of ${list.length}` : `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
+      holder.replaceChildren(shown.length ? table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
+        `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
+        [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
+        h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
+          h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
+    };
+    find.oninput = () => { peopleFilter = find.value; draw(); };
+    const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count), holder);
+    draw();
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
           render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed,
-      h('div', { class: 'card' }, table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], list.map(p => [
-        `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
-        [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
-        h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
-          h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])))];
+      peopleCard];
   },
   async events() {
     const [list, people] = await Promise.all([api('GET', 'events?limit=100'), api('GET', 'people')]);
