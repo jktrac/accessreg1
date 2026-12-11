@@ -12,6 +12,9 @@ export class FakeUface {
   records: any[] = [];
   calls: string[] = [];
   doorOpened = 0;
+  capturing = '';
+  /** The person looks at the terminal: it stores their photo under an id of its own making. */
+  lookAtTerminal() { if (!this.capturing) return; const faceId = 'T' + Math.random().toString(16).slice(2, 12); this.faces.set(faceId, { faceId, personId: this.capturing, imgBase64: 'taken-by-terminal' }); this.capturing = ''; }
   clockOffset = 480;
   maxPage = 1000;
   /** A record shaped like the real terminal's. */
@@ -60,6 +63,9 @@ export class FakeUface {
           if (!this.people.has(p('personId'))) return reply(false, undefined, 'person not exist');
           this.faces.set(p('faceId'), { faceId: p('faceId'), personId: p('personId'), imgBase64: p('imgBase64') }); return reply(true);
         case 'face/delete': return reply(this.faces.delete(p('faceId')));
+        case 'face/takeImg': // assumed behaviour: the terminal waits for the person, then registers the photo itself
+          if (!this.people.has(p('personId'))) return reply(false, undefined, 'Staff ID does not exist, please call staff registration interface first');
+          this.capturing = p('personId'); return reply(true, undefined, 'Entering photo registration');
         case 'device/openDoorControl': this.doorOpened++; return reply(true);
         case 'findRecords': case 'newFindRecords': case 'findICRecords': {
           // as on the real unit: wall clock on UTC+8, filter on that wall clock, findRecords = face only, newFindRecords = everything

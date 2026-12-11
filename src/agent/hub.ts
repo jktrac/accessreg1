@@ -114,6 +114,8 @@ class RemoteDriver implements DeviceDriver {
   listUserIds(): Promise<string[]> { return this.run('listUserIds'); }
   // Agents built before listUsers existed refuse it; the core then falls back to listUserIds.
   listUsers(): Promise<DeviceUserSummary[]> { return this.run('listUsers'); }
+  async captureFace(userId: string) { await this.run('captureFace', userId); }
+  listFaceIds(userId: string): Promise<string[]> { return this.run('listFaceIds', userId); }
   async pushSchedules(s: Schedule[]) { await this.run('pushSchedules', s); }
   async pushAccessGroups(g: AccessGroup[]) { await this.run('pushAccessGroups', g); }
   async openDoor(n: number, secs?: number) { await this.run('openDoor', n, secs); }

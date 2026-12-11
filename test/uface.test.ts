@@ -145,3 +145,28 @@ test('the sync status says why a terminal refused a change', async () => {
   assert.ok(f.length > 0); assert.match(f[0].lastError, /password error/);
   fake.stop();
 });
+
+test('a face can be enrolled at the terminal; that photo survives syncs until a photo is added in the app', async () => {
+  const { fake, store, svc } = await setup();
+  const p = svc.savePerson(T, { firstName: 'Thandi', lastName: 'Nkosi' });
+  await assert.rejects(svc.startFaceCapture(T, p.id, 'gate'), /not on the terminal yet/);
+  await svc.engine.runOnce();
+  assert.deepEqual(await svc.startFaceCapture(T, p.id, 'gate', 'adm'), { started: true, device: 'Gate' });
+  assert.deepEqual(await svc.faceCaptureStatus(T, p.id, 'gate'), { done: false });
+  fake.lookAtTerminal();
+  assert.deepEqual(await svc.faceCaptureStatus(T, p.id, 'gate', 'adm'), { done: true, device: 'Gate' });
+  assert.deepEqual([store.getPerson(T, p.id)!.keepTerminalPhotos, store.getPerson(T, p.id)!.terminalFaces], [true, ['gate']]);
+  await assert.rejects(svc.faceCaptureStatus(T, p.id, 'gate'), /no face enrolment is in progress/);
+  svc.savePerson(T, { ...store.getPerson(T, p.id)!, firstName: 'Thandiwe' });     // any later change re-syncs the person
+  svc.addCredential(T, p.id, { type: 'card', value: '0004521' });
+  assert.equal((await svc.engine.runOnce()).failed, 0);
+  assert.deepEqual([...fake.faces.values()].map(f => f.imgBase64), ['taken-by-terminal'], 'the terminal photo is still there');
+  svc.addCredential(T, p.id, { type: 'face', value: PHOTO });                       // a photo from the app takes over
+  await svc.engine.runOnce();
+  assert.deepEqual([...fake.faces.values()].map(f => f.imgBase64), [PHOTO]);
+  assert.equal(store.getPerson(T, p.id)!.terminalFaces, undefined);
+  assert.ok(JSON.stringify(store.auditLog(T)).includes('face.captured_at_terminal'));
+  const sus = svc.savePerson(T, { firstName: 'Sue', lastName: 'S', status: 'suspended' });
+  await assert.rejects(svc.startFaceCapture(T, sus.id, 'gate'), /not active/);
+  fake.stop();
+});

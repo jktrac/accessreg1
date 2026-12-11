@@ -30,6 +30,8 @@ export interface Person {
   shiftId?: string;
   /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
   keepTerminalPhotos?: boolean;
+  /** Devices at which a face was enrolled directly (the photo exists on that terminal only). */
+  terminalFaces?: string[];
 }
 
 export interface Credential {

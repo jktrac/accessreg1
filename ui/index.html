@@ -185,6 +185,27 @@ const views = {
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       const err = h('p', { class: 'bad', id: 'ed-error' });
       const close = () => { scanStop?.(); ed.hidden = true; ed.replaceChildren(); };
+      // Enrol the face at the terminal: the terminal takes the photo itself, and that photo stays on that terminal.
+      const face = async () => {
+        scanStop?.(); scanAct.replaceChildren();
+        if (!term.value) return say('Choose a terminal first.', true);
+        let live = true; scanStop = () => { live = false; scanStop = undefined; };
+        const dev = term.value, at = term.selectedOptions[0].textContent;
+        say(`Starting face enrolment at ${at}…`);
+        try { await api('POST', `people/${p.id}/face-capture`, { deviceId: dev }); } catch (e) { scanStop?.(); return say('Could not start: ' + e.message, true); }
+        if (!live) return;
+        say(`${p.firstName} should look straight at ${at} now and follow its screen. Waiting up to 60 seconds…`);
+        scanAct.replaceChildren(h('button', { onclick: () => { scanStop?.(); scanAct.replaceChildren(); say('Stopped waiting. If the terminal still shows its enrolment screen, finish or cancel it there.'); } }, 'Stop'));
+        const until = Date.now() + 60000;
+        while (live && Date.now() < until) {
+          await new Promise(r => setTimeout(r, 2000)); if (!live) return;
+          let r; try { r = await api('GET', `people/${p.id}/face-capture?deviceId=${encodeURIComponent(dev)}`); } catch (e) { scanStop?.(); scanAct.replaceChildren(); return say('Stopped: ' + e.message, true); }
+          if (!live) return;
+          if (r.done) { scanStop?.(); await render(); $('photoNote').textContent = `Face enrolled for ${p.firstName} ${p.lastName} at ${at}. The photo is stored on that terminal only; use Add photo or Use camera if other terminals need it too.`; return; }
+          if (r.expired) break;
+        }
+        if (live) { scanStop?.(); scanAct.replaceChildren(); say(`No new photo appeared on ${at}. Check the terminal's screen and try again.`, true); }
+      };
       // Read the card by swiping it at a terminal, so nobody has to type its number.
       const term = h('select', { id: 'ed-term', title: 'Terminal to swipe the card at' }, [h('option', { value: '' }, 'Loading terminals…')]);
       api('GET', 'devices/areas').then(async ids => { let names = {}; try { names = Object.fromEntries((await api('GET', 'devices')).map(d => [d.id, d.name])); } catch {} term.replaceChildren(...(ids.length ? ids.map(d => h('option', { value: d.id }, names[d.id] || d.id)) : [h('option', { value: '' }, 'No terminals yet')])); }).catch(() => {});
@@ -223,7 +244,8 @@ const views = {
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Email', em), fld('Phone', ph), fld('Company', co), fld('Access ends on (optional)', ex)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
           cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
-        h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'Or swipe the card:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), scanAct, scanMsg),
+        h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'At a terminal:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), h('button', { id: 'ed-face', onclick: face }, 'Enrol face at terminal'), scanAct),
+        h('p', { style: 'margin:8px 0 0' }, scanMsg),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
@@ -245,7 +267,7 @@ const views = {
           render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed,
       h('div', { class: 'card' }, table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], list.map(p => [
         `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
-        p.credentials.filter(x => !x.revokedAt).map(x => x.type).join(', '),
+        [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
         h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
           h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])))];
   },

@@ -191,6 +191,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return send(200, svc.savePerson(tenant, { ...cur, ...personFields(body) }, actor));
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'people' && b && c === 'face-capture' && m === 'POST') {
+        if (typeof body.deviceId !== 'string' || !body.deviceId) throw new HttpError(400, 'deviceId required');
+        return send(202, await svc.startFaceCapture(tenant, b, body.deviceId, actor));
+      }
+      if (a === 'people' && b && c === 'face-capture' && m === 'GET') { need('operator'); return send(200, await svc.faceCaptureStatus(tenant, b, url.searchParams.get('deviceId') ?? '', actor)); }
       if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {
         if (body.type === 'card' && body.fromSwipe) { // the card is taken from a recorded swipe, so its number is never typed or shown
           const f = body.fromSwipe;

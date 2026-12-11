@@ -107,9 +107,10 @@ export class UfaceDriver implements DeviceDriver {
     catch (e: any) { throw e?.refused ? await this.explain(e, u) : e; }
     // Faces are registration photos (base64 JPEG). The id is derived from the image, so an unchanged photo is never sent twice.
     const want = new Map(u.templates.filter(t => t.type === 'face').slice(0, MAX_FACES).map(t => [faceIdOf(t.data), t.data]));
-    if (u.keepUnknownTemplates && !want.size) return; // imported from this terminal: its own photos stay until the app has one
+    // Photos we sent carry our own id prefix. Anything else was enrolled at the terminal itself: those are removed too,
+    // unless the person is marked as having terminal-only photos (imported from the terminal, or enrolled there from this app).
     const have = await this.faceIds(id);
-    for (const f of have) if (!want.has(f)) await this.call('POST', 'face/delete', { faceId: f });
+    for (const f of have) if (f.startsWith(APP_FACE) ? !want.has(f) : !u.keepUnknownTemplates) await this.call('POST', 'face/delete', { faceId: f });
     for (const [faceId, imgBase64] of want) if (!have.includes(faceId)) await this.call('POST', 'face/create', { personId: id, faceId, imgBase64 });
   }
 
@@ -117,6 +118,17 @@ export class UfaceDriver implements DeviceDriver {
     const id = toDeviceId(userId);
     if (await this.exists(id)) await this.call('POST', 'person/delete', { id }); // removes the person's photos as well
   }
+
+  /**
+   * Ask the terminal to photograph and register the person standing in front of it (the vendor's face/takeImg call).
+   * NOT yet run on a real terminal. The photo stays on this terminal; we see that it worked when a new face id appears.
+   */
+  async captureFace(userId: string) {
+    const id = toDeviceId(userId);
+    if (!(await this.exists(id))) throw new Error('this person is not on the terminal yet. Wait for the Sync screen to show no pending changes, then try again');
+    await this.call('POST', 'face/takeImg', { personId: id });
+  }
+  async listFaceIds(userId: string) { return this.faceIds(toDeviceId(userId)); }
 
   async listUsers(): Promise<DeviceUserSummary[]> {
     const d = await this.call('GET', 'person/find', { id: '-1' });
@@ -218,4 +230,5 @@ const MAX_FACES = 3, PAGE = 100, MAX_PAGES = 100;
 export const toDeviceId = (id: string) => id.replace(/[^A-Za-z0-9]/g, '');
 /** …and restored on the way out. */
 export const fromDeviceId = (id: string) => /^[0-9a-f]{32}$/.test(id) ? `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}` : id;
-const faceIdOf = (img: string) => createHash('sha1').update(img).digest('hex').slice(0, 32);
+const APP_FACE = 'app';
+const faceIdOf = (img: string) => APP_FACE + createHash('sha1').update(img).digest('hex').slice(0, 29);

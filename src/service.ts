@@ -220,6 +220,10 @@ export class AccessService {
       if (holder) throw new HttpError(409, holder.id === personId ? 'this person already has that card' : `card ending ${value.slice(-4)} is already assigned to ${holder.firstName} ${holder.lastName}`.trim());
       c = { ...c, value };
     }
+    if (c.type === 'face') { // a photo added here takes over from any photo enrolled at a terminal
+      const p = this.store.getPerson(tenantId, personId)!;
+      if (p.keepTerminalPhotos || p.terminalFaces?.length) this.store.savePerson({ ...p, keepTerminalPhotos: undefined, terminalFaces: undefined });
+    }
     const cred: Credential = { ...c, id: randomUUID(), tenantId, personId };
     this.store.saveCredential(cred);
     // never write credential values into the audit trail
@@ -241,6 +245,41 @@ export class AccessService {
     const now = new Date().toISOString();
     return this.store.listPeople(tenantId).find(p => this.store.credentialsOf(tenantId, p.id)
       .some(c => c.type === 'card' && c.value === value && !c.revokedAt && (!c.validTo || c.validTo >= now)));
+  }
+
+  // ---- enrolling a face at a terminal
+  private faceCaptures = new Map<string, { before: string[]; at: number }>();
+  /** Put a terminal into face-enrolment mode for one person. They must already be on that terminal. */
+  async startFaceCapture(tenantId: string, personId: string, deviceId: string, actor = 'system') {
+    const person = this.store.getPerson(tenantId, personId);
+    if (!person) throw new HttpError(404, 'person not found');
+    const d = this.device(tenantId, deviceId);
+    let drv;
+    try { drv = await this.host.driverFor(d); } catch (e: any) { throw new HttpError(502, `could not reach ${d.name}: ${e?.message ?? e}`); }
+    if (!drv.captureFace || !drv.listFaceIds) throw new HttpError(409, `${d.name} cannot enrol a face at the terminal. Add a photo with "Add photo" or "Use camera" instead`);
+    if (person.status !== 'active') throw new HttpError(409, 'this person is not active, so they are not on the terminal');
+    try {
+      const before = await drv.listFaceIds(personId);
+      await drv.captureFace(personId);
+      this.faceCaptures.set(`${tenantId}/${personId}/${deviceId}`, { before, at: Date.now() });
+    } catch (e: any) { throw new HttpError(502, `${d.name}: ${String(e?.message ?? e).replace(/^uFace [^:]+: /, '')}`); }
+    this.store.audit(tenantId, actor, 'face.capture_started', { personId, deviceId });
+    return { started: true, device: d.name };
+  }
+  /** Has the enrolment started above produced a new photo on the terminal yet? */
+  async faceCaptureStatus(tenantId: string, personId: string, deviceId: string, actor = 'system') {
+    const key = `${tenantId}/${personId}/${deviceId}`, c = this.faceCaptures.get(key);
+    if (!c) throw new HttpError(404, 'no face enrolment is in progress for this person at this terminal');
+    if (Date.now() - c.at > 120_000) { this.faceCaptures.delete(key); return { done: false, expired: true }; }
+    const d = this.device(tenantId, deviceId);
+    let now: string[];
+    try { now = await (await this.host.driverFor(d)).listFaceIds!(personId); } catch (e: any) { throw new HttpError(502, `could not read ${d.name}: ${e?.message ?? e}`); }
+    if (!now.some(f => !c.before.includes(f))) return { done: false };
+    this.faceCaptures.delete(key);
+    const p = this.store.getPerson(tenantId, personId);
+    if (p) this.store.savePerson({ ...p, keepTerminalPhotos: true, terminalFaces: [...new Set([...(p.terminalFaces ?? []), deviceId])] }); // no re-sync needed: the photo is already where it belongs
+    this.store.audit(tenantId, actor, 'face.captured_at_terminal', { personId, deviceId });
+    return { done: true, device: d.name };
   }
 
   // ---- adding a card by swiping it at a terminal

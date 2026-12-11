@@ -13,6 +13,10 @@ export interface DeviceDriver {
   upsertUser(user: DeviceUser): Promise<void>;
   deleteUser(userId: string): Promise<void>;
   listUserIds(): Promise<string[]>;
+  /** Put the terminal into face-enrolment mode for a user who is already on it: the person then looks at the terminal. Optional. */
+  captureFace?(userId: string): Promise<void>;
+  /** Ids of the face photos the terminal holds for a user (used to see when an enrolment has completed). Optional. */
+  listFaceIds?(userId: string): Promise<string[]>;
   /** Like listUserIds but with whatever the terminal knows about each user. Optional: the core falls back to ids only. */
   listUsers?(): Promise<DeviceUserSummary[]>;
 

@@ -76,6 +76,15 @@ Nobody has to type a card number. There are two ways:
 
 Either way the card replaces any card the person had, and a card that belongs to someone else is refused. The number of an unknown card is kept on the server only, shown as its last four digits, forgotten as soon as it is assigned, and forgotten after 7 days otherwise. Works on any terminal type that reports the number of an unknown card (uFace does, as seen on a real unit).
 
+## Enrolling a face at the terminal
+
+People > Edit > choose a terminal > "Enrol face at terminal". The terminal goes into its own photo-registration mode and the person looks at it. The app waits up to 60 seconds for the new photo to appear on the terminal.
+
+- The person must already be on that terminal (Sync screen showing nothing pending).
+- The photo stays on that one terminal. Other terminals do not get it; use "Add photo" or "Use camera" for a photo that goes everywhere.
+- A photo later added in the app replaces the terminal's photo.
+- Only for terminal types that support it (uFace). **Not yet run on a real terminal**: it relies on the vendor's `face/takeImg` call, whose exact behaviour is assumed.
+
 ## Checking who is on a terminal
 
 On the Devices screen, "Check users" reads a terminal and shows two lists. Nothing changes until an admin chooses an action.
