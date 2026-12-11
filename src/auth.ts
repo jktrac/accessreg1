@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { listRoles, NO_ACCESS, type Access } from './roles.ts';
+import type { RoleScope } from './scope.ts';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -14,7 +15,7 @@ export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
-export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access }
+export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Sites and areas a custom role is limited to. */ scope?: RoleScope }
 
 export interface AuthPolicy {
   minLength: number; maxFailures: number; lockoutMs: number; sessionMs: number; requireTotpForAdmins: boolean;
@@ -134,7 +135,7 @@ export class AuthService {
     if (!rec.roleId) return { tenant, username: rec.username, role: rec.role };
     const custom = listRoles(this.store, tenant).find(r => r.id === rec.roleId);
     // a role that has gone missing gives no screens at all, never more than was intended
-    return custom ? { tenant, username: rec.username, role: custom.base, roleName: custom.name, access: custom.access } : { tenant, username: rec.username, role: 'viewer', roleName: 'removed role', access: NO_ACCESS };
+    return custom ? { tenant, username: rec.username, role: custom.base, roleName: custom.name, access: custom.access, scope: { sites: custom.sites ?? [], areas: custom.areas ?? [] } } : { tenant, username: rec.username, role: 'viewer', roleName: 'removed role', access: NO_ACCESS };
   }
 
   logout(token: string) { this.store.dropSession(sha(token)); }

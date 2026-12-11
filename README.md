@@ -197,7 +197,29 @@ Admins > Custom roles. Besides the three built-in roles (viewer, operator, admin
 - A role that is still given to an account cannot be deleted. Nobody can change their own role.
 - Hidden screens do not hide names: every signed-in account can still read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a role without the People screen.
 - On a view-only screen the buttons are still shown; pressing one gives the message above. Hiding them is not built yet.
-- Not built: permissions per site, per department or per terminal (a role sees all people and terminals of the tenant), and custom roles with admin functions.
+- Not built: custom roles with admin functions.
+
+### Limiting a role to sites or areas
+
+In the role form, tick sites and/or areas under "Limit to sites or areas". Tick nothing and the role covers everything. Sites are the site-agent names on terminals; areas are the areas set on terminals (Devices > Edit).
+
+A limited role sees:
+
+- **Terminals** at its sites or in its areas. Any other terminal is "not found" for it, including opening its door, checking its users or listening for a card.
+- **Events, dashboard and reports about what happened** (access history, who is on site, headcount, muster, device success): only what happened at its terminals. Someone from another branch who swipes at one of its doors does appear there, by name.
+- **People** whose access groups cover one of its areas. Reports about people on file (expiry, inactive users) and all time & attendance reports and timesheets are cut down to those people. Their hours still count punches made at any terminal.
+- **Access groups** that cover one of its areas. It can give or take away only groups that lie wholly inside its areas; wider groups show as "also other areas: admin only". A person's groups for other areas are kept untouched when a limited role edits them.
+- **New people** must be given at least one of its groups. It can delete a person only if all their groups are its own.
+- **Visitors** whose host is one of its people. The blacklist is shared by all branches (last four digits only).
+- The role name and its sites/areas show in the page header. Exports (CSV, PDF) are limited the same way.
+
+Rules worth knowing:
+
+- Sites and areas add up: "site durban" plus "area reception" means the terminals at either.
+- A terminal with no area takes everybody, so a role that includes one (through its site) sees all people. Give terminals an area for branch separation to work.
+- People belong to a role through access groups, not through the branch or department fields. Someone with no access group is visible to admins and unlimited roles only.
+- Admins and the built-in roles are never limited. Scheduled report emails are set up by admins and are not limited.
+- Importing users found on a terminal (Check users) creates them without groups, so a limited role will not see them until an admin gives them a group.
 
 ## Report filters, PDF and scheduled emails
 

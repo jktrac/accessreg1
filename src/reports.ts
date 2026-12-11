@@ -4,7 +4,7 @@ import { HttpError } from './service.ts';
 import { hours, type TnaService } from './tna.ts';
 import { tablePdf } from './pdf.ts';
 
-export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string> }
+export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string>; devices?: Set<string> }
 type Keep = (p: Person) => boolean;
 export interface Column<T> { key: keyof T & string; label: string }
 
@@ -42,7 +42,7 @@ export class ReportService {
     const inGroup = f.groupId ? new Set([...people.values()].filter(p => p.accessGroupIds.includes(f.groupId!)).map(p => p.id)) : undefined;
     const rows = this.store.eventsBetween(tenant, from, to)
       .filter(e => (!f.userId || e.userId === f.userId) && (!f.deviceId || e.deviceId === f.deviceId) && (!f.areaId || e.areaId === f.areaId)
-        && (!f.type || e.type === f.type) && (!inGroup || (e.userId && inGroup.has(e.userId))) && (!f.only || (!!e.userId && f.only.has(e.userId))))
+        && (!f.type || e.type === f.type) && (!inGroup || (e.userId && inGroup.has(e.userId))) && (!f.only || (!!e.userId && f.only.has(e.userId))) && (!f.devices || f.devices.has(e.deviceId)))
       .map(e => ({ time: e.time, device: devices.get(e.deviceId)?.name ?? e.deviceId, area: e.areaId ?? '', direction: e.direction ?? '', event: e.type,
         person: e.userId ? this.personName(people.get(e.userId)) : '', credential: e.credentialType ?? '', reason: e.reason ?? '' }))
       .reverse();
@@ -54,11 +54,11 @@ export class ReportService {
    * Who is on site: each person's latest granted event on an 'in' or 'out' reader decides. 'both' readers are ignored
    * because they cannot tell in from out. Anyone "in" for longer than maxHours is flagged stale (probably missed a swipe out).
    */
-  onSite(tenant: string, now = Date.now(), maxHours = 16, keep?: Keep) {
+  onSite(tenant: string, now = Date.now(), maxHours = 16, keep?: Keep, devices?: Set<string>) {
     const { people } = this.names(tenant);
     const last = new Map<string, AccessEvent>();
     for (const e of this.store.eventsBetween(tenant, new Date(now - 3 * DAY).toISOString(), new Date(now).toISOString()))
-      if (e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')) last.set(e.userId, e);
+      if (e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out') && (!devices || devices.has(e.deviceId))) last.set(e.userId, e);
     const out: { personId: string; name: string; kind: string; company: string; area: string; since: string; stale: boolean }[] = [];
     for (const [id, e] of last) {
       if (e.direction !== 'in') continue;
@@ -80,9 +80,9 @@ export class ReportService {
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
   }
 
-  headcount(tenant: string, now = Date.now(), keep?: Keep) {
+  headcount(tenant: string, now = Date.now(), keep?: Keep, devices?: Set<string>) {
     const m = new Map<string, { area: string; employee: number; contractor: number; visitor: number; total: number }>();
-    for (const p of this.onSite(tenant, now, 16, keep).filter(x => !x.stale)) {
+    for (const p of this.onSite(tenant, now, 16, keep, devices).filter(x => !x.stale)) {
       const r = m.get(p.area) ?? { area: p.area || '(no area)', employee: 0, contractor: 0, visitor: 0, total: 0 };
       (r as any)[p.kind]++; r.total++; m.set(p.area, r);
     }
@@ -90,8 +90,8 @@ export class ReportService {
   }
 
   /** Emergency muster list: everyone believed to be on site, including possibly-stale entries, so nobody is left off the list. */
-  muster(tenant: string, now = Date.now(), keep?: Keep) {
-    return this.onSite(tenant, now, 16, keep).map(p => ({ ...p, note: p.stale ? 'last swipe was long ago: confirm in person' : '' }));
+  muster(tenant: string, now = Date.now(), keep?: Keep, devices?: Set<string>) {
+    return this.onSite(tenant, now, 16, keep, devices).map(p => ({ ...p, note: p.stale ? 'last swipe was long ago: confirm in person' : '' }));
   }
 
   /** People and credentials whose access ends within `days`. */
@@ -111,8 +111,9 @@ export class ReportService {
       .map(p => ({ name: this.personName(p), kind: p.kind, company: p.company ?? '', employeeNo: p.employeeNo ?? '' }));
   }
 
-  deviceSuccess(tenant: string, from?: string, to?: string, now = Date.now()) {
-    const t = this.transactions(tenant, { from, to }, now).rows, { devices } = this.names(tenant);
+  deviceSuccess(tenant: string, from?: string, to?: string, now = Date.now(), only?: Set<string>) {
+    const t = this.transactions(tenant, { from, to, devices: only }, now).rows, { devices } = this.names(tenant);
+    if (only) for (const id of [...devices.keys()]) if (!only.has(id)) devices.delete(id);
     const m = new Map<string, { device: string; granted: number; denied: number; successRate: string }>();
     for (const r of t) {
       if (r.event !== 'access_granted' && r.event !== 'access_denied') continue;
@@ -194,7 +195,8 @@ const zone = (off: number) => `UTC${off < 0 ? '-' : '+'}${String(Math.floor(Math
 const local = (iso: string, off: number, len = 16) => new Date(Date.parse(iso) + off * 60_000).toISOString().slice(0, len).replace('T', ' ');
 const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
 
-export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now()): ReportResult {
+/** `limit` narrows a report to the terminals and people a site- or area-limited role may see. */
+export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now(), limit?: { deviceIds: Set<string>; personIds: Set<string> }): ReportResult {
   const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna)) throw new HttpError(404, 'unknown report');
   const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
   const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
@@ -203,8 +205,12 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   if (has('personKind')) { const v = p.personKind!; if (!['employee', 'contractor', 'visitor'].includes(v)) throw new HttpError(400, 'person type must be employee, contractor or visitor'); tests.push(x => x.kind === v); filters.push('Type: ' + v); }
   for (const [k, word] of [['department', 'Department'], ['company', 'Company'], ['branch', 'Branch']] as const)
     if (has(k)) { const v = String(p[k]).slice(0, 100); tests.push(x => same((x as any)[k], v)); filters.push(`${word}: ${v}`); }
-  const keep: Keep | undefined = tests.length ? x => tests.every(t => t(x)) : undefined;
-  const only = () => keep ? new Set(store.listPeople(tenant).filter(keep).map(x => x.id)) : undefined;
+  // A limited role: reports about what happened at terminals are cut down by terminal (whoever came through its doors);
+  // reports about people on file are cut down to its own people.
+  const picked: Keep | undefined = tests.length ? x => tests.every(t => t(x)) : undefined;
+  const keep: Keep | undefined = limit ? x => limit.personIds.has(x.id) && (!picked || picked(x)) : picked;
+  const devs = limit?.deviceIds;
+  const idsOf = (k?: Keep) => k ? new Set(store.listPeople(tenant).filter(k).map(x => x.id)) : undefined, only = () => idsOf(keep);
   if (has('userId')) { const who = store.listPeople(tenant).find(x => x.id === p.userId); filters.push('Person: ' + (who ? `${who.firstName} ${who.lastName}`.trim() : 'removed user')); }
   if (has('deviceId')) filters.push('Terminal: ' + (store.listDevices(tenant).find(d => d.id === p.deviceId)?.name ?? p.deviceId));
   if (has('areaId')) filters.push('Area: ' + p.areaId);
@@ -225,14 +231,14 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
     else rows = tna.report(tenant, kind, d1, d2, now, { personId: has('userId') ? p.userId : undefined, only: ids });
     columns = TNA_COLS[kind].map(k => [k, LABELS[k] ?? k] as const);
   } else if (key === 'transactions') {
-    const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: only() }, now);
+    const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: idsOf(picked), devices: devs }, now);
     rows = r.rows; truncated = r.truncated; columns = [...COLUMNS.transactions];
-  } else if (key === 'onsite') { rows = rp.onSite(tenant, now, 16, keep); columns = [...COLUMNS.onsite]; }
-  else if (key === 'headcount') { rows = rp.headcount(tenant, now, keep); columns = [...COLUMNS.headcount]; }
-  else if (key === 'muster') { rows = rp.muster(tenant, now, keep); columns = [...COLUMNS.muster]; }
+  } else if (key === 'onsite') { rows = rp.onSite(tenant, now, 16, picked, devs); columns = [...COLUMNS.onsite]; }
+  else if (key === 'headcount') { rows = rp.headcount(tenant, now, picked, devs); columns = [...COLUMNS.headcount]; }
+  else if (key === 'muster') { rows = rp.muster(tenant, now, picked, devs); columns = [...COLUMNS.muster]; }
   else if (key === 'expiry') { rows = rp.upcomingExpiry(tenant, days, now, keep); columns = [...COLUMNS.expiry]; }
   else if (key === 'inactivity') { rows = rp.inactivity(tenant, days, now, keep); columns = [...COLUMNS.inactivity]; }
-  else if (key === 'devices') { rows = rp.deviceSuccess(tenant, from, to, now); columns = [...COLUMNS.devices]; }
+  else if (key === 'devices') { rows = rp.deviceSuccess(tenant, from, to, now, devs); columns = [...COLUMNS.devices]; }
   else { rows = rp.masterfile(tenant, keep); columns = [...COLUMNS.masterfile]; }
   return { key, label: def.label, rows, columns, truncated, from, to, filters };
 }

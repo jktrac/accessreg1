@@ -13,6 +13,7 @@ import type { VisitService } from '../visits.ts';
 import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import { AREAS, RoleService, enforceAccess } from '../roles.ts';
+import { Scope, isScoped } from '../scope.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -47,6 +48,19 @@ function readBody(req: IncomingMessage): Promise<any> {
     });
     req.on('error', reject);
   });
+}
+
+/**
+ * A site- or area-limited role changing someone's access groups: it may add or take away only groups that lie wholly inside
+ * its areas. Groups reaching outside stay exactly as they were.
+ */
+function scopedGroups(scope: Scope, before: string[], after: string[]) {
+  const outside = (id: string) => { const g = scope.group(id); return !g || !scope.assignable(g); };
+  const name = (id: string) => scope.group(id)?.name ?? 'that group';
+  const added = after.find(id => !before.includes(id) && outside(id));
+  if (added) throw new HttpError(403, `You cannot give the access group "${name(added)}": it covers areas outside your role.`);
+  const removed = before.find(id => !after.includes(id) && outside(id));
+  if (removed) throw new HttpError(403, `You cannot take away the access group "${name(removed)}": it covers areas outside your role.`);
 }
 
 function principalFor(req: IncomingMessage, opts: ApiOptions): Principal {
@@ -140,9 +154,20 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       need('viewer');
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
       if (me.access) enforceAccess(me.access, me.roleName ?? 'custom', m ?? 'GET', a, b, c); // a custom role: its screens narrow what the base role allows
+      // A role limited to some sites or areas: anything naming a terminal or person outside them is "not found", wherever the name appears.
+      const scope = isScoped(me.scope) ? new Scope(svc.store, tenant, me.scope) : undefined;
+      if (scope) {
+        const qp = (k: string) => url.searchParams.get(k) ?? undefined, str = (v: unknown) => typeof v === 'string' && v ? v : undefined;
+        const devs = [a === 'devices' && b !== 'areas' || a === 'sim' ? b : undefined, qp('deviceId'), str(body.deviceId), str(body.fromSwipe?.deviceId)];
+        const ppl = [a === 'people' && b !== 'import' ? b : undefined, qp('personId'), qp('userId'), str(body.personId), str(body.hostPersonId)];
+        if (devs.some(x => x && !scope.hasDevice(x))) throw new HttpError(404, 'device not found');
+        if (ppl.some(x => x && !scope.hasPerson(x))) throw new HttpError(404, 'person not found');
+        if (a === 'visits' && b && !['verify', 'purge'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
+      }
+      const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
 
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -155,13 +180,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'roles') {
         need('admin'); const rs = new RoleService(svc.store);
-        if (!b && m === 'GET') return send(200, { roles: rs.list(tenant), areas: AREAS });
+        if (!b && m === 'GET') { const dv = svc.store.listDevices(tenant), uniq = (k: 'siteId' | 'areaId') => [...new Set(dv.map(x => x[k]).filter(Boolean))].sort(); return send(200, { roles: rs.list(tenant), areas: AREAS, scopeSites: uniq('siteId'), scopeAreas: uniq('areaId') }); }
         if (!b && m === 'POST') return send(200, rs.save(tenant, body, actor));
         if (b && !c && m === 'DELETE') { rs.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
 
-      if (a === 'devices' && b === 'areas' && m === 'GET') return send(200, svc.store.listDevices(tenant).map(d => ({ id: d.id, areaId: d.areaId })));
-      if (a === 'devices' && !b && m === 'GET') return send(200, await svc.deviceStatuses(tenant));
+      if (a === 'devices' && b === 'areas' && m === 'GET') return send(200, svc.store.listDevices(tenant).filter(d => !scope || scope.hasDevice(d.id)).map(d => ({ id: d.id, areaId: d.areaId })));
+      if (a === 'devices' && !b && m === 'GET') return send(200, (await svc.deviceStatuses(tenant)).filter(d => !scope || scope.hasDevice(d.id)));
       if (a === 'devices' && !b && m === 'POST') {
         need('admin');
         for (const k of ['name', 'vendor', 'host']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
@@ -184,9 +209,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && me.access.people === 'none') }));
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && me.access.people === 'none') }).filter(p => !scope || scope.hasPerson(p.id)));
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
+        if (scope) {                                                   // a new person must land inside the role's areas, and nowhere else
+          const ids: string[] = Array.isArray(body.accessGroupIds) ? body.accessGroupIds : [];
+          if (!ids.length) throw new HttpError(400, 'Give the person at least one access group, so they belong to your areas.');
+          scopedGroups(scope, [], ids);
+        }
         const { idHash: _h, ...made } = svc.savePerson(tenant, personFields(body) as any, actor, { enforceRequired: true });
         return send(201, made);
       }
@@ -194,12 +224,21 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
         const fields = personFields(body);
+        if (scope && fields.accessGroupIds) {
+          // groups for other areas are not shown to this role, so the screen cannot send them back: keep them as they are
+          const hidden = cur.accessGroupIds.filter(id => { const g = scope.group(id); return !g || !scope.touches(g); });
+          fields.accessGroupIds = [...new Set([...(fields.accessGroupIds as string[]), ...hidden])];
+          scopedGroups(scope, cur.accessGroupIds, fields.accessGroupIds as string[]);
+        }
         // a quick change of status or T&A link must not be blocked because an old record lacks a newly compulsory field
         const detailEdit = Object.keys(fields).some(k => !['status', 'tna', 'shiftId', 'accessGroupIds'].includes(k));
         const { idHash: _h, ...saved } = svc.savePerson(tenant, { ...cur, ...fields }, actor, { enforceRequired: detailEdit });
         return send(200, saved);
       }
-      if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'people' && b && !c && m === 'DELETE') {
+        if (scope) { const cur = svc.store.getPerson(tenant, b); if (cur && !cur.accessGroupIds.every(id => { const g = scope.group(id); return !g || scope.assignable(g); })) throw new HttpError(403, 'This person also has access outside your areas. Take away their access groups for your areas instead, or ask an admin to delete them.'); }
+        svc.deletePerson(tenant, b, actor); return send(200, { ok: true });
+      }
       if (opts.alerts && (a === 'alerts' || (a === 'settings' && b === 'email'))) {
         need('admin'); // mail settings and recipient lists are an admin matter, to read as well as to change
         const al = opts.alerts;
@@ -259,6 +298,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         const today = new Date(Date.now() + tna.rules(tenant).tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
         const from = q('from') ?? new Date(Date.parse(today) - 6 * 86_400_000).toISOString().slice(0, 10), to = q('to') ?? today;
+        const mine = <T extends { personId: string }>(rows: T[]) => scope ? rows.filter(x => scope.hasPerson(x.personId)) : rows;
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
@@ -270,43 +310,43 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'shifts' && c && m === 'DELETE') { need('admin'); wrap(() => tna.deleteShift(tenant, c, actor)); return send(200, { ok: true }); }
         if (b === 'rules' && m === 'GET') return send(200, tna.rules(tenant));
         if (b === 'rules' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.setRules(tenant, body, actor))); }
-        if (b === 'timesheet' && m === 'GET') return out(wrap(() => tna.timesheet(tenant, from, to, q('personId'))));
-        if (b === 'summary' && m === 'GET') return out(wrap(() => tna.summary(tenant, from, to, q('personId'))));
-        if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to)));
+        if (b === 'timesheet' && m === 'GET') return out(mine(wrap(() => tna.timesheet(tenant, from, to, q('personId')))));
+        if (b === 'summary' && m === 'GET') return out(mine(wrap(() => tna.summary(tenant, from, to, q('personId')))));
+        if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to, Date.now(), { only: scope?.personIds })));
         if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }
       if (a === 'dashboard' && !b && m === 'GET' && opts.reports) {
         // One call for the first screen: who is on site, where, recent movement, and whether the system is healthy.
-        const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now), fresh = here.filter(x => !x.stale);
+        const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now, 16, undefined, scope?.deviceIds), fresh = here.filter(x => !x.stale);
         const count = (k: string) => fresh.filter(x => x.kind === k).length;
-        const devices = await svc.deviceStatuses(tenant), dn = new Map(svc.store.listDevices(tenant).map(d => [d.id, d.name]));
+        const devices = (await svc.deviceStatuses(tenant)).filter(d => !scope || scope.hasDevice(d.id)), dn = new Map(svc.store.listDevices(tenant).map(d => [d.id, d.name]));
         const pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
-        const dayStart = new Date(now - 86_400_000).toISOString(), last24 = svc.store.eventsBetween(tenant, dayStart, new Date(now + 60_000).toISOString());
+        const dayStart = new Date(now - 86_400_000).toISOString(), last24 = svc.store.eventsBetween(tenant, dayStart, new Date(now + 60_000).toISOString()).filter(e => !scope || scope.hasDevice(e.deviceId));
         const show = (e: any) => ({ time: e.time, device: dn.get(e.deviceId) ?? e.deviceId, area: e.areaId ?? '', person: e.userId ? pn.get(e.userId) ?? '(removed person)' : '', direction: e.direction ?? '', type: e.type,
           reason: (e.reason ?? '') + (e.cardNumber ? ` (card ending ${e.cardNumber.slice(-4)})` : '') });
         const recent = last24.slice().sort((x, y) => x.time < y.time ? 1 : -1);
-        const visits = opts.visits ? (opts.visits.list(tenant) as any[]) : [];
+        const visits = (opts.visits ? (opts.visits.list(tenant) as any[]) : []).filter(v => !scope || scope.hasPerson(v.hostPersonId));
         const today = new Date(now).toISOString().slice(0, 10);
         return send(200, {
           at: new Date(now).toISOString(),
           onSite: { total: fresh.length, employee: count('employee'), contractor: count('contractor'), visitor: count('visitor'), stale: here.length - fresh.length },
-          areas: rp.headcount(tenant, now),
+          areas: rp.headcount(tenant, now, undefined, scope?.deviceIds),
           people: here.slice(0, 1000).map(({ personId: _p, ...x }) => x),
           movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 14).map(show),
           refusals: recent.filter(e => e.type === 'access_denied').slice(0, 8).map(show),
           last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length },
           devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online).length,
             problems: devices.filter(d => !d.online || (d.issues ?? []).length).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
-          sync: { pending: svc.store.pending(tenant), notAccepted: svc.store.failing(tenant, 1000).length },
+          sync: { pending: scope ? 0 : svc.store.pending(tenant), notAccepted: svc.store.failing(tenant, 1000).filter(f => !scope || scope.hasDevice(f.deviceId)).length },
           visitors: { expectedToday: visits.filter(v => v.status === 'invited' && String(v.expectedFrom).slice(0, 10) <= today && String(v.expectedTo).slice(0, 10) >= today).length, checkedIn: visits.filter(v => v.status === 'checked_in').length, overstay: visits.filter(v => v.overstay && v.status === 'checked_in').length },
         });
       }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
-          const ppl = svc.store.listPeople(tenant), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
+          const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
           const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || opts.tna)));
           return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
@@ -314,7 +354,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (def.admin) need('admin');                                // full ID numbers: admins only
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
-          type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }));
+          type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }, Date.now(), limit));
         const fmt = q('format'), file = b.replace('.', '-');
         if (fmt === 'csv' || fmt === 'pdf') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
@@ -338,7 +378,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (opts.visits) {
         const vs = opts.visits;
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
-        if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined));
+        if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined).filter(v => !scope || scope.hasPerson(v.hostPersonId)));
         if (a === 'visits' && !b && m === 'POST') { const r = wrap(() => vs.invite(tenant, body, actor)); return send(201, r); }
         if (a === 'visits' && b === 'verify' && m === 'POST') {
           const r = vs.verifyPass(String(body.token ?? ''));
@@ -352,15 +392,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'blacklist' && !b && m === 'GET') return send(200, svc.store.listBlacklist(tenant));
         if (a === 'blacklist' && !b && m === 'POST') { need('admin'); return send(201, wrap(() => vs.addBlacklist(tenant, String(body.idNumber ?? ''), String(body.reason ?? ''), actor))); }
         if (a === 'blacklist' && b && m === 'DELETE') { need('admin'); wrap(() => vs.removeBlacklist(tenant, b, actor)); return send(200, { ok: true }); }
-        if (a === 'notifications' && m === 'GET') return send(200, svc.store.listNotifications(tenant));
-        if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)));
+        if (a === 'notifications' && m === 'GET') return send(200, svc.store.listNotifications(tenant).filter(n => !scope || (!!n.toPersonId && scope.hasPerson(n.toPersonId))));
+        if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)).filter(x => !scope || scope.hasPerson(x.personId)));
         if (a === 'settings' && b === 'visitor-group' && m === 'GET') return send(200, { groupId: vs.getVisitorGroup(tenant) ?? null });
         if (a === 'settings' && b === 'visitor-group' && m === 'POST') { need('admin'); wrap(() => vs.setVisitorGroup(tenant, String(body.groupId ?? ''), actor)); return send(200, { ok: true }); }
       }
       if (a === 'schedules' && !b && m === 'GET') return send(200, svc.store.listSchedules(tenant));
       if (a === 'schedules' && !b && m === 'POST') { need('admin'); return send(201, svc.saveSchedule(tenant, body, actor)); }
       if (a === 'schedules' && b && m === 'DELETE') { need('admin'); svc.deleteSchedule(tenant, b, actor); return send(200, { ok: true }); }
-      if (a === 'groups' && !b && m === 'GET') return send(200, svc.store.listGroups(tenant));
+      if (a === 'groups' && !b && m === 'GET') return send(200, scope ? svc.store.listGroups(tenant).filter(g => scope.touches(g)).map(g => ({ ...g, assignable: scope.assignable(g) })) : svc.store.listGroups(tenant));
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
@@ -369,14 +409,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, (() => {
         const dn = new Map(svc.store.listDevices(tenant).map(x => [x.id, x.name])), pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
         const label = <T extends { deviceId: string; personId: string }>(x: T) => ({ ...x, deviceId: dn.get(x.deviceId) ?? x.deviceId, personId: x.personId === '*config' ? '(settings)' : pn.get(x.personId) ?? x.personId });
-        return { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).map(label),
-          logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/')).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
+        const ok = (id: string) => !scope || scope.hasDevice(id);
+        return { pending: scope ? 0 : svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId) && ok(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).filter(f => ok(f.deviceId)).map(label),
+          logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/') && ok(k.slice(tenant.length + 1))).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
       })());
-      if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)).map(({ cardNumber, ...e }) => {
+      if (a === 'events' && m === 'GET') return send(200, (scope ? svc.store.events(tenant, 5000).filter(e => scope.hasDevice(e.deviceId)) : svc.store.events(tenant, 500)).slice(0, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)).map(({ cardNumber, ...e }) => {
         // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
         if (!cardNumber) return e;
         const holder = svc.cardHolder(tenant, cardNumber);
-        return { ...e, cardEnding: cardNumber.slice(-4), assignable: !holder, cardHolder: holder ? `${holder.firstName} ${holder.lastName}`.trim() : undefined };
+        return { ...e, cardEnding: cardNumber.slice(-4), assignable: !holder, cardHolder: !holder ? undefined : scope && !scope.hasPerson(holder.id) ? 'someone outside your areas' : `${holder.firstName} ${holder.lastName}`.trim() };
       }));
       if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }
 

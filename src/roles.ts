@@ -8,7 +8,7 @@ import { HttpError } from './service.ts';
 export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'Time & Attendance' };
 export type Level = 'none' | 'view' | 'edit';
 export type Access = Record<string, Level>;
-export interface CustomRole { id: string; name: string; base: 'viewer' | 'operator'; access: Access }
+export interface CustomRole { id: string; name: string; base: 'viewer' | 'operator'; access: Access; /** Limit to these sites (terminals behind these site agents) and areas. Both empty: everything. */ sites?: string[]; areas?: string[] }
 const RANK: Record<Level, number> = { none: 0, view: 1, edit: 2 };
 
 export const listRoles = (store: Store, tenant: string): CustomRole[] => { const raw = store.getSetting(tenant, 'roles'); return raw ? JSON.parse(raw) : []; };
@@ -69,9 +69,15 @@ export class RoleService {
     }
     if (Object.values(access).every(v => v === 'none')) throw new HttpError(400, 'the role must include at least one screen');
     if (!old && all.length >= 30) throw new HttpError(400, 'at most 30 roles');
-    const role: CustomRole = { id: old?.id ?? randomUUID(), name, base, access };
+    const devs = this.store.listDevices(tenant), known = { sites: new Set(devs.map(d => d.siteId).filter(Boolean)), areas: new Set(devs.map(d => d.areaId).filter(Boolean)) };
+    const pick = (k: 'sites' | 'areas'): string[] => {
+      const v = input[k] ?? []; if (!Array.isArray(v) || v.length > 50 || !v.every((x: any) => typeof x === 'string' && x)) throw new HttpError(400, `${k} must be a list`);
+      const gone = v.find((x: string) => !known[k].has(x)); if (gone) throw new HttpError(400, `no terminal is set to the ${k === 'sites' ? 'site' : 'area'} "${gone}"`);
+      return [...new Set(v as string[])].sort();
+    };
+    const role: CustomRole = { id: old?.id ?? randomUUID(), name, base, access, sites: pick('sites'), areas: pick('areas') };
     this.store.setSetting(tenant, 'roles', JSON.stringify([...all.filter(r => r.id !== role.id), role].sort((x, y) => x.name.localeCompare(y.name))));
-    this.store.audit(tenant, actor, old ? 'role.update' : 'role.create', { name, base, access });
+    this.store.audit(tenant, actor, old ? 'role.update' : 'role.create', { name, base, access, sites: role.sites, areas: role.areas });
     return role;
   }
   remove(tenant: string, id: string, actor = 'system') {

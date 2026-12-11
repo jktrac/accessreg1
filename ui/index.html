@@ -56,7 +56,7 @@
 </div>
 <script>
 let token = '', role = 'viewer', tab = 'dashboard', timer;
-let access = null, roleName = ''; // set for a custom role: what each screen allows (none / view / edit)
+let access = null, roleName = '', scope = null; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
 const $ = id => document.getElementById(id);
 function h(tag, attrs, ...kids) {
@@ -71,6 +71,8 @@ async function api(method, path, body) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
+// An access group in a pick-list. A role limited to some areas cannot give or take away a group that also reaches other areas.
+const gopt = g => { const o = h('option', { value: g.id }, g.name + (g.assignable === false ? ' (also other areas: admin only)' : '')); o.disabled = g.assignable === false; return o; };
 const table = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))));
 const fmt = t => new Date(t).toLocaleString();
 const warn = e => { alert(e.message); };
@@ -229,7 +231,7 @@ const views = {
     const [list, groups, pset] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} }))]);
     const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
     const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), c = h('input', { placeholder: 'Card number (optional)' });
-    const gsel = h('select', { multiple: '', size: Math.min(4, Math.max(2, groups.length)), title: 'Access groups' }, groups.map(g => h('option', { value: g.id }, g.name)));
+    const gsel = h('select', { multiple: '', size: Math.min(4, Math.max(2, groups.length)), title: 'Access groups' }, groups.map(gopt));
     const note = h('p', { class: 'mute', id: 'photoNote' });
     const photo = p => {
       const faces = p.credentials.filter(x => x.type === 'face' && !x.revokedAt);
@@ -279,7 +281,7 @@ const views = {
       const st = h('select', { id: 'ed-status' }, [['active', 'Active'], ['suspended', 'Suspended'], ['inactive', 'Inactive']].map(([v, t]) => h('option', { value: v }, t))); st.value = p.status;
       if (st.value !== p.status) { st.append(h('option', { value: p.status }, p.status)); st.value = p.status; }
       const ex = inp('expires', p.expiresAt ? p.expiresAt.slice(0, 10) : '', { type: 'date' });
-      const gs = h('select', { id: 'ed-groups', multiple: '', size: String(Math.min(4, Math.max(2, groups.length))) }, groups.map(g => h('option', { value: g.id }, g.name)));
+      const gs = h('select', { id: 'ed-groups', multiple: '', size: String(Math.min(4, Math.max(2, groups.length))) }, groups.map(gopt));
       [...gs.options].forEach(o => { o.selected = p.accessGroupIds.includes(o.value); });
       const cards = p.credentials.filter(x => x.type === 'card' && !x.revokedAt);
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
@@ -398,7 +400,7 @@ const views = {
       const shown = list.filter(p => { const t = text(p); return words.every(w => t.includes(w)); }).sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
       count.textContent = words.length ? `${shown.length} of ${list.length}` : `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
       holder.replaceChildren(shown.length ? table(['Name', 'User no.', 'Employee no.', 'Department', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
-        `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
+        `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status, [...new Set(p.accessGroupIds.map(g => gname[g] || (scope ? 'other areas' : g)))].join(', '),
         [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
         h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
           h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
@@ -605,7 +607,7 @@ const views = {
       api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60')]);
     const out = [];
     if (!vg.groupId) {
-      const sel = h('select', {}, groups.map(g => h('option', { value: g.id }, g.name)));
+      const sel = h('select', {}, groups.map(gopt));
       out.push(h('div', { class: 'card' }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
         h('div', { class: 'row' }, sel, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'settings/visitor-group', { groupId: sel.value }); render(); } catch (e) { warn(e); } } }, 'Save'))));
       if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access screen first.'));
@@ -655,13 +657,20 @@ const views = {
       const sel = Object.fromEntries(Object.keys(rr.areas).map(k => { const el = h('select', { id: 'ro-' + k }, Object.entries(LV).map(([v, t]) => h('option', { value: v }, t))); el.value = ro ? ro.access[k] : 'none'; return [k, el]; }));
       const fix = () => { for (const el of Object.values(sel)) { el.options[2].disabled = base.value === 'viewer'; if (base.value === 'viewer' && el.value === 'edit') el.value = 'view'; } };
       base.onchange = fix; fix();
+      const ticks = (kind, list, on) => list.map(v => { const c = h('input', { type: 'checkbox', id: `ro-${kind}-${v}` }); c.checked = on.includes(v); c.dataset.v = v; return h('label', { style: 'font-size:13px;margin-right:14px' }, c, ' ' + v); });
+      const st = ticks('site', rr.scopeSites, (ro && ro.sites) || []), ar = ticks('area', rr.scopeAreas, (ro && ro.areas) || []);
+      const ticked = els => els.map(l => l.querySelector('input')).filter(c => c.checked).map(c => c.dataset.v);
       const msg = h('span', { id: 'ro-msg', class: 'mute' }), lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
       box.replaceChildren(h('h3', { style: 'margin-top:16px' }, ro ? 'Edit role' : 'New role'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Name', nm), lab('This role', base)),
         h('p', { class: 'mute' }, 'Choose what the role sees. "Full" means whatever an operator may do on that screen. Admin-only functions (admins and roles, settings, sites, audit, email, deleting terminals and people) are never part of a custom role.'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(rr.areas).map(([k, v]) => lab(v, sel[k]))),
+        h('h3', { style: 'margin-top:14px' }, 'Limit to sites or areas'),
+        h('p', { class: 'mute' }, 'Tick nothing and the role covers everything. Tick sites or areas and the role only sees the terminals there, what happens at them, and the people whose access groups cover those areas. Such a role can only give out access groups that stay inside its areas.'),
+        rr.scopeSites.length ? h('div', { style: 'margin:6px 0' }, h('span', { class: 'mute', style: 'margin-right:10px' }, 'Sites:'), st) : '',
+        rr.scopeAreas.length ? h('div', { style: 'margin:6px 0' }, h('span', { class: 'mute', style: 'margin-right:10px' }, 'Areas:'), ar) : h('p', { class: 'mute' }, 'No terminal has an area yet. Set areas under Devices > Edit.'),
         h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'ro-save', onclick: async () => {
-          try { await api('POST', 'roles', { id: ro ? ro.id : undefined, name: nm.value, base: base.value, access: Object.fromEntries(Object.entries(sel).map(([k, el]) => [k, el.value])) }); render(); }
+          try { await api('POST', 'roles', { id: ro ? ro.id : undefined, name: nm.value, base: base.value, access: Object.fromEntries(Object.entries(sel).map(([k, el]) => [k, el.value])), sites: ticked(st), areas: ticked(ar) }); render(); }
           catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save role'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
       nm.focus();
     };
@@ -673,7 +682,7 @@ const views = {
           h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove')]; }))),
       h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'Custom roles'),
         h('p', { class: 'mute' }, 'A custom role hides screens or makes them view-only, for example a receptionist who only works with visitors. A change to a role applies at once to everyone who has it.'),
-        rr.roles.length ? table(['Role', 'Based on', 'Screens', 'Used by', ''], rr.roles.map(ro => [ro.name, ro.base === 'viewer' ? 'View only' : 'Can make changes', h('span', { style: 'white-space:normal' }, sum(ro)), String(list.filter(a => a.roleId === ro.id).length),
+        rr.roles.length ? table(['Role', 'Based on', 'Screens', 'Limited to', 'Used by', ''], rr.roles.map(ro => [ro.name, ro.base === 'viewer' ? 'View only' : 'Can make changes', h('span', { style: 'white-space:normal' }, sum(ro)), h('span', { style: 'white-space:normal' }, [...(ro.sites || []).map(x => 'site ' + x), ...(ro.areas || []).map(x => 'area ' + x)].join(', ') || 'everything'), String(list.filter(a => a.roleId === ro.id).length),
           h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No custom roles yet.'),
         h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New role')), box)];
   },
@@ -868,7 +877,7 @@ async function render() {
   catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
   finally { rendering--; }
 }
-function signOut() { token = ''; role = 'viewer'; access = null; roleName = ''; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -893,7 +902,7 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : ''); } catch { /* the screens still load */ }
+    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
