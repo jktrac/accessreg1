@@ -10,7 +10,8 @@ export interface DeviceDriver {
   isConnected(): boolean;
   info(): Promise<DeviceInfo>;
 
-  upsertUser(user: DeviceUser): Promise<void>;
+  /** Create or update a user. May report things an operator should know even though the push succeeded (e.g. a credential the terminal would not take). */
+  upsertUser(user: DeviceUser): Promise<void | { warnings?: string[] }>;
   deleteUser(userId: string): Promise<void>;
   listUserIds(): Promise<string[]>;
   /** Set the terminal's time zone (IANA name) and its clock to the current time. Optional. */

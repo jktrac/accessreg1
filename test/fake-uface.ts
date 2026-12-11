@@ -13,6 +13,7 @@ export class FakeUface {
   calls: string[] = [];
   doorOpened = 0;
   capturing = '';
+  pinMode = true;
   timeZone = 'Asia/Shanghai';
   timeSet = 0;
   /** The person looks at the terminal: it stores their photo under an id of its own making. */
@@ -47,7 +48,9 @@ export class FakeUface {
           if (!/^[A-Za-z0-9]{1,255}$/.test(person.id)) return reply(false, undefined, 'id format error');
           // seen on a real terminal: "face" and "face plus card" permissions together are refused
           if (person.faceAndCardPermission === 2 && (person.facePermission === 2 || person.idCardPermission === 2)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'LAN_EXP-8022', msg: 'identify mode conflicts', result: 1, success: false })); }
-          Object.assign(person, { facePermission: 2, idCardPermission: 2, faceAndCardPermission: 1, ...person });
+          // assumed: a PIN is only accepted when the terminal's identification mode has passwords switched on
+          if (person.passwordPermission === 2 && !this.pinMode) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'LAN_EXP-8022', msg: 'identify mode conflicts', result: 1, success: false })); }
+          Object.assign(person, { facePermission: 2, idCardPermission: 2, faceAndCardPermission: 1, password: '', passwordPermission: 1, ...(this.people.get(person.id) ?? {}), ...person });
           if (path === 'person/create' && this.people.has(person.id)) return reply(false, undefined, 'person already exists');
           // message seen on a real terminal; a card number already held by someone else is the suspected (not yet confirmed) cause
           if (person.idcardNum && [...this.people.values()].some(o => o.id !== person.id && o.idcardNum === person.idcardNum)) return reply(false, undefined, 'Database is abnormal, personnel registration failed');

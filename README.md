@@ -102,6 +102,12 @@ Nobody has to type a card number. There are two ways:
 
 Either way the card replaces any card the person had, and a card that belongs to someone else is refused. The number of an unknown card is kept on the server only, shown as its last four digits, forgotten as soon as it is assigned, and forgotten after 7 days otherwise. Works on any terminal type that reports the number of an unknown card (uFace does, as seen on a real unit).
 
+## PINs
+
+People > Edit > "Give a PIN" creates a random 6-digit PIN, shows it once so it can be handed over, and sends it to terminals that take PINs. "New PIN" replaces it; "Remove PIN" clears it from the terminals too. PINs are unique (a terminal finds the person by PIN alone), stored encrypted, and never shown again or written to the audit log.
+
+On uFace this is **not yet run on a real terminal**. The terminal only accepts a PIN when its identification mode has passwords switched on; if it refuses, the person is still sent with their card and face, and the Sync screen says the PIN was left out.
+
 ## Enrolling a face at the terminal
 
 People > Edit > choose a terminal > "Enrol face at terminal". The terminal goes into its own photo-registration mode and the person looks at it. The app waits up to 60 seconds for the new photo to appear on the terminal.

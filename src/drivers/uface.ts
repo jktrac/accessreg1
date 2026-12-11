@@ -26,7 +26,7 @@ export class UfaceDriver implements DeviceDriver {
 
   capabilities(): Capabilities {
     return {
-      credentials: ['face', 'card'], maxCardsPerUser: 1,
+      credentials: ['face', 'card', 'pin'], maxCardsPerUser: 1,
       // The terminal has per-person daily time windows but no weekly schedules or groups, so the core's schedules are not pushed.
       accessGroups: false, schedules: false, antiPassback: false,
       remoteDoorOpen: true,
@@ -82,16 +82,18 @@ export class UfaceDriver implements DeviceDriver {
     return { serial: typeof key === 'string' ? key : undefined, clockOffsetMinutes: this.clockOffset };
   }
 
-  private async exists(id: string): Promise<boolean> {
+  /** The terminal's record of a person, or undefined when it has none. */
+  private async find(id: string): Promise<any | undefined> {
     let d: any;
     try { d = await this.call('GET', 'person/find', { id }); }
     catch (e: any) {
       // Real firmware answers a lookup of an unknown person with a refusal ("Staff ID does not exist, please call staff registration interface first").
-      if (e?.refused && /not exist|registration interface/i.test(e.message)) return false;
+      if (e?.refused && /not exist|registration interface/i.test(e.message)) return undefined;
       throw e;
     }
-    return Array.isArray(d) ? d.some(p => p && String(p.id) === id) : !!(d && d.id);
+    return Array.isArray(d) ? d.find(p => p && String(p.id) === id) : d && d.id ? d : undefined;
   }
+  private async exists(id: string): Promise<boolean> { return !!(await this.find(id)); }
   private async faceIds(personId: string): Promise<string[]> {
     let d: any;
     // Called only for a person we have just created or updated, so a refusal here means "no photos yet" (exact wording not yet seen on a real terminal).
@@ -104,9 +106,22 @@ export class UfaceDriver implements DeviceDriver {
     const id = toDeviceId(u.userId);
     // Only identity fields are sent. The terminal then applies its own defaults (face allowed, card allowed, combined modes off).
     // Sending the vendor sample's permission block is refused by real firmware with LAN_EXP-8022 "identify mode conflicts".
-    const person = { id, name: u.name, idcardNum: u.cards[0] ?? '' };
-    try { await this.call('POST', (await this.exists(id)) ? 'person/update' : 'person/create', { person: JSON.stringify(person) }); }
-    catch (e: any) { throw e?.refused ? await this.explain(e, u) : e; }
+    const base = { id, name: u.name, idcardNum: u.cards[0] ?? '' };
+    const current = await this.find(id), path = current ? 'person/update' : 'person/create';
+    const warnings: string[] = [];
+    // PIN (the terminal calls it the person's "password"). NOT yet run on a real terminal: field names are from a real reply,
+    // but the terminal only takes a PIN when its identification mode allows passwords, and refuses otherwise.
+    // A PIN is only cleared when the terminal actually holds one, so people without PINs are sent exactly as before.
+    const pinFields = u.pin ? { password: u.pin, passwordPermission: 2 } : current?.password ? { password: '', passwordPermission: 1 } : {};
+    const send = (person: object) => this.call('POST', path, { person: JSON.stringify(person) });
+    try {
+      try { await send({ ...base, ...pinFields }); }
+      catch (e: any) {
+        if (!(u.pin && e?.refused && (e.code === 'LAN_EXP-8022' || /identify mode conflicts/i.test(e.message)))) throw e;
+        await send(base); // the person still gets their card and face
+        warnings.push('This terminal is not set up to accept PINs, so the PIN was left out. Switch on password identification on the terminal, then press Sync now.');
+      }
+    } catch (e: any) { throw e?.refused ? await this.explain(e, u) : e; }
     // Faces are registration photos (base64 JPEG). The id is derived from the image, so an unchanged photo is never sent twice.
     const want = new Map(u.templates.filter(t => t.type === 'face').slice(0, MAX_FACES).map(t => [faceIdOf(t.data), t.data]));
     // Photos we sent carry our own id prefix. Anything else was enrolled at the terminal itself: those are removed too,
@@ -114,6 +129,7 @@ export class UfaceDriver implements DeviceDriver {
     const have = await this.faceIds(id);
     for (const f of have) if (f.startsWith(APP_FACE) ? !want.has(f) : !u.keepUnknownTemplates) await this.call('POST', 'face/delete', { faceId: f });
     for (const [faceId, imgBase64] of want) if (!have.includes(faceId)) await this.call('POST', 'face/create', { personId: id, faceId, imgBase64 });
+    return warnings.length ? { warnings } : undefined;
   }
 
   async deleteUser(userId: string) {
@@ -217,7 +233,8 @@ export class UfaceDriver implements DeviceDriver {
     const stranger = !pid || pid === 'STRANGERBABY';
     const passed = typeof r.isPass === 'boolean' ? r.isPass : type ? /^0$|_0$/.test(type) : true;
     const granted = !stranger && passed;
-    const cred: CredentialType = r.qrCode ? 'qr' : (r.model === 3 || card || /^card/i.test(type)) ? 'card' : 'face';
+    // model: 0 = face, 3 = card (seen on a real terminal). Other values (PIN, button…) are not yet known, so they are not labelled as a face.
+    const cred: CredentialType | undefined = r.qrCode ? 'qr' : (r.model === 3 || card || /^card/i.test(type)) ? 'card' : (r.model === 0 || r.model === undefined || r.path) ? 'face' : undefined;
     return {
       deviceId: '', deviceEventId: String(r.id ?? `${t}-${pid}`), time: new Date(t).toISOString(),
       type: granted ? 'access_granted' : 'access_denied',

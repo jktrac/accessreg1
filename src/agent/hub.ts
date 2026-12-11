@@ -109,7 +109,7 @@ class RemoteDriver implements DeviceDriver {
   async disconnect() {}
   isConnected() { return this.hub.isOnline(this.agent.id); }
   info(): Promise<DeviceInfo> { return this.run('info'); }
-  async upsertUser(u: DeviceUser) { await this.run('upsertUser', u); }
+  upsertUser(u: DeviceUser): Promise<void | { warnings?: string[] }> { return this.run('upsertUser', u); }
   async deleteUser(id: string) { await this.run('deleteUser', id); }
   listUserIds(): Promise<string[]> { return this.run('listUserIds'); }
   // Agents built before listUsers existed refuse it; the core then falls back to listUserIds.

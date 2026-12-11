@@ -2,7 +2,7 @@ import type { AccessGroup, Credential, Device, DeviceUser, Person } from '../typ
 import type { DriverHost } from '../drivers/host.ts';
 import type { OutboxRow, Store } from '../store.ts';
 
-export interface SyncWarning { deviceId: string; personId: string; message: string }
+export interface SyncWarning { deviceId: string; personId: string; message: string; fromDevice?: boolean }
 
 /** Resolve person + credentials into what one specific device can hold (capability-aware). */
 export function buildDeviceUser(
@@ -139,7 +139,11 @@ export class SyncEngine {
               else {
                 const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
                 warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));
-                await driver.upsertUser(user);
+                const res = await driver.upsertUser(user);
+            const said = res && Array.isArray(res.warnings) ? res.warnings.filter(w => typeof w === 'string').slice(0, 5) : [];
+            // warnings from the terminal describe its current state, so they replace what it said about this person before
+            this.warnings = this.warnings.filter(w => !(w.deviceId === device.id && w.personId === person.id && w.fromDevice));
+            said.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message, fromDevice: true }));
               }
             }
             this.store.done(row.id, row.seq); ok++;

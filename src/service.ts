@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { AccessEvent, AccessGroup, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
 import { isTimeZone, zoneOffsetMinutes } from './time.ts';
@@ -285,6 +285,12 @@ export class AccessService {
       if (holder) throw new HttpError(409, holder.id === personId ? 'this person already has that card' : `card ending ${value.slice(-4)} is already assigned to ${holder.firstName} ${holder.lastName}`.trim());
       c = { ...c, value };
     }
+    if (c.type === 'pin') { // a terminal finds the person by PIN alone, so two people can never share one
+      const value = String(c.value);
+      if (!/^\d{4,8}$/.test(value)) throw new HttpError(400, 'a PIN is 4 to 8 digits');
+      if (this.pinInUse(tenantId, value, personId)) throw new HttpError(409, 'choose a different PIN');
+      for (const old of this.store.credentialsOf(tenantId, personId).filter(x => x.type === 'pin' && !x.revokedAt)) this.store.saveCredential({ ...old, revokedAt: new Date().toISOString() }); // one PIN per person
+    }
     if (c.type === 'face') { // a photo added here takes over from any photo enrolled at a terminal
       const p = this.store.getPerson(tenantId, personId)!;
       if (p.keepTerminalPhotos || p.terminalFaces?.length) this.store.savePerson({ ...p, keepTerminalPhotos: undefined, terminalFaces: undefined });
@@ -303,6 +309,31 @@ export class AccessService {
     this.store.saveCredential({ ...c, revokedAt: new Date().toISOString() });
     this.store.audit(tenantId, actor, 'credential.revoke', { personId, id: credId });
     this.engine.personChanged(tenantId, personId);
+  }
+
+  private pinInUse(tenantId: string, value: string, exceptPersonId?: string): boolean {
+    return this.store.listPeople(tenantId).some(p => p.id !== exceptPersonId && this.store.credentialsOf(tenantId, p.id).some(c => c.type === 'pin' && c.value === value && !c.revokedAt));
+  }
+  /**
+   * Give a person a new random 6-digit PIN, replacing any they had. The PIN is returned once so it can be handed over;
+   * after that it is never shown again. Random PINs avoid birthdays and 1234, and avoid telling an operator that a PIN they typed is someone else's.
+   */
+  newPin(tenantId: string, personId: string, actor = 'system'): { pin: string } {
+    if (!this.store.getPerson(tenantId, personId)) throw new HttpError(404, 'person not found');
+    let pin = '';
+    for (let i = 0; i < 200 && !pin; i++) {
+      const c = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const weak = /^(\d)\1+$/.test(c) || '0123456789012345'.includes(c) || '9876543210987654'.includes(c);
+      if (!weak && !this.pinInUse(tenantId, c)) pin = c;
+    }
+    if (!pin) throw new HttpError(503, 'could not find a free PIN; try again');
+    this.addCredential(tenantId, personId, { type: 'pin', value: pin }, actor);
+    return { pin };
+  }
+  removePin(tenantId: string, personId: string, actor = 'system') {
+    const pins = this.store.credentialsOf(tenantId, personId).filter(c => c.type === 'pin' && !c.revokedAt);
+    for (const c of pins) this.revokeCredential(tenantId, personId, c.id, actor);
+    return { removed: pins.length };
   }
 
   /** Who currently holds this card number (live credentials only). */

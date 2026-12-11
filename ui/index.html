@@ -229,6 +229,7 @@ const views = {
       const cards = p.credentials.filter(x => x.type === 'card' && !x.revokedAt);
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
+      let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
       const err = h('p', { class: 'bad', id: 'ed-error' });
       const close = () => { scanStop?.(); ed.hidden = true; ed.replaceChildren(); };
       // Enrol the face at the terminal: the terminal takes the photo itself, and that photo stays on that terminal.
@@ -292,6 +293,14 @@ const views = {
           cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
         h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'At a terminal:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), h('button', { id: 'ed-face', onclick: face }, 'Enrol face at terminal'), scanAct),
         h('p', { style: 'margin:8px 0 0' }, scanMsg),
+        h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, hasPin ? 'PIN: set' : 'PIN: none'),
+          h('button', { id: 'ed-pin', onclick: async () => {
+            if (hasPin && !confirm(`Give ${p.firstName} a new PIN? Their current PIN stops working.`)) return;
+            try { const o = await api('POST', `people/${p.id}/pin`); hasPin = true;
+              pinOut.replaceChildren(h('span', {}, `New PIN for ${p.firstName} ${p.lastName}: `), h('strong', { id: 'ed-pinvalue', style: 'font-size:20px;letter-spacing:3px;font-variant-numeric:tabular-nums' }, o.pin), h('span', { class: 'mute' }, '  Give it to them now. It will not be shown again.')); }
+            catch (e) { pinOut.replaceChildren(h('span', { class: 'bad' }, 'No PIN set: ' + e.message)); } } }, hasPin ? 'New PIN' : 'Give a PIN'),
+          hasPin ? h('button', { id: 'ed-nopin', onclick: async () => { if (!confirm(`Remove the PIN of ${p.firstName}?`)) return; try { await api('DELETE', `people/${p.id}/pin`); await render(); $('photoNote').textContent = `PIN removed for ${p.firstName} ${p.lastName}.`; } catch (e) { warn(e); } } }, 'Remove PIN') : ''),
+        h('p', { style: 'margin:8px 0 0' }, pinOut),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';

@@ -208,3 +208,34 @@ test('device status lists what is wrong with a terminal in plain words', async (
   assert.equal(st.online, false); assert.match(st.issues![0], /^Password error/); assert.ok(st.issues!.some(i => /event log could not be read/.test(i)));
   fake.stop();
 });
+
+test('PINs: generated once, unique, sent to the terminal, cleared when removed, and a terminal that refuses PINs still gets the person', async () => {
+  const { fake, store, svc } = await setup();
+  const a = svc.savePerson(T, { firstName: 'Ann', lastName: 'A' }), b = svc.savePerson(T, { firstName: 'Bob', lastName: 'B' });
+  svc.addCredential(T, a.id, { type: 'card', value: '1001' });
+  const { pin } = svc.newPin(T, a.id, 'adm');
+  assert.match(pin, /^\d{6}$/);
+  assert.throws(() => svc.addCredential(T, b.id, { type: 'pin', value: pin }), /choose a different PIN/);
+  assert.throws(() => svc.addCredential(T, b.id, { type: 'pin', value: '12' }), /4 to 8 digits/);
+  assert.equal(JSON.stringify(store.auditLog(T)).includes(pin), false, 'the PIN is not in the audit trail');
+  assert.equal(JSON.stringify(svc.listPeople(T)).includes(pin), false, 'nor in the people list');
+  await svc.engine.runOnce();
+  let onDev = fake.people.get(toDeviceId(a.id));
+  assert.deepEqual([onDev.password, onDev.passwordPermission, onDev.idcardNum], [pin, 2, '1001']);
+  assert.equal(fake.people.get(toDeviceId(b.id)).password, '', 'people without a PIN are sent as before');
+  const second = svc.newPin(T, a.id).pin;                                   // a new PIN replaces the old one
+  assert.equal(store.credentialsOf(T, a.id).filter(c => c.type === 'pin' && !c.revokedAt).length, 1);
+  await svc.engine.runOnce(); assert.equal(fake.people.get(toDeviceId(a.id)).password, second);
+  assert.deepEqual(svc.removePin(T, a.id), { removed: 1 });
+  await svc.engine.runOnce(); onDev = fake.people.get(toDeviceId(a.id));
+  assert.deepEqual([onDev.password, onDev.passwordPermission, onDev.idcardNum], ['', 1, '1001']);
+  // a terminal whose mode refuses PINs
+  fake.pinMode = false; svc.newPin(T, b.id);
+  assert.deepEqual(await svc.engine.runOnce(), { ok: 1, failed: 0 });
+  assert.equal(fake.people.get(toDeviceId(b.id)).password, '');
+  assert.ok(svc.engine.warnings.some(w => w.personId === b.id && /not set up to accept PINs/.test(w.message)));
+  fake.pinMode = true; svc.savePerson(T, { ...store.getPerson(T, b.id)!, firstName: 'Bobby' }); await svc.engine.runOnce();
+  assert.equal(svc.engine.warnings.some(w => w.personId === b.id && /PINs/.test(w.message)), false, 'the warning clears once the terminal takes the PIN');
+  assert.match(fake.people.get(toDeviceId(b.id)).password, /^\d{6}$/);
+  fake.stop();
+});
