@@ -172,7 +172,8 @@ Every action is written to the audit log. People who are on the People screen ar
 
 Turn on "Time & attendance" for a person and give them a shift (Time & Attendance screen). Clock-ins come from the same device events as access control, so one terminal serves both.
 
-- Reader direction decides in/out. Single readers (direction "both") alternate in, out, in, out.
+- A reader with no direction is a time & attendance clock. (Direction "both" is treated the same.) Its punches alternate in, out, in, out.
+- If a person uses a clock on a day, the clock punches decide that day's hours and their entry/exit readers are ignored for hours. On a day with no clock punch, entry and exit readers are used instead, so sites with only a turnstile still get timesheets. A reader marked "Do not count for time & attendance" is never used.
 - Shifts: start/end (overnight supported, the early-morning punch belongs to the day the shift began), unpaid break, grace for late/early, working days.
 - Per day: worked, normal, overtime, Sunday, public-holiday, late and early minutes. Statuses: present, absent, rest, worked on a rest day, incomplete (missing punch), in progress.
 - Payroll export refuses (HTTP 409) while any day in the range has a missing clock-in/out. Fix those with a correction (admin, reason required, audited; original punches are kept).
@@ -183,6 +184,32 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Optional rule: credit normal shift hours for a rostered public holiday that is not worked.
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
 - Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
+
+## Email alerts
+
+Events can send emails. Settings (admins) has three parts.
+
+**Email server.** Mail server name, security (STARTTLS, TLS or none), port, username, password, from address. "Save and send test" sends a test message and shows the mail server's answer if it fails. The password is encrypted in the database and is never sent back to the screen.
+
+**Email alerts.** Each alert has a trigger, optional filters, recipients and a quiet period:
+
+| Trigger | Filters |
+|---|---|
+| A known person is refused | terminal, area, person |
+| An unknown card or face is refused | terminal, area |
+| A person is granted access | terminal, area, person |
+| Door forced, held open, tamper or duress | terminal, area |
+| A terminal goes offline / comes back online | terminal |
+| A visitor checks in / has not checked out in time | can also go to the visitor's host |
+
+- Quiet period: after an email, the same kind of event from the same terminal and person is held back for that many minutes; the next email says how many were held back. 0 sends every one.
+- At most 100 emails per hour per tenant. A failed email is retried after 1, 5, 15 and 60 minutes, then given up. The Email log shows each email and the error.
+- Subject and message can be reworded with {person} {device} {area} {time} {reason} {event}.
+- Events older than 15 minutes (for example a terminal's backlog after being offline) do not send emails.
+- A terminal is "offline" after two missed status checks in a row (about two minutes).
+- The mail server may not be this computer or a link-local address. Set `ACCESSCTL_SMTP_ALLOW_LOOPBACK=1` to allow a relay on the same machine, and `ACCESSCTL_SMTP_PUBLIC_ONLY=1` (recommended for SaaS) to refuse private network addresses.
+- Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
+- Not built: SMS/WhatsApp, scheduled report emails, alerts for door alarms on uFace (the driver does not read alarm events yet).
 
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),

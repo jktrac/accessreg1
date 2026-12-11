@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { VisitService } from './visits.ts';
 import { ReportService } from './reports.ts';
 import { TnaService } from './tna.ts';
+import { AlertService } from './alerts.ts';
 
 // Configuration comes from the environment. No default token outside demo mode.
 const demo = process.env.ACCESSCTL_DEMO === '1';
@@ -57,9 +58,13 @@ if (!Object.keys(tokens).length && !store.countAdmins(boot?.[0] ?? '') && !demo)
 }
 
 const visits = new VisitService(svc, secret);
+// Email alerts. ACCESSCTL_SMTP_PUBLIC_ONLY=1 (recommended when hosting for several customers) refuses mail servers on private
+// network addresses, so a customer's settings cannot be used to probe the hosting network.
+const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PUBLIC_ONLY === '1', allowLoopback: process.env.ACCESSCTL_SMTP_ALLOW_LOOPBACK === '1' });
+visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports: new ReportService(store), tna: new TnaService(svc),
+  tokens, auth, hub, visits, reports: new ReportService(store), tna: new TnaService(svc), alerts,
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -91,6 +96,9 @@ setInterval(() => { try { store.purgeSessions(); } catch (e) { console.error('se
 setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)); }, 5000).unref();
 
 setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error', e)); }, 12 * 3600_000).unref(); // terminals with a zone set
+
+setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }, 10_000).unref();
+setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();
 
 // background sync loop + graceful shutdown
 const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);

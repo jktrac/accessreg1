@@ -207,3 +207,23 @@ test('double taps are ignored, excluded readers do not count, time off site can 
   assert.throws(() => tna.setRules(T, { duplicatePunchSeconds: 9999 }), /0-600/);
   assert.throws(() => tna.setRules(T, { deductTimeOffSite: 'yes' as any }), /true or false/);
 });
+
+test('a reader with no direction is a T&A clock, and the clock decides the hours when someone uses it', () => {
+  const { svc, tna, person, punch, day } = setup();
+  svc.addDevice(T, { id: 'clock', name: 'Canteen clock', vendor: 'simulator', host: 'h' });          // no direction at all
+  const a = person('Ann'), b = person('Ben');
+  // Ann: through the gate at 07:40, clocks 08:00 to 16:30 at the clock, leaves through the gate at 17:15
+  punch(a, 'in', '2026-11-02T07:40'); punch(a, 'clock', '2026-11-02T08:00'); punch(a, 'clock', '2026-11-02T16:30'); punch(a, 'out', '2026-11-02T17:15');
+  // Ben never uses the clock: the gate readers are the fallback
+  punch(b, 'in', '2026-11-02T08:00'); punch(b, 'out', '2026-11-02T17:00');
+  const rows = tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER);
+  const ra = day(rows, a.id, '2026-11-02'), rb = day(rows, b.id, '2026-11-02');
+  assert.deepEqual([ra.status, ra.workedMin, ra.earlyMin, ra.firstIn, ra.lastOut], ['present', 450, 30, utc('2026-11-02T08:00'), utc('2026-11-02T16:30')]);
+  assert.deepEqual([rb.status, rb.workedMin], ['present', 480]);
+  // one clock punch only: the day is flagged, even though the gate saw her leave
+  punch(a, 'in', '2026-11-03T07:40'); punch(a, 'clock', '2026-11-03T08:00'); punch(a, 'out', '2026-11-03T17:15');
+  const r3 = day(tna.timesheet(T, '2026-11-03', '2026-11-03', undefined, NOW_AFTER), a.id, '2026-11-03');
+  assert.deepEqual([r3.status, r3.note], ['incomplete', 'missing clock-out']);
+  svc.updateDevice(T, 'clock', { excludeFromTna: true });                                            // unless that reader is excluded
+  assert.equal(day(tna.timesheet(T, '2026-11-03', '2026-11-03', undefined, NOW_AFTER), a.id, '2026-11-03').workedMin, 515);
+});

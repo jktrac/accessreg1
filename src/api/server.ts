@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { personFields } from '../validate.ts';
 import { importPeople } from '../import.ts';
 import { getPeopleSettings, setPeopleSettings, REQUIRABLE } from '../people-settings.ts';
+import { TRIGGERS, type AlertService } from '../alerts.ts';
 import { AccessService, HttpError } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
@@ -26,6 +27,8 @@ export interface ApiOptions {
   visits?: VisitService;
   reports?: ReportService;
   tna?: TnaService;
+  /** Email settings, alert rules and delivery. */
+  alerts?: AlertService;
   loginsPerMinute?: number;
 }
 
@@ -186,6 +189,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return send(200, saved);
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (opts.alerts && (a === 'alerts' || (a === 'settings' && b === 'email'))) {
+        need('admin'); // mail settings and recipient lists are an admin matter, to read as well as to change
+        const al = opts.alerts;
+        if (a === 'settings' && !c && m === 'GET') return send(200, al.publicMailSettings(tenant));
+        if (a === 'settings' && !c && m === 'POST') return send(200, al.setMailSettings(tenant, body, actor));
+        if (a === 'settings' && c === 'test' && m === 'POST') return send(200, await al.testMail(tenant, body.to, actor));
+        if (a === 'alerts' && !b && m === 'GET') return send(200, { rules: al.rules(tenant), triggers: Object.fromEntries(Object.entries(TRIGGERS).map(([k, v]) => [k, { label: v.label, subject: v.subject, body: v.body, filters: v.filters }])) });
+        if (a === 'alerts' && !b && m === 'POST') return send(200, al.saveRule(tenant, body, actor));
+        if (a === 'alerts' && b === 'log' && m === 'GET') return send(200, svc.store.emailLog(tenant));
+        if (a === 'alerts' && b && !c && m === 'DELETE') { al.deleteRule(tenant, b, actor); return send(200, { ok: true }); }
+      }
       if (a === 'settings' && b === 'people' && m === 'GET') return send(200, { ...getPeopleSettings(svc.store, tenant), requirable: REQUIRABLE });
       if (a === 'settings' && b === 'people' && m === 'POST') { need('admin'); return send(200, { ...setPeopleSettings(svc.store, tenant, body, actor), requirable: REQUIRABLE }); }
       if (a === 'people' && b === 'import' && !c && m === 'POST') {

@@ -122,14 +122,14 @@ const views = {
         d.onSite.stale ? h('p', { class: 'mute', style: 'margin-top:10px' }, `${d.onSite.stale} marked "check" are not counted above: they have been in for over 16 hours.`) : ''),
       h('div', { class: 'card' }, h('h3', {}, 'Head count by area'), d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], d.areas.map(a => [a.area, String(a.employee), String(a.contractor), String(a.visitor), h('strong', {}, String(a.total))])) : h('p', { class: 'mute' }, 'No one on site.')));
     const right = h('div', {},
-      h('div', { class: 'card' }, h('h3', {}, 'In / out board'), d.movements.length ? table(['', 'Time', 'Person', 'Reader'], d.movements.map(e => [dir(e), fmt(e.time), e.person, e.device])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Entry and exit readers need a direction set (Devices, Edit).')),
+      h('div', { class: 'card' }, h('h3', {}, 'In / out board'), d.movements.length ? table(['', 'Time', 'Person', 'Reader'], d.movements.map(e => [dir(e), fmt(e.time), e.person, e.device])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Only readers set as Entry or Exit appear here; a reader with no direction is a time & attendance clock.')),
       h('div', { class: 'card' }, h('h3', {}, 'Recent refusals'), d.refusals.length ? table(['Time', 'Reader', 'Person', 'Why'], d.refusals.map(e => [fmt(e.time), e.device, e.person || 'unknown', h('span', { class: 'bad', style: 'white-space:normal' }, e.reason || 'refused')])) : h('p', { class: 'mute' }, 'None in the last 24 hours.')),
       dev.problems.length ? h('div', { class: 'card' }, h('h3', {}, 'Terminals needing attention'), table(['Terminal', 'State', 'Problem'], dev.problems.map(x => [x.name, h('span', { class: 'pill bad' }, x.online ? 'online' : 'offline'), h('ul', { class: 'issues', style: 'margin:0' }, x.issues.map(t => h('li', {}, t)))]))) : '');
     return [tiles, h('div', { class: 'cols' }, left, right), h('p', { class: 'mute', id: 'dash-at' }, `Updated ${fmt(d.at)}. Refreshes every few seconds.`)];
   },
   async devices() {
     const list = await api('GET', 'devices');
-    const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'Direction: not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t)));
+    const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'No direction (T&A clock)'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both ways']].map(([v, t]) => h('option', { value: v }, t)));
     const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace']].map(([v, t]) => h('option', { value: v }, t)));
     const dpw = h('input', { type: 'password', placeholder: 'Terminal password (uFace)', autocomplete: 'off' });
     const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
@@ -140,7 +140,7 @@ const views = {
       const nm = h('input', { id: 'de-name', value: d.name }), ip = h('input', { id: 'de-host', value: d.host || '' }), pt = h('input', { id: 'de-port', type: 'number', min: '1', max: '65535', value: d.port ?? '', placeholder: 'default', style: 'width:110px' });
       const pw = h('input', { id: 'de-pw', type: 'password', placeholder: 'Leave empty to keep', autocomplete: 'new-password' });
       const ar = h('input', { id: 'de-area', value: d.areaId || '', placeholder: 'blank = all people allowed' }), si = h('input', { id: 'de-site', value: d.siteId || '', placeholder: 'only if behind an agent' });
-      const di = h('select', { id: 'de-dir' }, [['', 'Not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t))); di.value = d.direction || '';
+      const di = h('select', { id: 'de-dir' }, [['', 'No direction (time & attendance clock)'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both ways (same as no direction)']].map(([v, t]) => h('option', { value: v }, t))); di.value = d.direction || '';
       const err = h('p', { class: 'bad', id: 'de-error' }), close = () => { dedit.hidden = true; dedit.replaceChildren(); holdRefresh = false; };
       const wipe = h('input', { type: 'checkbox', id: 'de-wipe' }); wipe.checked = true;
       const noTna = h('input', { type: 'checkbox', id: 'de-notna' }); noTna.checked = !!d.excludeFromTna;
@@ -690,7 +690,8 @@ const views = {
           required: req.filter(([, b]) => b.checked).map(([k]) => k), defaults: Object.fromEntries(Object.entries(def).map(([k, el]) => [k, el.value.trim()])) });
         msg.textContent = 'Saved. New people get these settings from now on; existing people are not changed.';
       } catch (e) { msg.className = 'bad'; msg.textContent = 'Not saved: ' + e.message; } };
-    return [h('div', { class: 'card' }, h('h3', {}, 'People settings'), admin ? '' : h('p', { class: 'mute' }, 'Only an admin can change these.'),
+    // ---- email server, alerts and the email log (admins only)
+    const cards = [h('div', { class: 'card' }, h('h3', {}, 'People settings'), admin ? '' : h('p', { class: 'mute' }, 'Only an admin can change these.'),
       h('h3', { style: 'margin-top:14px' }, 'User numbers'),
       h('p', { class: 'mute' }, 'Every new person gets the next free number in the range for their type. A number is never reused, and one can be typed in by hand instead.'),
       table(['Type', 'Start at', 'Digits', 'First number looks like', 'End date after (days, 0 = none)'], Object.entries(KIND).map(([k, label]) => { const ex = h('span', { class: 'mute' }, example(k)); start[k].oninput = width[k].oninput = () => { ex.textContent = example(k); }; return [label, start[k], width[k], ex, days[k]]; })),
@@ -703,6 +704,65 @@ const views = {
       h('h3', { style: 'margin-top:18px' }, 'Default values for a new employee'),
       h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(DEF).map(([k, label]) => fld(label, def[k]))),
       admin ? h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'primary', id: 'ps-save', onclick: save }, 'Save settings'), msg) : '')];
+    if (admin) {
+      const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), api('GET', 'alerts'), api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
+      const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));
+      const mh = h('input', { id: 'em-host', value: mail.host || '', placeholder: 'smtp.example.co.za' }), mp = h('input', { id: 'em-port', type: 'number', value: String(mail.port || 587), style: 'width:90px' });
+      const ms = h('select', { id: 'em-sec' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (trusted relay only)']].map(([v, t]) => h('option', { value: v }, t))); ms.value = mail.security || 'starttls';
+      ms.onchange = () => { mp.value = ms.value === 'tls' ? '465' : ms.value === 'starttls' ? '587' : '25'; };
+      const mu = h('input', { id: 'em-user', value: mail.username || '', autocomplete: 'off' }), mw = h('input', { id: 'em-pass', type: 'password', autocomplete: 'new-password', placeholder: mail.hasPassword ? 'Saved. Leave empty to keep' : '' });
+      const mf = h('input', { id: 'em-from', type: 'email', value: mail.fromAddress || '', placeholder: 'access@yourcompany.co.za' }), mn = h('input', { id: 'em-name', value: mail.fromName || 'Access Control' });
+      const mt = h('input', { id: 'em-to', type: 'email', placeholder: 'Send a test to…' }), mm = h('span', { id: 'em-msg', class: 'mute' });
+      const say = (el, t, bad) => { el.textContent = t; el.className = bad ? 'bad' : 'ok'; };
+      const saveMail = async () => { try { await api('POST', 'settings/email', { host: mh.value.trim(), port: Number(mp.value), security: ms.value, username: mu.value.trim() || undefined, password: mw.value || undefined, fromAddress: mf.value.trim(), fromName: mn.value.trim() }); mw.value = ''; $('em-state').textContent = 'Alerts are sent through this mail server.'; say(mm, 'Mail settings saved.'); return true; } catch (e) { say(mm, 'Not saved: ' + e.message, true); return false; } };
+      cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email server'),
+        h('p', { class: 'mute', id: 'em-state' }, mail.configured ? 'Alerts are sent through this mail server.' : 'No mail server yet. Alerts cannot be sent until one is saved here. Your email provider or IT person can give you these details.'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mail server', mh), fld('Security', ms), fld('Port', mp)),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Username', mu), fld('Password', mw), fld('From address', mf), fld('From name', mn)),
+        h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'primary', id: 'em-save', onclick: saveMail }, 'Save mail settings'), mt,
+          h('button', { id: 'em-test', onclick: async () => { if (!(await saveMail())) return; say(mm, 'Sending a test…'); mm.className = 'mute'; try { await api('POST', 'settings/email/test', { to: mt.value.trim() }); say(mm, `Test sent to ${mt.value.trim()}. Check that mailbox (and its spam folder).`); } catch (e) { say(mm, e.message, true); } } }, 'Save and send test')),
+        h('p', { style: 'margin:6px 0 0' }, mm)));
+
+      // alerts
+      const T = al.triggers, box = h('div', { id: 'al-form' }), amsg = h('span', { id: 'al-msg', class: 'mute' });
+      const describe = r => [r.deviceId ? 'at ' + (dnames[r.deviceId] || r.deviceId) : '', r.areaId ? 'in area ' + r.areaId : '', r.personId ? 'for ' + ((ppl.find(p => p.id === r.personId) || {}).firstName || 'one person') + ' ' + ((ppl.find(p => p.id === r.personId) || {}).lastName || '') : ''].filter(Boolean).join(', ');
+      const form = r0 => {
+        const r = r0 || { name: '', trigger: 'access_denied', recipients: [], quietMinutes: 10, enabled: true };
+        const nm = h('input', { id: 'al-name', value: r.name, placeholder: 'e.g. Refusals at the main gate', style: 'min-width:260px' });
+        const tr = h('select', { id: 'al-trigger' }, Object.entries(T).map(([k, v]) => h('option', { value: k }, v.label))); tr.value = r.trigger;
+        const to = h('input', { id: 'al-to', value: r.recipients.join(', '), placeholder: 'name@company.co.za, another@company.co.za', style: 'min-width:340px' });
+        const dv = h('select', { id: 'al-device' }, [h('option', { value: '' }, 'Any terminal'), ...devs.map(d => h('option', { value: d.id }, dnames[d.id] || d.id))]); dv.value = r.deviceId || '';
+        const ar = h('input', { id: 'al-area', value: r.areaId || '', placeholder: 'Any area' });
+        const pe = h('select', { id: 'al-person' }, [h('option', { value: '' }, 'Anyone'), ...ppl.slice().sort((a, b) => (a.firstName + a.lastName).localeCompare(b.firstName + b.lastName)).map(p => h('option', { value: p.id }, `${p.firstName} ${p.lastName}`))]); pe.value = r.personId || '';
+        const qm = h('input', { id: 'al-quiet', type: 'number', min: '0', max: '1440', value: String(r.quietMinutes), style: 'width:90px' });
+        const hostBox = h('input', { type: 'checkbox', id: 'al-host' }); hostBox.checked = !!r.toHost;
+        const on = h('input', { type: 'checkbox', id: 'al-on' }); on.checked = r.enabled !== false;
+        const sj = h('input', { id: 'al-subject', value: r.subject || '', style: 'min-width:340px' }), bd = h('textarea', { id: 'al-body', rows: '4', style: 'width:100%;max-width:640px;font:inherit' }); bd.value = r.body || '';
+        const fD = fld('Terminal', dv), fA = fld('Area', ar), fP = fld('Person', pe), fH = h('label', { style: 'font-size:13px' }, hostBox, ' Also email the visitor’s host'), fQ = fld('Quiet period (minutes)', qm);
+        const hint = h('p', { class: 'mute', id: 'al-hint' });
+        const sync = () => { const f = T[tr.value].filters; const show = (el, on) => { el.style.display = on ? '' : 'none'; if (on && el !== fH) el.style.display = 'flex'; }; const vis = tr.value.startsWith('visitor_'); show(fD, f.includes('device')); show(fA, f.includes('area')); show(fP, f.includes('person')); show(fH, vis); show(fQ, !vis);
+          sj.placeholder = T[tr.value].subject; bd.placeholder = T[tr.value].body; hint.textContent = 'Leave the subject and message empty to use the standard wording shown in grey. You can use {person}, {device}, {area}, {time}, {reason} and {event}.'; };
+        tr.onchange = sync; sync();
+        box.replaceChildren(h('h3', { style: 'margin-top:16px' }, r0 ? 'Edit alert' : 'New alert'),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('Send an email when', tr)),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, fD, fA, fP),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Send to', to), fQ, fH, h('label', { style: 'font-size:13px' }, on, ' Switched on')),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Subject (optional)', sj)), fld('Message (optional)', bd), hint,
+          h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'al-save', onclick: async () => {
+            try { await api('POST', 'alerts', { id: r.id, name: nm.value, trigger: tr.value, recipients: to.value, deviceId: dv.value, areaId: ar.value.trim(), personId: pe.value, quietMinutes: Number(qm.value), toHost: hostBox.checked, enabled: on.checked, subject: sj.value, body: bd.value }); render(); }
+            catch (e) { say(amsg, 'Not saved: ' + e.message, true); } } }, 'Save alert'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), amsg));
+        nm.focus();
+      };
+      cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email alerts'),
+        h('p', { class: 'mute' }, 'Each alert sends an email when something happens. After an email, the same kind of event from the same terminal and person is held back for the quiet period, and the next email says how many were held back. At most 100 emails are sent per hour.'),
+        al.rules.length ? table(['Alert', 'When', 'To', 'Quiet', 'State', ''], al.rules.map(r => [r.name, T[r.trigger].label + (describe(r) ? ' (' + describe(r) + ')' : ''), h('span', { style: 'white-space:normal' }, [...r.recipients, ...(r.toHost ? ['the host'] : [])].join(', ')),
+          r.trigger.startsWith('visitor_') ? '' : r.quietMinutes + ' min', h('span', { class: 'pill ' + (r.enabled ? 'ok' : 'mute') }, r.enabled ? 'on' : 'off'),
+          h('span', { class: 'acts' }, h('button', { onclick: () => form(r) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the alert "${r.name}"?`)) return; try { await api('DELETE', 'alerts/' + r.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No alerts yet.'),
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'al-new', onclick: () => form(null) }, 'New alert')), box));
+      cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email log'), log.length ? table(['Queued', 'Alert', 'To', 'Subject', 'Result'], log.map(e => [fmt(e.queuedAt), e.rule || '', h('span', { style: 'white-space:normal' }, e.to.join(', ')), h('span', { style: 'white-space:normal' }, e.subject),
+        e.sentAt ? h('span', { class: 'ok' }, 'sent ' + fmt(e.sentAt)) : h('span', { class: 'bad', style: 'white-space:normal' }, (e.givenUp ? 'gave up after 5 tries: ' : `try ${e.attempts} failed, will retry: `) + (e.error || 'waiting to be sent'))])) : h('p', { class: 'mute' }, 'Nothing sent yet.')));
+    }
+    return cards;
   },
   async audit() {
     const list = await api('GET', 'audit');

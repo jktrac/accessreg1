@@ -40,6 +40,7 @@ export class Store {
       create table if not exists agent(id text primary key, tenant text, site text, name text, hash text unique, created_at text);
       create table if not exists visit(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists blacklist(id text, tenant text, hash text, json text, primary key(tenant,id));
+      create table if not exists email(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
       create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
       create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
       create table if not exists shift(id text, tenant text, json text, primary key(tenant,id));
@@ -160,6 +161,22 @@ export class Store {
   removeBlacklist(tenant: string, id: string): boolean { return Number(this.db.prepare('delete from blacklist where tenant=? and id=?').run(tenant, id).changes) > 0; }
   addNotification(tenant: string, n: unknown) { this.db.prepare('insert into notification(tenant,json) values(?,?)').run(tenant, JSON.stringify(n)); }
   listNotifications(tenant: string, limit = 100): any[] { return (this.db.prepare('select json from notification where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => this.eventOut(r.json)); }
+  /** A setting holding a secret (a mail password): encrypted at rest when a key is set. */
+  setSecretSetting(tenant: string, k: string, v: string) { this.setSetting(tenant, k, this.seal(v) as string); }
+  getSecretSetting(tenant: string, k: string): string | undefined { const v = this.getSetting(tenant, k); return v === undefined ? undefined : this.open(v) as string; }
+  // ---- outgoing email queue
+  queueEmail(tenant: string, m: unknown, now = Date.now()) { this.db.prepare('insert into email(tenant,json,next_at) values(?,?,?)').run(tenant, JSON.stringify(m), now); }
+  dueEmails(now = Date.now(), limit = 20): { id: number; tenant: string; attempts: number; msg: any }[] {
+    return (this.db.prepare('select id,tenant,attempts,json from email where sent_at is null and attempts<5 and next_at<=? order by id limit ?').all(now, limit) as any[]).map(r => ({ id: r.id, tenant: r.tenant, attempts: r.attempts, msg: JSON.parse(r.json) }));
+  }
+  emailSent(id: number, now = Date.now()) { this.db.prepare('update email set sent_at=?, error=null where id=?').run(now, id); }
+  emailFailed(id: number, error: string, nextAt: number) { this.db.prepare('update email set attempts=attempts+1, error=?, next_at=? where id=?').run(error.slice(0, 300), nextAt, id); }
+  emailLog(tenant: string, limit = 50) {
+    return (this.db.prepare('select id,json,attempts,next_at,sent_at,error from email where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => { const m = JSON.parse(r.json);
+      return { id: r.id, to: m.to, subject: m.subject, rule: m.rule, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
+  }
+  emailsSince(tenant: string, sinceIso: string): number { return (this.db.prepare('select json from email where tenant=?').all(tenant) as any[]).filter(r => JSON.parse(r.json).at >= sinceIso).length; }
+  purgeEmails(beforeMs: number) { this.db.prepare('delete from email where (sent_at is not null and sent_at<?) or (sent_at is null and attempts>=5 and next_at<?)').run(beforeMs, beforeMs); }
   getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }
   setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
   tenants(): string[] { return (this.db.prepare('select tenant from person union select tenant from device union select tenant from visit').all() as any[]).map(r => r.tenant); }

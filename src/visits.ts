@@ -27,6 +27,8 @@ const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url');
 export class VisitService {
   private svc: AccessService;
   private key: Buffer;
+  /** Set by the alert service so that visitor arrivals and overstays can be emailed. */
+  onNotify?: (tenant: string, n: { kind: string; toEmail?: string; message: string }) => void;
   constructor(svc: AccessService, secretKey: string) {
     if (!secretKey || secretKey.length < 16) throw new Error('visit service needs a secret key of at least 16 characters');
     this.svc = svc; this.key = Buffer.from(secretKey);
@@ -89,6 +91,7 @@ export class VisitService {
   // ---- notifications (recorded now; delivery by email/SMS is a later integration)
   private notify(tenant: string, kind: string, to: Person | undefined, message: string, visitId: string) {
     this.svc.store.addNotification(tenant, { at: new Date().toISOString(), kind, visitId, toPersonId: to?.id, toEmail: to?.email, message, status: 'pending' });
+    try { this.onNotify?.(tenant, { kind, toEmail: to?.email, message }); } catch { /* an alert problem must never stop a check-in */ }
   }
 
   private setStatus(tenant: string, v: Visit, status: VisitStatus, denyReason?: string) {

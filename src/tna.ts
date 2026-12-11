@@ -115,7 +115,7 @@ export class TnaService {
     const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (!personId || p.id === personId));
     const adjusts = new Map<string, Adjustment>(this.store.listAdjusts(tenant, from, to).map((a: Adjustment) => [a.personId + '|' + a.date, a]));
     const events = this.store.eventsBetween(tenant, new Date(localToMs(addDays(from, -1), 0, off)).toISOString(), new Date(localToMs(addDays(to, 2), 0, off)).toISOString())
-      .filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out' || e.direction === 'both'));
+      .filter(e => e.type === 'access_granted' && e.userId); // every reader counts unless it is excluded: one with no direction (or 'both') is a T&A clock
     // Readers an admin has marked as not for attendance (an internal door, say) are left out.
     const excluded = new Set(this.store.listDevices(tenant).filter(d => d.excludeFromTna).map(d => d.id));
     const byPerson = new Map<string, AccessEvent[]>(), lastAt = new Map<string, number>(), gap = rules.duplicatePunchSeconds * 1000;
@@ -150,11 +150,15 @@ export class TnaService {
     const row: DayRow = { personId: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', date, dayType, shift: shift?.name ?? '(no shift)', scheduledMin,
       workedMin: 0, awayMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, lateMin: 0, earlyMin: 0, status: 'rest', edited: !!adj, note: adj?.note };
 
-    let ins = evs.filter(e => e.direction === 'in').map(e => Date.parse(e.time)).sort((a, b) => a - b);
-    let outs = evs.filter(e => e.direction === 'out').map(e => Date.parse(e.time)).sort((a, b) => a - b);
-    if (!ins.length && !outs.length) { // single reader that cannot tell in from out: alternate in, out, in, out
-      const both = evs.filter(e => e.direction === 'both').map(e => Date.parse(e.time)).sort((a, b) => a - b);
-      ins = both.filter((_, i) => i % 2 === 0); outs = both.filter((_, i) => i % 2 === 1);
+    // A reader with no direction set (or set to "both") is a T&A clock: its punches alternate in, out, in, out.
+    // When a person used a T&A clock that day, the clock decides their hours; entry and exit readers are the fallback
+    // for sites that have no separate clocks.
+    const clock = evs.filter(e => e.direction !== 'in' && e.direction !== 'out').map(e => Date.parse(e.time)).sort((a, b) => a - b);
+    let ins: number[], outs: number[];
+    if (clock.length) { ins = clock.filter((_, i) => i % 2 === 0); outs = clock.filter((_, i) => i % 2 === 1); }
+    else {
+      ins = evs.filter(e => e.direction === 'in').map(e => Date.parse(e.time)).sort((a, b) => a - b);
+      outs = evs.filter(e => e.direction === 'out').map(e => Date.parse(e.time)).sort((a, b) => a - b);
     }
     let first: number | undefined = ins[0], last: number | undefined = outs.length ? outs[outs.length - 1] : undefined;
     if (first !== undefined && last !== undefined && last <= first) last = undefined;
