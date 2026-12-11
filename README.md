@@ -185,6 +185,20 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
 - Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
 
+## Custom roles (per-screen permissions)
+
+Admins > Custom roles. Besides the three built-in roles (viewer, operator, admin), an admin can define roles such as "Reception" or "HR".
+
+- A custom role is based on **View only** or **Can make changes**, and then sets each screen to **Hidden**, **View only** or **Full**: Dashboard, Devices, People, Events, Sync, Access, Reports, Visitors, Time & Attendance.
+- "Full" means what an operator may do on that screen. A custom role can only narrow, never widen: admins and roles, settings, sites, audit, email alerts, scheduled reports, the people details report, and deleting terminals stay with full admins.
+- The rule is enforced by the server on every request, not only by hiding menus. A refused action says why, for example "Your role (Reception) can view People but not change it."
+- A time & attendance report on the Reports screen needs both Reports and Time & Attendance.
+- Changing a role, or giving an account another role (the Role list next to each account), takes effect on that account's next click. No need to sign in again.
+- A role that is still given to an account cannot be deleted. Nobody can change their own role.
+- Hidden screens do not hide names: every signed-in account can still read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a role without the People screen.
+- On a view-only screen the buttons are still shown; pressing one gives the message above. Hiding them is not built yet.
+- Not built: permissions per site, per department or per terminal (a role sees all people and terminals of the tenant), and custom roles with admin functions.
+
 ## Report filters, PDF and scheduled emails
 
 The Reports screen lists the access reports and the time & attendance reports together.

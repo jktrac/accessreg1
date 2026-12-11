@@ -2,6 +2,7 @@ import { randomBytes, createHash, scrypt, timingSafeEqual, createHmac } from 'no
 import { promisify } from 'node:util';
 import { Store } from './store.ts';
 import { HttpError } from './service.ts';
+import { listRoles, NO_ACCESS, type Access } from './roles.ts';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -10,10 +11,10 @@ const RANK: Record<Role, number> = { viewer: 1, operator: 2, admin: 3 };
 export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 
 export interface AdminRecord {
-  username: string; role: Role; hash: string; salt: string;
+  username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
-export interface Principal { tenant: string; username: string; role: Role }
+export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access }
 
 export interface AuthPolicy {
   minLength: number; maxFailures: number; lockoutMs: number; sessionMs: number; requireTotpForAdmins: boolean;
@@ -65,15 +66,23 @@ export class AuthService {
 
   private async hashPw(pw: string, salt: Buffer) { return (await scryptAsync(pw, salt, 64)).toString('hex'); }
 
-  async createAdmin(tenant: string, username: string, password: string, role: Role, actor = 'system') {
+  /** A role given by name (viewer, operator, admin) or by the id of a custom role. */
+  private resolveRole(tenant: string, role: string): { role: Role; roleId?: string; label: string } {
+    if (RANK[role as Role]) return { role: role as Role, label: role };
+    const custom = listRoles(this.store, tenant).find(r => r.id === role);
+    if (!custom) throw new HttpError(400, 'invalid role');
+    return { role: custom.base, roleId: custom.id, label: custom.name };
+  }
+
+  async createAdmin(tenant: string, username: string, password: string, roleInput: string, actor = 'system') {
     if (!/^[A-Za-z0-9._@-]{3,64}$/.test(username)) throw new HttpError(400, 'username must be 3-64 chars: letters, digits . _ @ -');
-    if (!RANK[role]) throw new HttpError(400, 'invalid role');
+    const { role, roleId, label } = this.resolveRole(tenant, String(roleInput));
     if (this.store.getAdmin(tenant, username)) throw new HttpError(409, 'username already exists');
     checkPasswordPolicy(password, username, this.policy);
     const salt = randomBytes(16);
-    const rec: AdminRecord = { username, role, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
+    const rec: AdminRecord = { username, role, roleId, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
     this.store.putAdmin(tenant, username, rec);
-    this.store.audit(tenant, actor, 'admin.create', { username, role });
+    this.store.audit(tenant, actor, 'admin.create', { username, role: label });
   }
 
   async login(tenant: string, username: string, password: string, code?: string, now = Date.now()): Promise<{ token: string; role: Role; expiresAt: number }> {
@@ -119,13 +128,20 @@ export class AuthService {
     if (s.expires < now) { this.store.dropSession(sha(token)); return undefined; }
     const rec = this.store.getAdmin(s.tenant, s.username) as AdminRecord | undefined;
     if (!rec) return undefined;
-    return { tenant: s.tenant, username: s.username, role: rec.role };
+    return this.principal(s.tenant, rec);
+  }
+  private principal(tenant: string, rec: AdminRecord): Principal {
+    if (!rec.roleId) return { tenant, username: rec.username, role: rec.role };
+    const custom = listRoles(this.store, tenant).find(r => r.id === rec.roleId);
+    // a role that has gone missing gives no screens at all, never more than was intended
+    return custom ? { tenant, username: rec.username, role: custom.base, roleName: custom.name, access: custom.access } : { tenant, username: rec.username, role: 'viewer', roleName: 'removed role', access: NO_ACCESS };
   }
 
   logout(token: string) { this.store.dropSession(sha(token)); }
 
   listAdmins(tenant: string) {
-    return (this.store.listAdmins(tenant) as AdminRecord[]).map(a => ({ username: a.username, role: a.role, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt }));
+    const names = new Map(listRoles(this.store, tenant).map(r => [r.id, r.name]));
+    return (this.store.listAdmins(tenant) as AdminRecord[]).map(a => ({ username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt }));
   }
 
   async changePassword(p: Principal, oldPw: string, newPw: string) {
@@ -138,6 +154,18 @@ export class AuthService {
     this.store.putAdmin(p.tenant, p.username, rec);
     this.store.dropSessionsOf(p.tenant, p.username); // force re-login everywhere
     this.store.audit(p.tenant, p.username, 'password.change', {});
+  }
+
+  /** Give an existing account another role. Takes effect on its next request; nobody can change their own role or remove the last full admin. */
+  setRole(p: Principal, username: string, roleInput: string) {
+    if (username === p.username) throw new HttpError(409, 'you cannot change your own role');
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined;
+    if (!rec) throw new HttpError(404, 'admin not found');
+    const { role, roleId, label } = this.resolveRole(p.tenant, String(roleInput));
+    if (rec.role === 'admin' && role !== 'admin' && !(this.store.listAdmins(p.tenant) as AdminRecord[]).some(a => a.role === 'admin' && a.username !== username)) throw new HttpError(409, 'this is the last full admin');
+    rec.role = role; rec.roleId = roleId;
+    this.store.putAdmin(p.tenant, username, rec);
+    this.store.audit(p.tenant, p.username, 'admin.role', { username, role: label });
   }
 
   removeAdmin(p: Principal, username: string) {

@@ -12,6 +12,7 @@ import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
 import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
+import { AREAS, RoleService, enforceAccess } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -138,9 +139,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const need = (role: Role) => { if (!roleAtLeast(me.role, role)) throw new HttpError(403, 'forbidden'); };
       need('viewer');
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
+      if (me.access) enforceAccess(me.access, me.roleName ?? 'custom', m ?? 'GET', a, b, c); // a custom role: its screens narrow what the base role allows
 
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -148,7 +150,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         need('admin');
         if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor); return send(201, { ok: true }); }
-        if (b && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
+        if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role); return send(200, { ok: true }); }
+        if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
+      }
+      if (a === 'roles') {
+        need('admin'); const rs = new RoleService(svc.store);
+        if (!b && m === 'GET') return send(200, { roles: rs.list(tenant), areas: AREAS });
+        if (!b && m === 'POST') return send(200, rs.save(tenant, body, actor));
+        if (b && !c && m === 'DELETE') { rs.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
 
       if (a === 'devices' && b === 'areas' && m === 'GET') return send(200, svc.store.listDevices(tenant).map(d => ({ id: d.id, areaId: d.areaId })));
@@ -175,7 +184,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') }));
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && me.access.people === 'none') }));
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
         const { idHash: _h, ...made } = svc.savePerson(tenant, personFields(body) as any, actor, { enforceRequired: true });
