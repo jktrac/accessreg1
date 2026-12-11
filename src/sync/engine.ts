@@ -35,6 +35,7 @@ export function buildDeviceUser(
       validFrom: caps.userValidity ? person.activeFrom : undefined,
       validTo: caps.userValidity ? person.expiresAt : undefined,
       accessGroupIds: person.accessGroupIds, blocked,
+      keepUnknownTemplates: person.keepTerminalPhotos || undefined,
     },
   };
 }

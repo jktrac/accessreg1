@@ -44,6 +44,8 @@ export class FakeUface {
           if (person.faceAndCardPermission === 2 && (person.facePermission === 2 || person.idCardPermission === 2)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'LAN_EXP-8022', msg: 'identify mode conflicts', result: 1, success: false })); }
           Object.assign(person, { facePermission: 2, idCardPermission: 2, faceAndCardPermission: 1, ...person });
           if (path === 'person/create' && this.people.has(person.id)) return reply(false, undefined, 'person already exists');
+          // message seen on a real terminal; a card number already held by someone else is the suspected (not yet confirmed) cause
+          if (person.idcardNum && [...this.people.values()].some(o => o.id !== person.id && o.idcardNum === person.idcardNum)) return reply(false, undefined, 'Database is abnormal, personnel registration failed');
           if (path === 'person/update' && !this.people.has(person.id)) return reply(false, undefined, 'person not exist');
           this.people.set(person.id, person); return reply(true, person);
         }

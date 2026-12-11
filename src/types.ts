@@ -28,6 +28,8 @@ export interface Person {
   /** Time & attendance link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
   tna?: boolean;
   shiftId?: string;
+  /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
+  keepTerminalPhotos?: boolean;
 }
 
 export interface Credential {
@@ -75,7 +77,12 @@ export interface DeviceUser {
   validTo?: string;
   accessGroupIds: string[];
   blocked: boolean;
+  /** Leave biometric data already on the terminal alone when the core has none of its own for this person. */
+  keepUnknownTemplates?: boolean;
 }
+
+/** What a terminal can tell us about a user it holds (for the clean-up check). */
+export interface DeviceUserSummary { userId: string; name?: string; cards: string[] }
 
 export interface DeviceInfo {
   firmware?: string;

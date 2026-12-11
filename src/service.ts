@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { AccessEvent, AccessGroup, Credential, Device, Person, Schedule } from './types.ts';
+import type { AccessEvent, AccessGroup, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
+import { buildDeviceUser, eligible } from './sync/engine.ts';
 import { validateSchedule } from './schedule.ts';
 import type { DriverHost } from './drivers/host.ts';
 import type { DeviceDriver } from './drivers/driver.ts';
@@ -211,6 +212,13 @@ export class AccessService {
 
   addCredential(tenantId: string, personId: string, c: Pick<Credential, 'type' | 'value'> & Partial<Credential>, actor = 'system'): Credential {
     if (!this.store.getPerson(tenantId, personId)) throw new HttpError(404, 'person not found');
+    if (c.type === 'card') { // one card, one person: a terminal cannot hold the same card twice, and neither should we
+      const value = String(c.value).trim();
+      if (!value) throw new HttpError(400, 'card number required');
+      const holder = this.cardHolder(tenantId, value);
+      if (holder) throw new HttpError(409, holder.id === personId ? 'this person already has that card' : `card ending ${value.slice(-4)} is already assigned to ${holder.firstName} ${holder.lastName}`.trim());
+      c = { ...c, value };
+    }
     const cred: Credential = { ...c, id: randomUUID(), tenantId, personId };
     this.store.saveCredential(cred);
     // never write credential values into the audit trail
@@ -225,6 +233,102 @@ export class AccessService {
     this.store.saveCredential({ ...c, revokedAt: new Date().toISOString() });
     this.store.audit(tenantId, actor, 'credential.revoke', { personId, id: credId });
     this.engine.personChanged(tenantId, personId);
+  }
+
+  /** Who currently holds this card number (live credentials only). */
+  cardHolder(tenantId: string, value: string): Person | undefined {
+    const now = new Date().toISOString();
+    return this.store.listPeople(tenantId).find(p => this.store.credentialsOf(tenantId, p.id)
+      .some(c => c.type === 'card' && c.value === value && !c.revokedAt && (!c.validTo || c.validTo >= now)));
+  }
+
+  // ---- clean-up check: compare what a terminal holds with what we think it should hold
+  private device(tenantId: string, deviceId: string): Device {
+    const d = this.store.listDevices(tenantId).find(x => x.id === deviceId);
+    if (!d) throw new HttpError(404, 'device not found');
+    return d;
+  }
+  private ignored(tenantId: string, deviceId: string): string[] {
+    try { return JSON.parse(this.store.getSetting(tenantId, 'reconcile-ignore:' + deviceId) ?? '[]'); } catch { return []; }
+  }
+  private async usersOn(d: Device): Promise<DeviceUserSummary[]> {
+    let drv;
+    try { drv = await this.host.driverFor(d); } catch (e: any) { throw new HttpError(502, `could not reach ${d.name}: ${e?.message ?? e}`); }
+    try {
+      if (drv.listUsers) { try { return await drv.listUsers(); } catch (e: any) { if (!/not allowed|does not implement/.test(String(e?.message))) throw e; } }
+      return (await drv.listUserIds()).map(userId => ({ userId, cards: [] }));
+    } catch (e: any) { throw new HttpError(502, `could not read the user list of ${d.name}: ${e?.message ?? e}`); }
+  }
+
+  /**
+   * Nothing is changed here. Returns:
+   *  - unknown: users on the terminal that this system has no record of (left over from another system, an earlier install, or added at the terminal);
+   *  - missing: people who should be on the terminal but are not (for example after a factory reset).
+   */
+  async checkDevice(tenantId: string, deviceId: string) {
+    const d = this.device(tenantId, deviceId);
+    const onDevice = await this.usersOn(d);
+    const people = new Map(this.store.listPeople(tenantId).map(p => [p.id, p]));
+    const ignored = new Set(this.ignored(tenantId, deviceId));
+    const unknown = onDevice.filter(u => !people.has(u.userId)).map(u => ({
+      userId: u.userId, name: u.name ?? '', cardEnding: u.cards[0] ? u.cards[0].slice(-4) : '', // full card numbers are never sent to the screen
+      cardHolder: u.cards[0] ? (h => h ? `${h.firstName} ${h.lastName}`.trim() : '')(this.cardHolder(tenantId, u.cards[0])) : '',
+      ignored: ignored.has(u.userId),
+    }));
+    const present = new Set(onDevice.map(u => u.userId)), groups = this.store.listGroups(tenantId);
+    const drv = await this.host.driverFor(d), caps = drv.capabilities(), now = new Date().toISOString();
+    const missing = [...people.values()].filter(p => !present.has(p.id) && eligible(p, d, groups)
+      && !buildDeviceUser(p, this.store.credentialsOf(tenantId, p.id), caps, now).user.blocked)
+      .map(p => ({ personId: p.id, name: `${p.firstName} ${p.lastName}`.trim() }));
+    return { device: d.name, onDevice: onDevice.length, unknown, missing };
+  }
+
+  /**
+   * The operator's decision for unknown users on one terminal:
+   *  - remove:   delete them from the terminal;
+   *  - import:   create them here with the terminal's id, name and card, keeping their photos on the terminal;
+   *  - ignore:   leave them on the terminal and stop listing them (unignore reverses this).
+   * Only users that really are unknown, and really are on the terminal right now, are touched.
+   */
+  async resolveUnknown(tenantId: string, deviceId: string, action: string, userIds: unknown, actor = 'system') {
+    if (!['remove', 'import', 'ignore', 'unignore'].includes(action)) throw new HttpError(400, 'action must be remove, import, ignore or unignore');
+    if (!Array.isArray(userIds) || !userIds.length || userIds.length > 500 || !userIds.every(x => typeof x === 'string' && x)) throw new HttpError(400, 'userIds must be a list of 1 to 500 ids');
+    const d = this.device(tenantId, deviceId);
+    const onDevice = new Map((await this.usersOn(d)).map(u => [u.userId, u]));
+    const results: { userId: string; ok: boolean; message?: string }[] = [];
+    const ignore = new Set(this.ignored(tenantId, deviceId));
+    const drv = await this.host.driverFor(d);
+    for (const userId of new Set(userIds as string[])) {
+      try {
+        const u = onDevice.get(userId);
+        if (!u) throw new Error('no longer on the terminal');
+        if (this.store.getPerson(tenantId, userId)) throw new Error('this user is known to the system; manage them on the People screen');
+        if (action === 'remove') { await drv.deleteUser(userId); ignore.delete(userId); }
+        else if (action === 'ignore') ignore.add(userId);
+        else if (action === 'unignore') ignore.delete(userId);
+        else {
+          if (!/^[A-Za-z0-9-]{1,64}$/.test(userId)) throw new Error('the terminal id of this user cannot be used here; remove them and add them again on the People screen');
+          const card = u.cards[0], holder = card ? this.cardHolder(tenantId, card) : undefined;
+          if (holder) throw new Error(`their card (ending ${card!.slice(-4)}) is already assigned to ${holder.firstName} ${holder.lastName} here; remove the terminal entry instead`);
+          const words = (u.name ?? '').trim().split(/\s+/).filter(Boolean);
+          this.savePerson(tenantId, { id: userId, firstName: words.length > 1 ? words.slice(0, -1).join(' ') : words[0] ?? userId, lastName: words.length > 1 ? words[words.length - 1] : '', keepTerminalPhotos: true }, actor);
+          if (card) this.addCredential(tenantId, userId, { type: 'card', value: card }, actor);
+          ignore.delete(userId);
+        }
+        results.push({ userId, ok: true });
+      } catch (e: any) { results.push({ userId, ok: false, message: String(e?.message ?? e) }); }
+    }
+    this.store.setSetting(tenantId, 'reconcile-ignore:' + deviceId, JSON.stringify([...ignore]));
+    this.store.audit(tenantId, actor, 'device.users.' + action, { deviceId, done: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length });
+    return { results };
+  }
+
+  /** Queue everyone who is missing from a terminal to be sent again. */
+  async resendMissing(tenantId: string, deviceId: string, actor = 'system') {
+    const { missing } = await this.checkDevice(tenantId, deviceId);
+    for (const m of missing) this.store.enqueue(tenantId, deviceId, 'upsertUser', m.personId);
+    this.store.audit(tenantId, actor, 'device.users.resend', { deviceId, count: missing.length });
+    return { queued: missing.length };
   }
 
   /** Credential values (card numbers, templates) are never returned by the API. */

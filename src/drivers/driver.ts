@@ -1,4 +1,4 @@
-import type { AccessEvent, AccessGroup, Capabilities, Device, DeviceInfo, DeviceUser, Schedule } from '../types.ts';
+import type { AccessEvent, AccessGroup, Capabilities, Device, DeviceInfo, DeviceUser, DeviceUserSummary, Schedule } from '../types.ts';
 
 /** The single contract every vendor implements. */
 export interface DeviceDriver {
@@ -13,6 +13,8 @@ export interface DeviceDriver {
   upsertUser(user: DeviceUser): Promise<void>;
   deleteUser(userId: string): Promise<void>;
   listUserIds(): Promise<string[]>;
+  /** Like listUserIds but with whatever the terminal knows about each user. Optional: the core falls back to ids only. */
+  listUsers?(): Promise<DeviceUserSummary[]>;
 
   /** Only called when capabilities().schedules / accessGroups is true. */
   pushSchedules?(schedules: Schedule[]): Promise<void>;

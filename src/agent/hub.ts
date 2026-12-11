@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { AccessEvent, AccessGroup, Capabilities, Device, DeviceInfo, DeviceUser, Schedule } from '../types.ts';
+import type { AccessEvent, AccessGroup, Capabilities, Device, DeviceInfo, DeviceUser, Schedule, DeviceUserSummary } from '../types.ts';
 import type { DeviceDriver } from '../drivers/driver.ts';
 import type { DriverHost } from '../drivers/host.ts';
 import type { Store } from '../store.ts';
@@ -112,6 +112,8 @@ class RemoteDriver implements DeviceDriver {
   async upsertUser(u: DeviceUser) { await this.run('upsertUser', u); }
   async deleteUser(id: string) { await this.run('deleteUser', id); }
   listUserIds(): Promise<string[]> { return this.run('listUserIds'); }
+  // Agents built before listUsers existed refuse it; the core then falls back to listUserIds.
+  listUsers(): Promise<DeviceUserSummary[]> { return this.run('listUsers'); }
   async pushSchedules(s: Schedule[]) { await this.run('pushSchedules', s); }
   async pushAccessGroups(g: AccessGroup[]) { await this.run('pushAccessGroups', g); }
   async openDoor(n: number, secs?: number) { await this.run('openDoor', n, secs); }

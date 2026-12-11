@@ -63,6 +63,39 @@ function makeLoginLimiter(maxPerMinute: number) {
   };
 }
 
+/**
+ * The only person fields a caller may set, each checked. Tenant, id, visitor ID hashes and internal flags can never be set from outside.
+ * Fields that are absent are left as they are; an empty string or null clears an optional field.
+ */
+function personFields(body: any): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const text = (k: string, max: number, required = false) => {
+    if (body[k] === undefined) return;
+    if (body[k] === null || body[k] === '') { if (required) throw new HttpError(400, `${k} cannot be empty`); out[k] = undefined; return; }
+    if (typeof body[k] !== 'string' || body[k].length > max) throw new HttpError(400, `${k} must be text of at most ${max} characters`);
+    out[k] = body[k].trim();
+    if (required && !out[k]) throw new HttpError(400, `${k} cannot be empty`);
+  };
+  text('firstName', 80, true); text('employeeNo', 40); text('email', 120); text('phone', 40); text('company', 120); text('shiftId', 64);
+  if (body.lastName !== undefined) { if (typeof body.lastName !== 'string' || body.lastName.length > 80) throw new HttpError(400, 'lastName must be text of at most 80 characters'); out.lastName = body.lastName.trim(); }
+  if (out.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(out.email))) throw new HttpError(400, 'email does not look like an email address');
+  const pick = (k: string, allowed: string[]) => { if (body[k] === undefined) return; if (!allowed.includes(body[k])) throw new HttpError(400, `${k} must be one of: ${allowed.join(', ')}`); out[k] = body[k]; };
+  pick('kind', ['employee', 'contractor', 'visitor']); pick('status', ['active', 'suspended', 'inactive', 'blacklist']);
+  for (const k of ['activeFrom', 'expiresAt']) {
+    if (body[k] === undefined) continue;
+    if (body[k] === null || body[k] === '') { out[k] = undefined; continue; }
+    if (typeof body[k] !== 'string' || !Number.isFinite(Date.parse(body[k]))) throw new HttpError(400, `${k} must be a date`);
+    out[k] = new Date(body[k]).toISOString();
+  }
+  for (const k of ['antiPassback', 'tna']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
+  if (body.accessGroupIds !== undefined) { if (!Array.isArray(body.accessGroupIds) || !body.accessGroupIds.every((g: unknown) => typeof g === 'string')) throw new HttpError(400, 'accessGroupIds must be a list'); out.accessGroupIds = body.accessGroupIds; }
+  if (body.permits !== undefined) {
+    if (!Array.isArray(body.permits) || !body.permits.every((x: any) => x && typeof x.type === 'string' && typeof x.expiresAt === 'string' && Number.isFinite(Date.parse(x.expiresAt)))) throw new HttpError(400, 'permits must be a list of { type, expiresAt }');
+    out.permits = body.permits.map((x: any) => ({ type: x.type, expiresAt: x.expiresAt }));
+  }
+  return out;
+}
+
 export function createApi(svc: AccessService, opts: ApiOptions): Server {
   const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10);
   const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
@@ -133,19 +166,22 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const { options: _o, ...dev } = svc.addDevice(tenant, body, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }
+      if (a === 'devices' && b && c === 'users' && m === 'GET') return send(200, await svc.checkDevice(tenant, b));
+      if (a === 'devices' && b && c === 'users' && m === 'POST') {
+        need('admin'); // removing or importing users on a terminal is an admin decision
+        return send(200, body.action === 'resend' ? await svc.resendMissing(tenant, b, actor) : await svc.resolveUnknown(tenant, b, String(body.action ?? ''), body.userIds, actor));
+      }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
       if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant));
       if (a === 'people' && !b && m === 'POST') {
-        for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
-        const { tenantId: _ignored, idHash: _h, idLast4: _l, ...safe } = body; // tenant comes from the token; ID hashes are set only by the visitor module
-        return send(201, svc.savePerson(tenant, safe, actor));
+        for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
+        return send(201, svc.savePerson(tenant, personFields(body) as any, actor));
       }
       if (a === 'people' && b && !c && m === 'PATCH') {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
-        const { tenantId: _t, id: _i, idHash: _h, idLast4: _l, ...safe } = body;
-        return send(200, svc.savePerson(tenant, { ...cur, ...safe }, actor));
+        return send(200, svc.savePerson(tenant, { ...cur, ...personFields(body) }, actor));
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {

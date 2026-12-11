@@ -72,6 +72,7 @@ function drawJpeg(source, w, hgt) {
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
+let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
 const views = {
@@ -81,13 +82,55 @@ const views = {
     const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace']].map(([v, t]) => h('option', { value: v }, t)));
     const dpw = h('input', { type: 'password', placeholder: 'Terminal password (uFace)', autocomplete: 'off' });
     const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
+    // Clean-up check: shows who is on a terminal that this system does not know, and lets an admin decide what happens to them.
+    const chk = h('div', { class: 'card', hidden: '', id: 'chk' });
+    const check = async (d, msg) => {
+      holdRefresh = true; chk.hidden = false;
+      chk.replaceChildren(h('h3', {}, 'Users on ' + d.name), h('p', { class: 'mute' }, 'Reading the terminal…'));
+      let r; try { r = await api('GET', `devices/${d.id}/users`); } catch (e) { chk.replaceChildren(h('h3', {}, 'Users on ' + d.name), h('p', { class: 'bad' }, e.message), h('button', { onclick: () => { chk.hidden = true; holdRefresh = false; } }, 'Close')); return; }
+      const admin = role === 'admin', boxes = new Map();
+      const act = async (action, label, sure) => {
+        const ids = [...boxes].filter(([, b]) => b.checked).map(([id]) => id);
+        if (!ids.length) return warn(new Error('Tick at least one user first.'));
+        if (sure && !confirm(sure.replace('N', ids.length))) return;
+        try {
+          const out = await api('POST', `devices/${d.id}/users`, { action, userIds: ids });
+          const bad = out.results.filter(x => !x.ok), name = id => (r.unknown.find(x => x.userId === id) || {}).name || id;
+          await check(d, [`${label}: ${out.results.length - bad.length} done` + (bad.length ? `, ${bad.length} not done.` : '.'), ...bad.map(x => `${name(x.userId)}: ${x.message}`)]);
+        } catch (e) { warn(e); }
+      };
+      const all = h('input', { type: 'checkbox', title: 'Tick all', 'aria-label': 'Tick all unknown users' }); all.onchange = () => boxes.forEach(b => { b.checked = all.checked; });
+      const rows = r.unknown.map(x => { const b = h('input', { type: 'checkbox', 'aria-label': 'Select ' + (x.name || x.userId) }); boxes.set(x.userId, b);
+        return [admin ? b : '', x.name || '(no name)', x.userId, x.cardEnding ? '…' + x.cardEnding : '',
+          [x.ignored ? 'Left alone by an admin.' : '', x.cardHolder ? `Card is assigned to ${x.cardHolder} here, so this entry cannot be imported.` : ''].filter(Boolean).join(' ')]; });
+      chk.replaceChildren(
+        h('h3', {}, 'Users on ' + r.device),
+        h('p', { class: 'mute' }, `The terminal holds ${r.onDevice} user(s). Nothing changes until you choose an action.`),
+        ...(msg || []).map((t, i) => h('p', { class: i ? 'bad' : '' }, t)),
+        h('h3', {}, `Not known to this system (${r.unknown.length})`),
+        r.unknown.length ? h('div', {},
+          h('p', { class: 'mute' }, 'These are on the terminal but not on the People screen: left over from other software or an earlier install, or added at the terminal itself. They can still open the door.'),
+          table([admin ? all : '', 'Name on terminal', 'Terminal ID', 'Card', 'Note'], rows),
+          admin ? h('div', { class: 'row', style: 'margin-top:10px' },
+            h('button', { class: 'primary', id: 'chkImport', title: 'Add them to the People screen. Photos enrolled at the terminal are kept.', onclick: () => act('import', 'Import') }, 'Import to People'),
+            h('button', { id: 'chkRemove', title: 'Delete them from this terminal. They lose access here.', onclick: () => act('remove', 'Remove', 'Remove N user(s) from this terminal? They will no longer be able to open this door, and photos enrolled at the terminal are deleted with them.') }, 'Remove from terminal'),
+            h('button', { id: 'chkIgnore', title: 'Keep them on the terminal and mark them as reviewed.', onclick: () => act('ignore', 'Leave alone') }, 'Leave alone'),
+            r.unknown.some(x => x.ignored) ? h('button', { onclick: () => act('unignore', 'Review again') }, 'Review again') : '')
+            : h('p', { class: 'mute' }, 'Only an admin can import or remove these.')) : h('p', { class: 'mute' }, 'None. Everyone on the terminal is on the People screen.'),
+        h('h3', {}, `Should be on the terminal but are not (${r.missing.length})`),
+        r.missing.length ? h('div', {}, table(['Person'], r.missing.map(x => [x.name])),
+          admin ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', onclick: async () => { try { const o = await api('POST', `devices/${d.id}/users`, { action: 'resend' }); await check(d, [`${o.queued} person(s) queued to be sent again. Check the Sync screen in a few seconds.`]); } catch (e) { warn(e); } } }, 'Send them again')) : '')
+          : h('p', { class: 'mute' }, 'None.'),
+        h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { onclick: () => check(d) }, 'Check again'), h('button', { onclick: () => { chk.hidden = true; chk.replaceChildren(); holdRefresh = false; } }, 'Close')));
+      chk.scrollIntoView({ block: 'nearest' });
+    };
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Users', ''], list.map(d => [
         d.name, d.vendor,
         h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'), h('span', { class: 'pill ' + (d.online ? 'ok' : 'bad') }, d.online ? 'online' : 'offline'),
         d.firmware || '', d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
-        h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')])))];
+        h('span', {}, h('button', { onclick: () => check(d) }, 'Check users'), ' ', h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), chk];
   },
   async people() {
     const [list, groups] = await Promise.all([api('GET', 'people'), api('GET', 'groups')]);
@@ -126,15 +169,49 @@ const views = {
       return h('span', {}, inp, h('button', { onclick: () => inp.click() }, faces.length ? 'Replace photo' : 'Add photo'), ' ', h('button', { onclick: camera, title: 'Take the photo with this computer\u2019s camera' }, 'Use camera'));
     };
     const cam = h('div', { class: 'card', hidden: '', id: 'cam' });
+    const ed = h('div', { class: 'card', hidden: '', id: 'edit' });
+    const edit = p => {
+      const fld = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
+      const inp = (id, v, extra) => h('input', { id: 'ed-' + id, value: v || '', ...extra });
+      const fn = inp('first', p.firstName), ln = inp('last', p.lastName), no = inp('empno', p.employeeNo), em = inp('email', p.email, { type: 'email' }), ph = inp('phone', p.phone), co = inp('company', p.company);
+      const st = h('select', { id: 'ed-status' }, [['active', 'Active'], ['suspended', 'Suspended'], ['inactive', 'Inactive']].map(([v, t]) => h('option', { value: v }, t))); st.value = p.status;
+      if (st.value !== p.status) { st.append(h('option', { value: p.status }, p.status)); st.value = p.status; }
+      const ex = inp('expires', p.expiresAt ? p.expiresAt.slice(0, 10) : '', { type: 'date' });
+      const gs = h('select', { id: 'ed-groups', multiple: '', size: String(Math.min(4, Math.max(2, groups.length))) }, groups.map(g => h('option', { value: g.id }, g.name)));
+      [...gs.options].forEach(o => { o.selected = p.accessGroupIds.includes(o.value); });
+      const cards = p.credentials.filter(x => x.type === 'card' && !x.revokedAt);
+      const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
+      const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
+      const err = h('p', { class: 'bad', id: 'ed-error' });
+      const close = () => { ed.hidden = true; ed.replaceChildren(); };
+      ed.replaceChildren(h('h3', {}, `Edit ${p.firstName} ${p.lastName}`),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('First name', fn), fld('Last name', ln), fld('Employee no.', no), fld('Status', st)),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Email', em), fld('Phone', ph), fld('Company', co), fld('Access ends on (optional)', ex)),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
+          cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
+        h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
+        h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
+          err.textContent = '';
+          try {
+            // card first: if the number belongs to someone else, nothing else is changed
+            if (card.value.trim()) { await api('POST', `people/${p.id}/credentials`, { type: 'card', value: card.value.trim() }); for (const c of cards) await api('DELETE', `people/${p.id}/credentials/${c.id}`); }
+            else if (rm.checked) for (const c of cards) await api('DELETE', `people/${p.id}/credentials/${c.id}`);
+            await api('PATCH', 'people/' + p.id, { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value) });
+            await render(); $('photoNote').textContent = `Saved changes to ${fn.value} ${ln.value}.`;
+          } catch (e) { err.textContent = 'Not saved: ' + e.message; }
+        } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')));
+      ed.hidden = false; ed.scrollIntoView({ block: 'nearest' }); fn.focus();
+    };
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
-          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam,
+          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed,
       h('div', { class: 'card' }, table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], list.map(p => [
         `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
         p.credentials.filter(x => !x.revokedAt).map(x => x.type).join(', '),
-        h('span', {}, photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
+        h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
           h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])))];
   },
   async events() {
@@ -345,7 +422,7 @@ const views = {
   },
 };
 async function render() {
-  camStop?.();
+  camStop?.(); holdRefresh = false;
   const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : true;
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
   try { $('view').replaceChildren(...await views[tab]()); }
@@ -361,7 +438,7 @@ $('loginForm').onsubmit = async ev => {
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
     $('login').hidden = true; $('app').hidden = false; tab = 'devices'; render();
-    timer = setInterval(() => { if (['events', 'devices'].includes(tab) && !document.activeElement?.matches('input,select')) render(); }, 4000);
+    timer = setInterval(() => { if (['events', 'devices'].includes(tab) && !holdRefresh && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };

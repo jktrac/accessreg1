@@ -58,6 +58,7 @@ export class SimulatorDriver implements DeviceDriver {
   }
   async deleteUser(id: string) { this.need(); this.users.delete(id); }
   async listUserIds() { this.need(); return [...this.users.keys()]; }
+  async listUsers() { this.need(); return [...this.users.values()].map(u => ({ userId: u.userId, name: u.name, cards: [...u.cards] })); }
   async pushSchedules(s: Schedule[]) { this.need(); this.schedules = structuredClone(s); }
   async pushAccessGroups(g: AccessGroup[]) { this.need(); this.groups = structuredClone(g); }
   async openDoor() { this.need(); this.emit({ type: 'door_opened', reason: 'remote' }); }

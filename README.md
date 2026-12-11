@@ -67,6 +67,22 @@ If a terminal's log cannot be read, the Sync screen lists it under "Terminals wh
 
 The terminal password is sent over plain HTTP on the site LAN (that is how the terminal works) and is stored in the database unencrypted for now.
 
+## Checking who is on a terminal
+
+On the Devices screen, "Check users" reads a terminal and shows two lists. Nothing changes until an admin chooses an action.
+
+- **Not known to this system**: people on the terminal that are not on the People screen (left by other software, an earlier install, or enrolled at the terminal). They can still open the door. Per person an admin chooses:
+  - **Import to People**: creates the person here with the terminal's name and card. Photos enrolled at the terminal are kept until a photo is added in this app. Refused if the card already belongs to someone here.
+  - **Remove from terminal**: deletes them, and their photos, from that terminal.
+  - **Leave alone**: keeps them and marks them as reviewed ("Review again" undoes this).
+- **Should be on the terminal but are not**: for example after a factory reset. "Send them again" queues them.
+
+Every action is written to the audit log. People who are on the People screen are never removed by this check. Full card numbers are not shown, only the last four digits.
+
+## Editing people
+
+"Edit" on the People screen changes name, employee number, status, email, phone, company, end date, access groups and card. A card number can belong to only one person; a clash is refused with the holder's name and nothing else is saved. The API accepts only these fields and checks each one.
+
 ## Time & attendance
 
 Turn on "Time & attendance" for a person and give them a shift (Time & Attendance screen). Clock-ins come from the same device events as access control, so one terminal serves both.

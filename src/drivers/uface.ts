@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser } from '../types.ts';
+import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser, DeviceUserSummary } from '../types.ts';
 import type { DeviceDriver } from './driver.ts';
 
 /**
@@ -103,9 +103,11 @@ export class UfaceDriver implements DeviceDriver {
     // Only identity fields are sent. The terminal then applies its own defaults (face allowed, card allowed, combined modes off).
     // Sending the vendor sample's permission block is refused by real firmware with LAN_EXP-8022 "identify mode conflicts".
     const person = { id, name: u.name, idcardNum: u.cards[0] ?? '' };
-    await this.call('POST', (await this.exists(id)) ? 'person/update' : 'person/create', { person: JSON.stringify(person) });
+    try { await this.call('POST', (await this.exists(id)) ? 'person/update' : 'person/create', { person: JSON.stringify(person) }); }
+    catch (e: any) { throw e?.refused ? await this.explain(e, u) : e; }
     // Faces are registration photos (base64 JPEG). The id is derived from the image, so an unchanged photo is never sent twice.
     const want = new Map(u.templates.filter(t => t.type === 'face').slice(0, MAX_FACES).map(t => [faceIdOf(t.data), t.data]));
+    if (u.keepUnknownTemplates && !want.size) return; // imported from this terminal: its own photos stay until the app has one
     const have = await this.faceIds(id);
     for (const f of have) if (!want.has(f)) await this.call('POST', 'face/delete', { faceId: f });
     for (const [faceId, imgBase64] of want) if (!have.includes(faceId)) await this.call('POST', 'face/create', { personId: id, faceId, imgBase64 });
@@ -116,9 +118,30 @@ export class UfaceDriver implements DeviceDriver {
     if (await this.exists(id)) await this.call('POST', 'person/delete', { id }); // removes the person's photos as well
   }
 
-  async listUserIds(): Promise<string[]> {
+  async listUsers(): Promise<DeviceUserSummary[]> {
     const d = await this.call('GET', 'person/find', { id: '-1' });
-    return (Array.isArray(d) ? d : []).map(p => fromDeviceId(String(p?.id ?? ''))).filter(Boolean);
+    return (Array.isArray(d) ? d : []).filter(p => p && p.id !== undefined && String(p.id))
+      .map(p => ({ userId: fromDeviceId(String(p.id)), name: p.name ? String(p.name) : undefined, cards: p.idcardNum ? [String(p.idcardNum)] : [] }));
+  }
+  async listUserIds(): Promise<string[]> { return (await this.listUsers()).map(u => u.userId); }
+
+  /**
+   * Turn a terminal's refusal to save a person into something an operator can act on.
+   * The terminal's own text is unhelpful ("Database is abnormal, personnel registration failed"), so we look for the usual
+   * cause ourselves: the card number is already held by someone else on that terminal. We only say so when we find it.
+   */
+  private async explain(e: Error, u: DeviceUser): Promise<Error> {
+    const said = e.message.replace(/^uFace [^:]+: /, '');
+    const card = u.cards[0];
+    if (card) {
+      let others: DeviceUserSummary[] = [];
+      try { others = await this.listUsers(); } catch { /* keep the original message */ }
+      const clash = others.find(o => o.userId !== u.userId && o.cards.includes(card));
+      if (clash) return new Error(`Card ending ${card.slice(-4)} is already registered on this terminal to "${clash.name || clash.userId}", so ${u.name} could not be added. ` +
+        `On the Devices screen use "Check users" to remove or import that entry, or give ${u.name} a different card. (Terminal said: ${said})`);
+    }
+    if (/database is abnormal|registration failed/i.test(said)) return new Error(`The terminal could not save ${u.name}. No duplicate card was found on it, so check that its memory is not full and that the name and card number are valid. (Terminal said: ${said})`);
+    return e;
   }
 
   async openDoor() { await this.call('POST', 'device/openDoorControl', { type: '1' }); }
