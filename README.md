@@ -79,6 +79,12 @@ When `ACCESSCTL_SECRET_KEY` is set (always, outside demo mode), these are encryp
 
 Devices > Edit (admins) changes a terminal's name, address, port, password, area, site and direction. A new address or password takes effect at once. "Delete terminal" removes it from the system and keeps its past events; by default it first removes this system's people from the terminal so the door stops opening for them, and refuses if the terminal cannot be reached (untick the box to delete anyway).
 
+## Version, status and passwords on screen
+
+- The running version (from `package.json`) is shown next to the title after sign-in.
+- The Devices list has a **Status** column that says in plain words what is wrong with a terminal: why it is offline, a clock in the wrong zone, an event log that cannot be read, changes the terminal has not accepted. Firmware and Clock have their own columns.
+- Every password box has an eye button that shows what was typed. Stored passwords (terminal passwords, account passwords) are never sent back to the screen.
+
 ## Terminal clocks
 
 The Devices list shows each terminal's own clock zone where the driver can tell (uFace: learnt from its records), in red with "(wrong zone)" when it is not the zone expected. Devices > Edit > "Set terminal clock" sets the terminal's time zone and its clock; the zone is remembered and the clock is corrected again every 12 hours. Event times in this system do not depend on the terminal's zone. **Not yet run on a real terminal**: it relies on the vendor's `device/setTimeZone` and `setTime` calls.

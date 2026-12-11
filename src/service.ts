@@ -10,6 +10,9 @@ import { SyncEngine } from './sync/engine.ts';
 export interface DeviceStatus {
   id: string; name: string; vendor: string; online: boolean;
   firmware?: string; userCount?: number; userCapacity?: number; error?: string;
+  /** Plain-language problems with this terminal, worst first. Empty when all is well. */
+  issues?: string[];
+  [extra: string]: unknown;
 }
 
 /** Wraps a DriverHost so every driver's real-time events land in the store (once per device). */
@@ -193,7 +196,15 @@ export class AccessService {
   }
 
   async deviceStatuses(tenantId: string): Promise<DeviceStatus[]> {
+    const failing = this.store.failing(tenantId, 1000);
     return Promise.all(this.store.listDevices(tenantId).map(async d => {
+      // Everything an operator should know about this terminal in one place (shown in the Status column).
+      const waiting = () => {
+        const out: string[] = [], log = this.logErrors.get(`${tenantId}/${d.id}`), stuck = failing.filter(f => f.deviceId === d.id).length;
+        if (log) out.push('Its event log could not be read: ' + log.replace(/^uFace [^:]+: /, ''));
+        if (stuck) out.push(`${stuck} change${stuck > 1 ? 's' : ''} not accepted by the terminal. See the Sync screen.`);
+        return out;
+      };
       const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       try {
         const drv = await this.host.driverFor(d);
@@ -201,8 +212,14 @@ export class AccessService {
         // Is the terminal's own clock in the zone it should be? Expected: the zone set for it, else this server's zone.
         const expected = d.timeZone ? zoneOffsetMinutes(d.timeZone) : -new Date().getTimezoneOffset();
         const clock = info.clockOffsetMinutes === undefined ? {} : { clockOffsetMinutes: info.clockOffsetMinutes, clockWrong: info.clockOffsetMinutes !== expected };
-        return { ...base, online: true, firmware: info.firmware, userCount: info.userCount, userCapacity: info.userCapacity, canSetClock: !!drv.setClock, ...clock };
-      } catch (e: any) { return { ...base, online: false, error: String(e?.message ?? e) }; }
+        const utc = (m: number) => `UTC${m >= 0 ? '+' : '-'}${Math.floor(Math.abs(m) / 60)}${m % 60 ? ':' + String(Math.abs(m) % 60).padStart(2, '0') : ''}`;
+        const issues = [...waiting()];
+        if (info.clockOffsetMinutes !== undefined && info.clockOffsetMinutes !== expected) issues.unshift(`Its clock is on ${utc(info.clockOffsetMinutes)}, expected ${utc(expected)}. Use Edit, then Set terminal clock.`);
+        return { ...base, online: true, firmware: info.firmware, userCount: info.userCount, userCapacity: info.userCapacity, canSetClock: !!drv.setClock, ...clock, issues };
+      } catch (e: any) {
+        const error = String(e?.message ?? e).replace(/^uFace [^:]+: /, '');
+        return { ...base, online: false, error, issues: [error.charAt(0).toUpperCase() + error.slice(1), ...waiting()] };
+      }
     }));
   }
 

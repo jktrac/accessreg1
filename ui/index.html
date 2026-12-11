@@ -24,6 +24,11 @@
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
   .pill { padding:2px 8px; border-radius:99px; font-size:12px; border:1px solid currentColor; }
   .ok { color:var(--ok); } .bad { color:var(--bad); } .mute { color:var(--mute); }
+  .pwwrap { position:relative; display:inline-flex; align-items:center; } .pwwrap > input { padding-right:38px; width:100%; }
+  .pwwrap > .eye { position:absolute; right:4px; border:0; background:transparent; padding:4px 6px; min-height:0; line-height:0; color:var(--mute); cursor:pointer; border-radius:4px; }
+  .pwwrap > .eye:hover, .pwwrap > .eye[aria-pressed="true"] { color:var(--accent); }
+  .issues { margin:6px 0 0; padding:0; list-style:none; font-size:12.5px; width:300px; max-width:100%; white-space:normal; } .issues li { color:var(--bad); margin-top:3px; }
+  .acts { display:flex; flex-wrap:wrap; gap:6px; }
   #login { max-width:380px; margin:12vh auto; }
   #msg { color:var(--bad); min-height:1.4em; }
 </style>
@@ -40,7 +45,7 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1>Access Control</h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <header><h1>Access Control <span id="ver" class="mute" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
   <main id="view"></main>
 </div>
 <script>
@@ -161,11 +166,15 @@ const views = {
     };
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
-      h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Users', ''], list.map(d => [
+      h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Clock', 'Users', ''], list.map(d => [
         d.name, d.vendor,
-        h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'), h('span', { class: 'pill ' + (d.online ? 'ok' : 'bad') }, d.online ? 'online' : 'offline'),
-        h('span', {}, d.firmware || '', d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute', title: d.clockWrong ? 'The terminal\u2019s own clock is in the wrong time zone. Use Edit > Set terminal clock.' : 'The terminal\u2019s own clock zone' }, ` clock UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}` + (d.clockWrong ? ' (wrong zone)' : '')) : ''), d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
-        h('span', {}, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ' ', h('button', { onclick: () => check(d) }, 'Check users'), ' ', h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), dedit, chk];
+        h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'),
+        h('div', {}, h('span', { class: 'pill ' + (d.online ? ((d.issues || []).length ? 'bad' : 'ok') : 'bad') }, d.online ? ((d.issues || []).length ? 'online, needs attention' : 'online') : 'offline'),
+          (d.issues || []).length ? h('ul', { class: 'issues' }, d.issues.map(t => h('li', {}, t))) : ''),
+        d.firmware || '',
+        d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute' }, `UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}`) : '',
+        d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
+        h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', h('button', { onclick: () => check(d) }, 'Check users'), h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), dedit, chk];
   },
   async people() {
     const [list, groups] = await Promise.all([api('GET', 'people'), api('GET', 'groups')]);
@@ -536,6 +545,22 @@ async function render() {
   catch (e) { if (e.message === 'unauthorised') return signOut(); $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
 }
 function signOut() { token = ''; role = 'viewer'; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+// An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
+const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+function addEyes(root) {
+  for (const inp of root.querySelectorAll ? root.querySelectorAll('input[type=password]:not([data-eye])') : []) {
+    inp.dataset.eye = '1';
+    const wrap = document.createElement('span'); wrap.className = 'pwwrap'; if (inp.style.flex) { wrap.style.flex = inp.style.flex; }
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'eye'; btn.innerHTML = EYE;
+    const set = on => { inp.type = on ? 'text' : 'password'; btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Hide password' : 'Show password'); btn.title = on ? 'Hide password' : 'Show password'; };
+    btn.onclick = () => set(inp.type === 'password');
+    inp.replaceWith(wrap); wrap.append(inp, btn); set(false);
+    inp.form?.addEventListener('submit', () => set(false)); // never leave a password showing after it is sent
+  }
+}
+addEyes(document);
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) addEyes(n.matches?.('input[type=password]') ? n.parentNode : n); }).observe(document.body, { childList: true, subtree: true });
+
 $('loginForm').onsubmit = async ev => {
   ev.preventDefault();
   try {
@@ -545,6 +570,7 @@ $('loginForm').onsubmit = async ev => {
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
     $('login').hidden = true; $('app').hidden = false; tab = 'devices'; render();
+    api('GET', 'me').then(m => { $('ver').textContent = m.version ? 'v' + m.version : ''; }).catch(() => {});
     timer = setInterval(() => { if (['events', 'devices'].includes(tab) && !holdRefresh && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
 };

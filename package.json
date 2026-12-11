@@ -1,2 +1,2 @@
-{ "name": "accessctl", "version": "0.1.0", "type": "module", "private": true,
+{ "name": "accessctl", "version": "0.11.0", "type": "module", "private": true,
   "scripts": { "test": "node --no-warnings --test test/*.test.ts" } }

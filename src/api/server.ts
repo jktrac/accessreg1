@@ -96,6 +96,9 @@ function personFields(body: any): Record<string, unknown> {
   return out;
 }
 
+/** The running version, from package.json. Shown in the header after sign-in (not before, so it is not advertised to strangers). */
+const VERSION: string = (() => { try { return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })();
+
 export function createApi(svc: AccessService, opts: ApiOptions): Server {
   const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10);
   const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
@@ -146,7 +149,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
 
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }

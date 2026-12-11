@@ -193,3 +193,18 @@ test("the terminal's clock and time zone can be set, a wrong zone is flagged, an
   assert.ok(JSON.stringify(store.auditLog(T)).includes('device.clock_set'));
   fake.stop();
 });
+
+test('device status lists what is wrong with a terminal in plain words', async () => {
+  const { fake, svc } = await setup();
+  assert.deepEqual((await svc.deviceStatuses(T))[0].issues, []);
+  fake.record(1, { time: Date.now() - 60_000 }); await svc.pollLogs(T);
+  await svc.setDeviceClock(T, 'gate', 'Africa/Johannesburg'); fake.clockOffset = 480; fake.record(2, { time: Date.now() - 1000 }); await svc.pollLogs(T);
+  assert.match((await svc.deviceStatuses(T))[0].issues![0], /Its clock is on UTC\+8, expected UTC\+2/);
+  fake.people.set('x1', { id: 'x1', name: 'Other', idcardNum: '42' });
+  const p = svc.savePerson(T, { firstName: 'A', lastName: 'B' }); svc.addCredential(T, p.id, { type: 'card', value: '42' }); await svc.engine.runOnce();
+  assert.ok((await svc.deviceStatuses(T))[0].issues!.some(i => /1 change not accepted by the terminal/.test(i)));
+  fake.password = 'changed'; await svc.pollLogs(T);
+  const st = (await svc.deviceStatuses(T))[0];
+  assert.equal(st.online, false); assert.match(st.issues![0], /^Password error/); assert.ok(st.issues!.some(i => /event log could not be read/.test(i)));
+  fake.stop();
+});
