@@ -1,6 +1,7 @@
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import { personFields } from './validate.ts';
+import { getPeopleSettings, missingRequired } from './people-settings.ts';
 
 /** Parse CSV text: quoted fields, doubled quotes, commas or semicolons (Excel in South Africa writes semicolons), any line ending, optional BOM. */
 export function parseCsv(text: string): string[][] {
@@ -31,6 +32,9 @@ const COLUMNS: Record<string, string[]> = {
   fullName: ['fullname', 'employeename', 'nameandsurname'],
   email: ['email', 'emailaddress', 'mail'], phone: ['phone', 'cell', 'cellphone', 'mobile', 'tel', 'telephone', 'contactnumber'],
   company: ['company', 'employer', 'contractor'], card: ['card', 'cardno', 'cardnumber', 'tag', 'tagnumber', 'accesscard'],
+  title: ['title'], knownAs: ['knownas', 'nickname', 'preferredname'], idNumber: ['idnumber', 'idno', 'identitynumber', 'said'], passportNumber: ['passport', 'passportnumber', 'passportno'],
+  nationality: ['nationality'], gender: ['gender', 'sex'], dateOfBirth: ['dateofbirth', 'dob', 'birthdate'], address: ['address'], branch: ['branch'], department: ['department', 'dept'],
+  costCentre: ['costcentre', 'costcenter'], position: ['position', 'jobtitle'], occupation: ['occupation'], skills: ['skills'],
   groups: ['groups', 'group', 'accessgroup', 'accessgroups'], status: ['status'], expiresAt: ['expires', 'expiresat', 'expiry', 'expirydate', 'enddate', 'accessends'], kind: ['kind', 'type', 'persontype'],
 };
 export const IMPORT_TEMPLATE = 'Employee no,First name,Last name,Email,Phone,Company,Card,Groups,Status,Expires\nE1001,Thandi,Nkosi,thandi@example.co.za,082 000 0000,,0004521,Office staff,active,\nE1002,Pieter,Botha,,,,,Office staff;Warehouse,active,2027-06-30\n';
@@ -67,6 +71,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
     if (key && col[key] === undefined) col[key] = i; else if (hd) ignored.push(hd);
   });
   if (col.firstName === undefined && col.fullName === undefined) throw new HttpError(400, 'no name column found. The header row needs "First name" and "Last name" (or "Full name")');
+  const settings = getPeopleSettings(svc.store, tenant);
   const groups = new Map(svc.store.listGroups(tenant).map(g => [g.name.trim().toLowerCase(), g.id]));
   const people = svc.store.listPeople(tenant);
   const byEmpNo = new Map(people.filter(p => p.employeeNo).map(p => [p.employeeNo!.trim().toLowerCase(), p]));
@@ -88,7 +93,10 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       const groupIds = get('groups').split(/[;|]/).map(g => g.trim()).filter(Boolean).map(g => { const id = groups.get(g.toLowerCase()); if (!id) throw new Error(`there is no access group called "${g}". Create it first, or correct the name`); return id; });
       const body: Record<string, unknown> = { firstName: first, lastName: last };
       if (emp) body.employeeNo = emp;
-      for (const k of ['email', 'phone', 'company'] as const) if (get(k)) body[k] = get(k);
+      for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
+      if (get('gender')) body.gender = ({ m: 'M', male: 'M', f: 'F', female: 'F', other: 'Other' } as Record<string, string>)[get('gender').toLowerCase()] ?? get('gender');
+      if (get('dateOfBirth')) body.dateOfBirth = toDate(get('dateOfBirth')).slice(0, 10);
+      if (get('skills')) body.skills = get('skills').split(/[;|]/).map(x => x.trim()).filter(Boolean);
       if (groupIds.length) body.accessGroupIds = groupIds; // an empty cell leaves an existing person's groups (and every other field) as they are
       if (get('status')) body.status = get('status').toLowerCase();
       if (get('kind')) body.kind = get('kind').toLowerCase();
@@ -97,6 +105,9 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       const existing = emp ? byEmpNo.get(emp.toLowerCase()) : undefined;
       if (!emp && byName.has(`${first} ${last}`.trim().toLowerCase())) throw new Error(`${first} ${last} already exists and the row has no employee number, so it is not clear whether this is the same person`);
       if (existing && !opts.updateExisting) { res.unchanged++; return; }
+      const merged: any = { ...(existing ?? { ...settings.defaults, employeeNo: settings.employeeNo.auto ? 'auto' : undefined }), ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) };
+      const missing = missingRequired(svc.store, tenant, merged);
+      if (missing.length) throw new Error(`required and empty: ${missing.join(', ')}`);
       if (card) { const holder = svc.cardHolder(tenant, card); if (holder && holder.id !== existing?.id) throw new Error(`the card (ending ${card.slice(-4)}) already belongs to ${holder.firstName} ${holder.lastName}`); }
       if (existing) {
         const same = Object.entries(fields).every(([k, v]) => JSON.stringify((existing as any)[k]) === JSON.stringify(v));
@@ -111,7 +122,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
     svc.store.tx(() => {
       for (const step of plan) {
         const cur = step.id ? svc.store.getPerson(tenant, step.id) : undefined;
-        const p = svc.savePerson(tenant, { ...(cur ?? {}), ...step.fields } as any, actor);
+        const p = svc.savePerson(tenant, { ...(cur ?? {}), ...step.fields } as any, actor, { enforceRequired: true });
         if (step.card) {
           const old = svc.store.credentialsOf(tenant, p.id).filter(c => c.type === 'card' && !c.revokedAt);
           svc.addCredential(tenant, p.id, { type: 'card', value: step.card }, actor);

@@ -11,6 +11,8 @@ export interface OutboxRow {
 }
 
 const SEALED = 'enc:v1:';
+/** Person fields encrypted at rest when a secret is set. */
+const PERSON_SEALED = ['idNumber', 'passportNumber', 'dateOfBirth', 'address'] as const;
 
 /** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
 export class Store {
@@ -96,13 +98,36 @@ export class Store {
     else this.db.prepare(`insert or replace into ${table}(id,tenant,json) values(?,?,?)`).run(id, tenant, JSON.stringify(obj));
   }
 
-  savePerson(p: Person) { this.put('person', p.tenantId, p.id, p); }
+  savePerson(p: Person) {
+    const sealed: any = { ...p };
+    for (const k of PERSON_SEALED) if (sealed[k]) sealed[k] = this.seal(sealed[k]);
+    this.put('person', p.tenantId, p.id, sealed);
+    const cached = this.peopleCache.get(p.tenantId); // keep the cache in step rather than rebuilding it for every save
+    if (cached) { const i = cached.findIndex(x => x.id === p.id); if (i >= 0) cached[i] = { ...p }; else cached.push({ ...p }); }
+  }
+  // This process is the only writer, so the decoded people of a tenant and its live cards/PINs are kept in memory between writes.
+  // Without this, checks that look across everyone (duplicate numbers, card holders) cost one database read per person per check.
+  private peopleCache = new Map<string, Person[]>();
+  private credCache = new Map<string, { id: string; type: string; value: string; personId: string; validTo?: string }[]>();
+  /** Live (not withdrawn) credentials of a type across the tenant. */
+  liveCredentials(t: string, type: string) {
+    let all = this.credCache.get(t);
+    if (!all) {
+      all = (this.db.prepare('select json from credential where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json)).filter(c => !c.revokedAt && (c.type === 'card' || c.type === 'pin'))
+        .map(c => ({ id: c.id, type: c.type, value: this.open(c.value) as string, personId: c.personId, validTo: c.validTo }));
+      this.credCache.set(t, all);
+    }
+    return all.filter(c => c.type === type);
+  }
+  private personOut(json: string): Person { const p = JSON.parse(json); for (const k of PERSON_SEALED) if (p[k]) p[k] = this.open(p[k]); return p; }
   getPerson(t: string, id: string): Person | undefined {
     const r = this.db.prepare('select json from person where tenant=? and id=?').get(t, id) as any;
-    return r ? JSON.parse(r.json) : undefined;
+    return r ? this.personOut(r.json) : undefined;
   }
   listPeople(t: string): Person[] {
-    return (this.db.prepare('select json from person where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json));
+    let all = this.peopleCache.get(t);
+    if (!all) { all = (this.db.prepare('select json from person where tenant=?').all(t) as any[]).map(r => this.personOut(r.json)); this.peopleCache.set(t, all); }
+    return all.map(p => ({ ...p })); // copies, so a caller changing one cannot alter what the next caller reads
   }
   saveSchedule(x: Schedule) { this.put('schedule', x.tenantId, x.id, x); }
   listSchedules(t: string): Schedule[] { return (this.db.prepare('select json from schedule where tenant=?').all(t) as any[]).map(r => JSON.parse(r.json)); }
@@ -170,11 +195,21 @@ export class Store {
   deletePerson(t: string, id: string) {
     this.db.prepare('delete from credential where tenant=? and person=?').run(t, id);
     this.db.prepare('delete from person where tenant=? and id=?').run(t, id);
+    const pc = this.peopleCache.get(t); if (pc) { const i = pc.findIndex(x => x.id === id); if (i >= 0) pc.splice(i, 1); }
+    const cc = this.credCache.get(t); if (cc) this.credCache.set(t, cc.filter(x => x.personId !== id));
   }
   auditLog(t: string, limit = 100) {
     return this.db.prepare('select at,actor,action,detail from audit where tenant=? order by id desc limit ?').all(t, limit);
   }
-  saveCredential(c: Credential) { this.put('credential', c.tenantId, c.id, { ...c, value: this.seal(c.value) }, c.personId); }
+  saveCredential(c: Credential) {
+    const cached = this.credCache.get(c.tenantId);
+    if (cached) {
+      const i = cached.findIndex(x => x.id === c.id); if (i >= 0) cached.splice(i, 1);
+      if (!c.revokedAt && (c.type === 'card' || c.type === 'pin')) cached.push({ id: c.id, type: c.type, value: c.value, personId: c.personId, validTo: c.validTo });
+    }
+    this.putCredential(c);
+  }
+  private putCredential(c: Credential) { this.put('credential', c.tenantId, c.id, { ...c, value: this.seal(c.value) }, c.personId); }
   credentialsOf(t: string, personId: string): Credential[] {
     return (this.db.prepare('select json from credential where tenant=? and person=?').all(t, personId) as any[]).map(r => { const c = JSON.parse(r.json); c.value = this.open(c.value); return c; });
   }
@@ -196,7 +231,7 @@ export class Store {
   tx<T>(fn: () => T): T {
     if (this.inTx) return fn();
     this.inTx = true; this.db.exec('begin');
-    try { const r = fn(); this.db.exec('commit'); return r; } catch (e) { this.db.exec('rollback'); throw e; } finally { this.inTx = false; }
+    try { const r = fn(); this.db.exec('commit'); return r; } catch (e) { this.db.exec('rollback'); this.peopleCache.clear(); this.credCache.clear(); throw e; } finally { this.inTx = false; }
   }
   private inTx = false;
 

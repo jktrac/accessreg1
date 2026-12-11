@@ -28,6 +28,26 @@ export interface Person {
   /** Time & attendance link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
   tna?: boolean;
   shiftId?: string;
+  // ---- masterfile details (all optional). idNumber, passportNumber, dateOfBirth and address are encrypted at rest.
+  /** Numbered user ID, assigned automatically per kind (see people settings) or typed in. Unique. */
+  userNo?: string;
+  title?: string;
+  knownAs?: string;
+  idNumber?: string;
+  passportNumber?: string;
+  nationality?: string;
+  gender?: 'M' | 'F' | 'Other';
+  dateOfBirth?: string; // YYYY-MM-DD
+  address?: string;
+  notes?: string;
+  branch?: string;
+  department?: string;
+  costCentre?: string;
+  position?: string;
+  occupation?: string;
+  skills?: string[];
+  payRate?: number;
+  mealCode?: string;
   /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
   keepTerminalPhotos?: boolean;
   /** Devices at which a face was enrolled directly (the photo exists on that terminal only). */

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { personFields } from '../validate.ts';
 import { importPeople } from '../import.ts';
+import { getPeopleSettings, setPeopleSettings, REQUIRABLE } from '../people-settings.ts';
 import { AccessService, HttpError } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
@@ -169,17 +170,24 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant));
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') }));
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
-        return send(201, svc.savePerson(tenant, personFields(body) as any, actor));
+        const { idHash: _h, ...made } = svc.savePerson(tenant, personFields(body) as any, actor, { enforceRequired: true });
+        return send(201, made);
       }
       if (a === 'people' && b && !c && m === 'PATCH') {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
-        return send(200, svc.savePerson(tenant, { ...cur, ...personFields(body) }, actor));
+        const fields = personFields(body);
+        // a quick change of status or T&A link must not be blocked because an old record lacks a newly compulsory field
+        const detailEdit = Object.keys(fields).some(k => !['status', 'tna', 'shiftId', 'accessGroupIds'].includes(k));
+        const { idHash: _h, ...saved } = svc.savePerson(tenant, { ...cur, ...fields }, actor, { enforceRequired: detailEdit });
+        return send(200, saved);
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
+      if (a === 'settings' && b === 'people' && m === 'GET') return send(200, { ...getPeopleSettings(svc.store, tenant), requirable: REQUIRABLE });
+      if (a === 'settings' && b === 'people' && m === 'POST') { need('admin'); return send(200, { ...setPeopleSettings(svc.store, tenant, body, actor), requirable: REQUIRABLE }); }
       if (a === 'people' && b === 'import' && !c && m === 'POST') {
         need('admin');
         if (typeof body.csv !== 'string' || !body.csv.trim()) throw new HttpError(400, 'csv required');
@@ -255,13 +263,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         else if (b === 'expiry') { rows = rp.upcomingExpiry(tenant, days); cols = COLUMNS.expiry; }
         else if (b === 'inactivity') { rows = rp.inactivity(tenant, days); cols = COLUMNS.inactivity; }
         else if (b === 'devices') { rows = wrap(() => rp.deviceSuccess(tenant, q('from'), q('to'))); cols = COLUMNS.devices; }
+        else if (b === 'masterfile') { need('admin'); rows = rp.masterfile(tenant); cols = COLUMNS.masterfile; } // full ID numbers: admins only
         else return send(404, { error: 'unknown report' });
         if (q('format') === 'csv') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, rows: rows.length }); // exports contain personal data: keep a record
           res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${b}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(rows, cols.map(([key, label]) => ({ key, label })) as any));
         }
-        return send(200, { rows, truncated });
+        return send(200, { rows, truncated, columns: cols }); // columns: [key, heading] pairs, in display order
       }
       if (opts.visits) {
         const vs = opts.visits;

@@ -182,7 +182,7 @@ const views = {
         h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', h('button', { onclick: () => check(d) }, 'Check users'), h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), dedit, chk];
   },
   async people() {
-    const [list, groups] = await Promise.all([api('GET', 'people'), api('GET', 'groups')]);
+    const [list, groups, pset] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} }))]);
     const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
     const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), c = h('input', { placeholder: 'Card number (optional)' });
     const gsel = h('select', { multiple: '', size: Math.min(4, Math.max(2, groups.length)), title: 'Access groups' }, groups.map(g => h('option', { value: g.id }, g.name)));
@@ -219,9 +219,18 @@ const views = {
     };
     const cam = h('div', { class: 'card', hidden: '', id: 'cam' });
     const ed = h('div', { class: 'card', hidden: '', id: 'edit' });
-    const edit = p => {
-      const fld = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
+    const edit = p0 => {
+      const isNew = !p0, p = p0 || { firstName: '', lastName: '', status: 'active', accessGroupIds: [], credentials: [] };
+      const need = k => pset.required.includes(k) && (p.kind || 'employee') === 'employee';
+      const fld = (label, el, key) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, key && need(key) ? h('span', {}, label, h('span', { class: 'bad', title: 'Required' }, ' *')) : label, el);
       const inp = (id, v, extra) => h('input', { id: 'ed-' + id, value: v || '', ...extra });
+      // masterfile details
+      const ti = inp('title', p.title, { style: 'width:90px' }), ka = inp('knownas', p.knownAs), idn = inp('idnumber', p.idNumber, { autocomplete: 'off' }), pas = inp('passport', p.passportNumber, { autocomplete: 'off' }), nat = inp('nationality', p.nationality);
+      const gen = h('select', { id: 'ed-gender' }, [['', ''], ['F', 'Female'], ['M', 'Male'], ['Other', 'Other']].map(([v, t]) => h('option', { value: v }, t))); gen.value = p.gender || '';
+      const dob = inp('dob', p.dateOfBirth, { type: 'date' }), adr = inp('address', p.address, { style: 'min-width:320px' }), br = inp('branch', p.branch), dep = inp('department', p.department), cc = inp('costcentre', p.costCentre);
+      const pos = inp('position', p.position), occ = inp('occupation', p.occupation), sk = inp('skills', (p.skills || []).join('; '), { placeholder: 'Separate with ;', style: 'min-width:260px' }), nts = inp('notes', p.notes, { style: 'min-width:320px' }), uno = inp('userno', p.userNo, { placeholder: 'automatic', style: 'width:110px', inputmode: 'numeric' });
+      const details = () => ({ title: ti.value, knownAs: ka.value, idNumber: idn.value, passportNumber: pas.value, nationality: nat.value, gender: gen.value, dateOfBirth: dob.value, address: adr.value, branch: br.value, department: dep.value,
+        costCentre: cc.value, position: pos.value, occupation: occ.value, skills: sk.value.split(';').map(x => x.trim()).filter(Boolean), notes: nts.value, userNo: uno.value });
       const fn = inp('first', p.firstName), ln = inp('last', p.lastName), no = inp('empno', p.employeeNo), em = inp('email', p.email, { type: 'email' }), ph = inp('phone', p.phone), co = inp('company', p.company);
       const st = h('select', { id: 'ed-status' }, [['active', 'Active'], ['suspended', 'Suspended'], ['inactive', 'Inactive']].map(([v, t]) => h('option', { value: v }, t))); st.value = p.status;
       if (st.value !== p.status) { st.append(h('option', { value: p.status }, p.status)); st.value = p.status; }
@@ -288,11 +297,22 @@ const views = {
         }
         if (live) { scanStop?.(); scanAct.replaceChildren(); say('No card was presented. Press Scan card to try again.'); }
       };
-      ed.replaceChildren(h('h3', {}, `Edit ${p.firstName} ${p.lastName}`),
-        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('First name', fn), fld('Last name', ln), fld('Employee no.', no), fld('Status', st)),
-        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Email', em), fld('Phone', ph), fld('Company', co), fld('Access ends on (optional)', ex)),
+      const sect = t => h('h3', { style: 'margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em', class: 'mute' }, t), rowS = 'align-items:flex-end;margin-top:10px';
+      ed.replaceChildren(h('h3', {}, isNew ? 'Add a person' : `Edit ${p.firstName} ${p.lastName}`),
+        pset.required.length ? h('p', { class: 'mute' }, h('span', { class: 'bad' }, '* '), 'required for employees (set on the Settings screen).') : '',
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Title', ti, 'title'), fld('First name', fn), fld('Last name', ln, 'lastName'), fld('Known as', ka), fld('Status', st)),
+        h('div', { class: 'row', style: rowS }, fld('Employee no.', no, 'employeeNo'), fld('User no.', uno), fld('Access ends on (optional)', ex)),
+        sect('Identity'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('ID number', idn, 'idNumber'), fld('Passport no.', pas), fld('Nationality', nat, 'nationality'), fld('Gender', gen, 'gender'), fld('Date of birth', dob, 'dateOfBirth')),
+        sect('Contact'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Contact number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
+        sect('Organisation'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
+        h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
+        sect('Access'),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
           cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
+        ...(isNew ? [h('p', { class: 'mute', style: 'margin-top:10px' }, 'After saving you can add a photo, a PIN, or scan a card at a terminal from Edit.')] : [
         h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'At a terminal:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), h('button', { id: 'ed-face', onclick: face }, 'Enrol face at terminal'), scanAct),
         h('p', { style: 'margin:8px 0 0' }, scanMsg),
         h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, hasPin ? 'PIN: set' : 'PIN: none'),
@@ -302,31 +322,39 @@ const views = {
               pinOut.replaceChildren(h('span', {}, `New PIN for ${p.firstName} ${p.lastName}: `), h('strong', { id: 'ed-pinvalue', style: 'font-size:20px;letter-spacing:3px;font-variant-numeric:tabular-nums' }, o.pin), h('span', { class: 'mute' }, '  Give it to them now. It will not be shown again.')); }
             catch (e) { pinOut.replaceChildren(h('span', { class: 'bad' }, 'No PIN set: ' + e.message)); } } }, hasPin ? 'New PIN' : 'Give a PIN'),
           hasPin ? h('button', { id: 'ed-nopin', onclick: async () => { if (!confirm(`Remove the PIN of ${p.firstName}?`)) return; try { await api('DELETE', `people/${p.id}/pin`); await render(); $('photoNote').textContent = `PIN removed for ${p.firstName} ${p.lastName}.`; } catch (e) { warn(e); } } }, 'Remove PIN') : ''),
-        h('p', { style: 'margin:8px 0 0' }, pinOut),
+        h('p', { style: 'margin:8px 0 0' }, pinOut)]),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
           try {
+            const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), ...details() };
+            if (isNew) {
+              const made = await api('POST', 'people', core);
+              let cardNote = '';
+              if (card.value.trim()) try { await api('POST', `people/${made.id}/credentials`, { type: 'card', value: card.value.trim() }); } catch (e) { cardNote = ` The card was not added: ${e.message}.`; }
+              await render(); $('photoNote').textContent = `Added ${made.firstName} ${made.lastName}` + (made.userNo ? ` (user no. ${made.userNo}${made.employeeNo ? ', employee no. ' + made.employeeNo : ''}).` : '.') + cardNote;
+              return;
+            }
             // card first: if the number belongs to someone else, nothing else is changed
             if (card.value.trim()) { await api('POST', `people/${p.id}/credentials`, { type: 'card', value: card.value.trim() }); for (const c of cards) await api('DELETE', `people/${p.id}/credentials/${c.id}`); }
             else if (rm.checked) for (const c of cards) await api('DELETE', `people/${p.id}/credentials/${c.id}`);
-            await api('PATCH', 'people/' + p.id, { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value) });
+            await api('PATCH', 'people/' + p.id, core);
             await render(); $('photoNote').textContent = `Saved changes to ${fn.value} ${ln.value}.`;
           } catch (e) { err.textContent = 'Not saved: ' + e.message; }
-        } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')));
+        } }, isNew ? 'Add person' : 'Save changes'), h('button', { onclick: close }, 'Cancel')));
       ed.hidden = false; ed.scrollIntoView({ block: 'nearest' }); fn.focus();
     };
     // Search box: filters the list as you type (name, employee number, status, group or credential type).
     const find = h('input', { id: 'people-find', type: 'search', placeholder: 'Search people…', value: peopleFilter, style: 'min-width:260px', 'aria-label': 'Search people' });
     const count = h('span', { class: 'mute', id: 'people-count' }), holder = h('div', {});
-    const text = p => [p.firstName, p.lastName, p.employeeNo, p.status, p.email, p.company, ...p.accessGroupIds.map(g => gname[g]), ...p.credentials.filter(x => !x.revokedAt).map(x => x.type)].filter(Boolean).join(' ').toLowerCase();
+    const text = p => [p.firstName, p.lastName, p.knownAs, p.userNo, p.employeeNo, p.status, p.email, p.company, p.branch, p.department, p.costCentre, p.position, p.occupation, ...(p.skills || []), ...p.accessGroupIds.map(g => gname[g]), ...p.credentials.filter(x => !x.revokedAt).map(x => x.type)].filter(Boolean).join(' ').toLowerCase();
     const draw = () => {
       const words = peopleFilter.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = list.filter(p => { const t = text(p); return words.every(w => t.includes(w)); }).sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
       count.textContent = words.length ? `${shown.length} of ${list.length}` : `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
-      holder.replaceChildren(shown.length ? table(['Name', 'Employee no.', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
-        `${p.firstName} ${p.lastName}`, p.employeeNo || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
+      holder.replaceChildren(shown.length ? table(['Name', 'User no.', 'Employee no.', 'Department', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
+        `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status, p.accessGroupIds.map(g => gname[g] || g).join(', '),
         [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
         h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
           h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
@@ -369,7 +397,7 @@ const views = {
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
-          render(); } catch (e) { warn(e); } } }, 'Add person')), note), cam, ed, imp,
+          render(); } catch (e) { warn(e); } } }, 'Add person'), h('button', { id: 'new-full', onclick: () => edit(null), title: 'Open the full form with all details' }, 'Add with full details')), note), cam, ed, imp,
       peopleCard];
   },
   async events() {
@@ -439,7 +467,7 @@ const views = {
   },
   async reports() {
     const REPORTS = { onsite: 'Who is on site', muster: 'Emergency muster list', headcount: 'Headcount by area', transactions: 'Access history',
-      devices: 'Device success rates', expiry: 'Upcoming expiry', inactivity: 'Inactive users' };
+      devices: 'Device success rates', expiry: 'Upcoming expiry', inactivity: 'Inactive users', ...(role === 'admin' ? { masterfile: 'People details (masterfile)' } : {}) };
     const kind = h('select', {}, Object.entries(REPORTS).map(([k, v]) => h('option', { value: k }, v)));
     const pad = n => String(n).padStart(2, '0'), loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const from = h('input', { type: 'datetime-local', value: loc(new Date(Date.now() - 7 * 864e5)) }), to = h('input', { type: 'datetime-local', value: loc(new Date()) });
@@ -457,8 +485,8 @@ const views = {
     const run = async () => { try {
       const r = await api('GET', query(false));
       note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). Times: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const heads = r.rows.length ? Object.keys(r.rows[0]).filter(k => k !== 'personId') : [];
-      out.replaceChildren(r.rows.length ? table(heads, r.rows.map(x => heads.map(k => /^(time|since|expiresAt)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k])))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+      const cols = r.columns || (r.rows.length ? Object.keys(r.rows[0]).filter(k => k !== 'personId').map(k => [k, k]) : []);
+      out.replaceChildren(r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(cols.map(c => c[1]), r.rows.map(x => cols.map(([k]) => /^(time|since|expiresAt)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.'));
     } catch (e) { warn(e); } };
     const download = async () => { try {
       const r = await fetch('/api/' + query(true), { headers: { authorization: 'Bearer ' + token } });
@@ -595,6 +623,43 @@ const views = {
           why.value = ''; run(); } catch (e) { warn(e); } } }, 'Save correction'),
         h('button', { onclick: async () => { try { await api('DELETE', `tna/adjust?personId=${pid.value}&date=${ad.value}`); run(); } catch (e) { warn(e); } } }, 'Remove correction'))));
     return cards;
+  },
+  async settings() {
+    const s = await api('GET', 'settings/people'), admin = role === 'admin';
+    const num = (id, v, w) => h('input', { id, type: 'number', min: '0', value: String(v), style: `width:${w || 110}px` });
+    const KIND = { employee: 'Employees', contractor: 'Contractors', visitor: 'Visitors' };
+    const start = {}, width = {}, days = {};
+    for (const k of Object.keys(KIND)) { start[k] = num('ps-start-' + k, s.userNo[k].start); width[k] = num('ps-width-' + k, s.userNo[k].width, 70); days[k] = num('ps-days-' + k, s.defaultExpiryDays[k], 90); }
+    const auto = h('input', { type: 'checkbox', id: 'ps-auto' }); auto.checked = s.employeeNo.auto;
+    const pre = h('input', { id: 'ps-prefix', value: s.employeeNo.prefix, style: 'width:90px', placeholder: 'e.g. E' }), ew = num('ps-ewidth', s.employeeNo.width, 70), es = num('ps-estart', s.employeeNo.start);
+    const req = Object.entries(s.requirable).map(([k, label]) => { const b = h('input', { type: 'checkbox', id: 'ps-req-' + k }); b.checked = s.required.includes(k); return [k, b, label]; });
+    const DEF = { company: 'Company', branch: 'Branch', department: 'Department', costCentre: 'Cost centre', nationality: 'Nationality' };
+    const def = Object.fromEntries(Object.keys(DEF).map(k => [k, h('input', { id: 'ps-def-' + k, value: s.defaults[k] || '' })]));
+    const msg = h('span', { id: 'ps-msg', class: 'mute' });
+    const example = k => String(Number(start[k].value) || 0).padStart(Number(width[k].value) || 1, '0');
+    const fld = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
+    const save = async () => { msg.textContent = ''; msg.className = 'mute';
+      try {
+        await api('POST', 'settings/people', {
+          userNo: Object.fromEntries(Object.keys(KIND).map(k => [k, { start: Number(start[k].value), width: Number(width[k].value) }])),
+          defaultExpiryDays: Object.fromEntries(Object.keys(KIND).map(k => [k, Number(days[k].value)])),
+          employeeNo: { auto: auto.checked, prefix: pre.value.trim(), width: Number(ew.value), start: Number(es.value) },
+          required: req.filter(([, b]) => b.checked).map(([k]) => k), defaults: Object.fromEntries(Object.entries(def).map(([k, el]) => [k, el.value.trim()])) });
+        msg.textContent = 'Saved. New people get these settings from now on; existing people are not changed.';
+      } catch (e) { msg.className = 'bad'; msg.textContent = 'Not saved: ' + e.message; } };
+    return [h('div', { class: 'card' }, h('h3', {}, 'People settings'), admin ? '' : h('p', { class: 'mute' }, 'Only an admin can change these.'),
+      h('h3', { style: 'margin-top:14px' }, 'User numbers'),
+      h('p', { class: 'mute' }, 'Every new person gets the next free number in the range for their type. A number is never reused, and one can be typed in by hand instead.'),
+      table(['Type', 'Start at', 'Digits', 'First number looks like', 'End date after (days, 0 = none)'], Object.entries(KIND).map(([k, label]) => { const ex = h('span', { class: 'mute' }, example(k)); start[k].oninput = width[k].oninput = () => { ex.textContent = example(k); }; return [label, start[k], width[k], ex, days[k]]; })),
+      h('h3', { style: 'margin-top:18px' }, 'Employee numbers'),
+      h('label', { style: 'display:block;margin-bottom:8px' }, auto, ' Give a new employee the next employee number when none is typed'),
+      h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Prefix', pre), fld('Digits', ew), fld('Start at', es)),
+      h('h3', { style: 'margin-top:18px' }, 'Required fields for employees'),
+      h('p', { class: 'mute' }, 'First name is always required. Ticked fields must be filled in when a person is added or their details are edited, on screen and in a CSV import.'),
+      h('div', { class: 'row' }, req.map(([, b, label]) => h('label', { style: 'min-width:170px' }, b, ' ' + label))),
+      h('h3', { style: 'margin-top:18px' }, 'Default values for a new employee'),
+      h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(DEF).map(([k, label]) => fld(label, def[k]))),
+      admin ? h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'primary', id: 'ps-save', onclick: save }, 'Save settings'), msg) : '')];
   },
   async audit() {
     const list = await api('GET', 'audit');

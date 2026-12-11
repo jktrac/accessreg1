@@ -65,6 +65,18 @@ export class ReportService {
     return out.sort((a, b) => a.area.localeCompare(b.area) || a.name.localeCompare(b.name));
   }
 
+  /** Everyone on file with their details (the Access User Detail report). Contains ID numbers, so the API limits it to admins. */
+  masterfile(tenant: string) {
+    const groups = new Map(this.store.listGroups(tenant).map(g => [g.id, g.name]));
+    return this.store.listPeople(tenant).map(p => ({
+      userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
+      idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
+      phone: p.phone ?? '', email: p.email ?? '', address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
+      position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
+      expiresAt: p.expiresAt ?? '', tna: p.tna ? 'yes' : '', credentials: [...new Set(this.store.credentialsOf(tenant, p.id).filter(c => !c.revokedAt).map(c => c.type))].join(', '),
+    })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
+  }
+
   headcount(tenant: string, now = Date.now()) {
     const m = new Map<string, { area: string; employee: number; contractor: number; visitor: number; total: number }>();
     for (const p of this.onSite(tenant, now).filter(x => !x.stale)) {
@@ -117,5 +129,9 @@ export const COLUMNS = {
   muster: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['area', 'Area'], ['since', 'Since'], ['note', 'Note']],
   expiry: [['name', 'Name'], ['kind', 'Type'], ['expiresAt', 'Expires'], ['expired', 'Expired']],
   inactivity: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['employeeNo', 'Employee no.']],
+  masterfile: [['userNo', 'User no.'], ['employeeNo', 'Employee no.'], ['title', 'Title'], ['firstName', 'First name'], ['lastName', 'Last name'], ['knownAs', 'Known as'], ['kind', 'Type'], ['status', 'Status'],
+    ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Contact number'], ['email', 'Email'], ['address', 'Address'],
+    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
+    ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
 } as const;

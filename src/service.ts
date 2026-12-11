@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { AccessEvent, AccessGroup, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
 import { isTimeZone, zoneOffsetMinutes } from './time.ts';
+import { applyNewPersonSettings, getPeopleSettings, missingRequired } from './people-settings.ts';
 export { isTimeZone, zoneOffsetMinutes };
 import { validateSchedule } from './schedule.ts';
 import type { DriverHost } from './drivers/host.ts';
@@ -238,7 +239,12 @@ export class AccessService {
   }
 
   // ---- people
-  savePerson(tenantId: string, input: Partial<Person> & Pick<Person, 'firstName' | 'lastName'>, actor = 'system'): Person {
+  /**
+   * Create or update a person. For a new person the customer's settings fill in defaults, the user number, an automatic
+   * employee number and an end date. `enforceRequired` is set by the screens and the import, so that compulsory fields
+   * are insisted on there but internal callers (visitor check-in, expiry sweeps) are never blocked.
+   */
+  savePerson(tenantId: string, input: Partial<Person> & Pick<Person, 'firstName' | 'lastName'>, actor = 'system', opts: { enforceRequired?: boolean } = {}): Person {
     const existing = input.id ? this.store.getPerson(tenantId, input.id) : undefined;
     const p: Person = {
       kind: 'employee', status: 'active', accessGroupIds: [], ...existing, ...input,
@@ -249,6 +255,18 @@ export class AccessService {
     const known = new Set(this.store.listGroups(tenantId).map(g => g.id));
     const bad = p.accessGroupIds.find(g => !known.has(g));
     if (bad) throw new HttpError(400, `unknown access group ${bad}`);
+    // numbers identify one person each
+    if (p.employeeNo || p.userNo) for (const o of this.store.listPeople(tenantId)) {
+      if (o.id === p.id) continue;
+      if (p.employeeNo && o.employeeNo && o.employeeNo.toLowerCase() === p.employeeNo.toLowerCase()) throw new HttpError(409, `employee number ${p.employeeNo} already belongs to ${o.firstName} ${o.lastName}`.trim());
+      if (p.userNo && o.userNo === p.userNo) throw new HttpError(409, `user number ${p.userNo} already belongs to ${o.firstName} ${o.lastName}`.trim());
+    }
+    if (opts.enforceRequired) {
+      const preview: Person = { ...p }; if (!existing) { const s = getPeopleSettings(this.store, tenantId); if (s.employeeNo.auto && !preview.employeeNo) preview.employeeNo = 'auto'; for (const [k, v] of Object.entries(s.defaults)) if (!(preview as any)[k]) (preview as any)[k] = v; }
+      const missing = missingRequired(this.store, tenantId, preview);
+      if (missing.length) throw new HttpError(400, `These are required and still empty: ${missing.join(', ')}`);
+    }
+    if (!existing) applyNewPersonSettings(this.store, tenantId, p);
     if (!existing || existing.expiresAt !== p.expiresAt) delete p.expiryHandled; // a new expiry date needs a new sweep
     this.store.savePerson(p);
     this.store.audit(tenantId, actor, existing ? 'person.update' : 'person.create', { id: p.id, status: p.status });
@@ -313,7 +331,7 @@ export class AccessService {
   }
 
   private pinInUse(tenantId: string, value: string, exceptPersonId?: string): boolean {
-    return this.store.listPeople(tenantId).some(p => p.id !== exceptPersonId && this.store.credentialsOf(tenantId, p.id).some(c => c.type === 'pin' && c.value === value && !c.revokedAt));
+    return this.store.liveCredentials(tenantId, 'pin').some(c => c.value === value && c.personId !== exceptPersonId);
   }
   /**
    * Give a person a new random 6-digit PIN, replacing any they had. The PIN is returned once so it can be handed over;
@@ -340,8 +358,8 @@ export class AccessService {
   /** Who currently holds this card number (live credentials only). */
   cardHolder(tenantId: string, value: string): Person | undefined {
     const now = new Date().toISOString();
-    return this.store.listPeople(tenantId).find(p => this.store.credentialsOf(tenantId, p.id)
-      .some(c => c.type === 'card' && c.value === value && !c.revokedAt && (!c.validTo || c.validTo >= now)));
+    const hit = this.store.liveCredentials(tenantId, 'card').find(c => c.value === value && (!c.validTo || c.validTo >= now));
+    return hit ? this.store.getPerson(tenantId, hit.personId) : undefined;
   }
 
   // ---- terminal clocks
@@ -524,9 +542,12 @@ export class AccessService {
   }
 
   /** Credential values (card numbers, templates) are never returned by the API. */
-  listPeople(tenantId: string) {
+  listPeople(tenantId: string, opts: { maskSensitive?: boolean } = {}) {
+    const tail = (v?: string) => v ? '•••• ' + v.slice(-4) : undefined;
     return this.store.listPeople(tenantId).map(({ idHash: _h, ...p }) => ({
       ...p,
+      // viewers see that these exist, not what they are
+      ...(opts.maskSensitive ? { idNumber: tail(p.idNumber), passportNumber: tail(p.passportNumber), dateOfBirth: p.dateOfBirth ? '••••' : undefined, address: p.address ? '••••' : undefined, payRate: undefined } : {}),
       credentials: this.store.credentialsOf(tenantId, p.id).map(c => ({ id: c.id, type: c.type, revokedAt: c.revokedAt })),
     }));
   }

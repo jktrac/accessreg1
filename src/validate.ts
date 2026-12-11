@@ -14,6 +14,23 @@ export function personFields(body: any): Record<string, unknown> {
     if (required && !out[k]) throw new HttpError(400, `${k} cannot be empty`);
   };
   text('firstName', 80, true); text('employeeNo', 40); text('email', 120); text('phone', 40); text('company', 120); text('shiftId', 64);
+  text('title', 20); text('knownAs', 80); text('idNumber', 40); text('passportNumber', 40); text('nationality', 60); text('address', 300); text('notes', 1000);
+  text('branch', 80); text('department', 80); text('costCentre', 40); text('position', 80); text('occupation', 80); text('mealCode', 20);
+  if (body.userNo !== undefined) { if (body.userNo === null || body.userNo === '') out.userNo = undefined; else if (!/^\d{1,10}$/.test(String(body.userNo))) throw new HttpError(400, 'userNo must be up to 10 digits'); else out.userNo = String(body.userNo); }
+  if (body.gender !== undefined) { if (body.gender === null || body.gender === '') out.gender = undefined; else if (!['M', 'F', 'Other'].includes(body.gender)) throw new HttpError(400, 'gender must be M, F or Other'); else out.gender = body.gender; }
+  if (body.dateOfBirth !== undefined) {
+    if (body.dateOfBirth === null || body.dateOfBirth === '') out.dateOfBirth = undefined;
+    else {
+      const d = String(body.dateOfBirth), t = Date.parse(d + 'T00:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== d || t > Date.now() || d < '1900-01-01') throw new HttpError(400, 'dateOfBirth must be a real past date, YYYY-MM-DD');
+      out.dateOfBirth = d;
+    }
+  }
+  if (body.skills !== undefined) {
+    if (!Array.isArray(body.skills) || body.skills.length > 30 || !body.skills.every((x: unknown) => typeof x === 'string' && x.trim() && x.length <= 40)) throw new HttpError(400, 'skills must be a list of up to 30 short names');
+    out.skills = [...new Set(body.skills.map((x: string) => x.trim()))];
+  }
+  if (body.payRate !== undefined) { if (body.payRate === null || body.payRate === '') out.payRate = undefined; else if (typeof body.payRate !== 'number' || !(body.payRate >= 0 && body.payRate <= 1_000_000)) throw new HttpError(400, 'payRate must be a number from 0 to 1,000,000'); else out.payRate = Math.round(body.payRate * 100) / 100; }
   if (body.lastName !== undefined) { if (typeof body.lastName !== 'string' || body.lastName.length > 80) throw new HttpError(400, 'lastName must be text of at most 80 characters'); out.lastName = body.lastName.trim(); }
   if (out.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(out.email))) throw new HttpError(400, 'email does not look like an email address');
   const pick = (k: string, allowed: string[]) => { if (body[k] === undefined) return; if (!allowed.includes(body[k])) throw new HttpError(400, `${k} must be one of: ${allowed.join(', ')}`); out[k] = body[k]; };

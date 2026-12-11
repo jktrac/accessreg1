@@ -83,6 +83,17 @@ Devices > Edit (admins) changes a terminal's name, address, port, password, area
 
 `npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
 
+## People details, numbering and required fields
+
+Each person can now carry the full masterfile: title, known-as name, ID number, passport number, nationality, gender, date of birth, address, branch, department, cost centre, position, occupation, skills, notes, pay rate and meal code. "Add with full details" and "Edit" on the People screen show them all; the CSV import recognises them too.
+
+- ID number, passport number, date of birth and address are encrypted in the database. Viewers see only the last four characters or a mask; operators and admins see them in full.
+- **User numbers**: every new person gets the next number in the range for their type (by default employees from 0001, contractors from 7001, visitors from 9001). Numbers are unique and never reused, and one can be typed in instead.
+- **Employee numbers** are unique, and can be assigned automatically with a prefix.
+- The **Settings** screen (admins) sets the number ranges, automatic employee numbers, which fields are required for employees, default values for new employees, and a default end date per type.
+- Required fields are insisted on when a person is added or their details are edited, on screen and in imports. Changing only status, groups or the T&A link is still allowed for older records that lack them.
+- Reports has "People details (masterfile)" for admins, with CSV export. It contains ID numbers, and every export is written to the audit log.
+
 ## Importing people from a spreadsheet
 
 People > "Import from CSV" (admins). Save the spreadsheet as CSV with a heading row; comma, semicolon or tab separated all work. Headings recognised (several spellings each): Employee no, First name, Last name (or Full name), Email, Phone, Company, Card, Groups (several separated by `;`), Status, Expires (YYYY-MM-DD or DD/MM/YYYY). Other columns are ignored and listed.
