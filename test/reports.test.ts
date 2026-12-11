@@ -130,3 +130,28 @@ test('API: reports need a sign-in, are tenant-scoped, CSV export works and is au
   assert.equal((await get('tokT', '/api/reports/transactions?from=bad')).status, 400);
   server.close();
 });
+
+test('dashboard: one call gives on-site counts, areas, movement, refusals and system health, per tenant', async t => {
+  const { Store } = await import('../src/store.ts'); const { AccessService } = await import('../src/service.ts'); const { ReportService } = await import('../src/reports.ts');
+  const { createApi } = await import('../src/api/server.ts'); const { SimulatorDriver } = await import('../src/drivers/simulator.ts');
+  const store = new Store(), svc = new AccessService(store, { async driverFor(d: any) { const s = new SimulatorDriver(); await s.connect(d); return s; } } as any, [1]);
+  const server = createApi(svc, { tokens: { a: 'ta', b: 'tb' }, reports: new ReportService(store) }); await new Promise<void>(r => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const base = `http://127.0.0.1:${(server.address() as any).port}`, get = async (tok: string) => (await fetch(base + '/api/dashboard', { headers: { authorization: 'Bearer ' + tok } })).json() as Promise<any>;
+  svc.addDevice('ta', { id: 'in', name: 'Gate in', vendor: 'simulator', host: 'h', direction: 'in', areaId: 'yard' }); svc.addDevice('ta', { id: 'out', name: 'Gate out', vendor: 'simulator', host: 'h', direction: 'out', areaId: 'yard' });
+  const emp = svc.savePerson('ta', { firstName: 'Ann', lastName: 'A' }), con = svc.savePerson('ta', { firstName: 'Con', lastName: 'C', kind: 'contractor', company: 'KoolAir' }), gone = svc.savePerson('ta', { firstName: 'Left', lastName: 'L' }), old = svc.savePerson('ta', { firstName: 'Stale', lastName: 'S' });
+  const now = Date.now(); let n = 0;
+  const ev = (userId: string | undefined, dev: string, minsAgo: number, type = 'access_granted', extra: any = {}) => svc.ingestEvent('ta', { deviceId: dev, deviceEventId: String(++n), time: new Date(now - minsAgo * 60_000).toISOString(), type: type as any, userId, ...extra });
+  ev(emp.id, 'in', 120); ev(con.id, 'in', 60); ev(gone.id, 'in', 200); ev(gone.id, 'out', 30); ev(old.id, 'in', 20 * 60);
+  ev(undefined, 'in', 5, 'access_denied', { credentialType: 'card', reason: 'unknown card', cardNumber: '3207779226' });
+  const d = await get('a');
+  assert.deepEqual(d.onSite, { total: 2, employee: 1, contractor: 1, visitor: 0, stale: 1 });
+  assert.deepEqual(d.areas, [{ area: 'yard', employee: 1, contractor: 1, visitor: 0, total: 2 }]);
+  assert.deepEqual(d.people.map((p: any) => [p.name, p.stale]).sort(), [['Ann A', false], ['Con C', false], ['Stale S', true]]);
+  assert.deepEqual(d.movements.map((m: any) => [m.person, m.direction, m.device]).slice(0, 2), [['Left L', 'out', 'Gate out'], ['Con C', 'in', 'Gate in']]);
+  assert.deepEqual([d.refusals.length, d.refusals[0].reason, d.last24.denied, d.last24.granted], [1, 'unknown card (card ending 9226)', 1, 5]);
+  assert.equal(JSON.stringify(d).includes('3207779226'), false, 'no full card number on the dashboard');
+  assert.deepEqual([d.devices.total, d.devices.online, d.devices.offline, d.sync.notAccepted], [2, 2, 0, 0]);
+  const other = await get('b');
+  assert.deepEqual([other.onSite.total, other.people.length, other.movements.length, other.devices.total], [0, 0, 0, 0], 'another tenant sees nothing of this');
+});

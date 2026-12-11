@@ -27,6 +27,12 @@
   .pwwrap { position:relative; display:inline-flex; align-items:center; } .pwwrap > input { padding-right:38px; width:100%; }
   .pwwrap > .eye { position:absolute; right:4px; border:0; background:transparent; padding:4px 6px; min-height:0; line-height:0; color:var(--mute); cursor:pointer; border-radius:4px; }
   .pwwrap > .eye:hover, .pwwrap > .eye[aria-pressed="true"] { color:var(--accent); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:16px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; }
+  .tile .n { font-size:28px; font-weight:650; line-height:1.1; font-variant-numeric:tabular-nums; } .tile .l { font-size:12.5px; color:var(--mute); margin-top:4px; }
+  .tile.warn { border-color:var(--bad); } .tile.warn .n { color:var(--bad); }
+  .tile button { margin-top:8px; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; align-items:start; } .cols > * { min-width:0; } .cols .card { margin-bottom:16px; overflow-x:auto; }
   .issues { margin:6px 0 0; padding:0; list-style:none; font-size:12.5px; width:300px; max-width:100%; white-space:normal; } .issues li { color:var(--bad); margin-top:3px; }
   .acts { display:flex; flex-wrap:wrap; gap:6px; }
   #login { max-width:380px; margin:12vh auto; }
@@ -49,7 +55,8 @@
   <main id="view"></main>
 </div>
 <script>
-let token = '', role = 'viewer', tab = 'devices', timer;
+let token = '', role = 'viewer', tab = 'dashboard', timer;
+let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
 const $ = id => document.getElementById(id);
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -84,6 +91,42 @@ let scanStop; // stops waiting for a card swipe
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
 const views = {
+  async dashboard() {
+    const d = await api('GET', 'dashboard');
+    const go = t => () => { tab = t; render(); };
+    const tile = (n, label, opts = {}) => h('div', { class: 'tile' + (opts.warn ? ' warn' : '') }, h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, label), opts.to ? h('button', { onclick: go(opts.to) }, opts.link) : '');
+    const dev = d.devices, devWarn = dev.offline + dev.attention > 0;
+    const tiles = h('div', { class: 'tiles', id: 'dash-tiles' },
+      tile(d.onSite.total, 'On site now'), tile(d.onSite.employee, 'Employees'), tile(d.onSite.contractor, 'Contractors'), tile(d.onSite.visitor, 'Visitors'),
+      tile(`${dev.online}/${dev.total}`, devWarn ? `Terminals healthy (${dev.offline} offline, ${dev.attention} need attention)` : 'Terminals healthy', { warn: devWarn, to: 'devices', link: 'Open Devices' }),
+      tile(d.sync.pending, d.sync.notAccepted ? `Changes waiting (${d.sync.notAccepted} not accepted)` : 'Changes waiting for terminals', { warn: d.sync.notAccepted > 0, to: 'sync', link: 'Open Sync' }),
+      tile(d.visitors.expectedToday, d.visitors.overstay ? `Visitors expected (${d.visitors.overstay} overstaying)` : 'Visitors still expected today', { warn: d.visitors.overstay > 0 }),
+      tile(d.last24.denied, `Refusals in 24 hours (${d.last24.granted} granted)`));
+    // who is on site, with filters that survive the refresh
+    const areas = [...new Set(d.people.map(p => p.area || ''))].sort();
+    if (dashArea && !areas.includes(dashArea)) dashArea = '';
+    const fa = h('select', { id: 'dash-area', 'aria-label': 'Filter by area' }, [h('option', { value: '' }, 'All areas'), ...areas.filter(Boolean).map(a => h('option', { value: a }, a)), ...(areas.includes('') && areas.length > 1 ? [h('option', { value: '(none)' }, 'No area')] : [])]); fa.value = dashArea;
+    const fk = h('select', { id: 'dash-kind', 'aria-label': 'Filter by type' }, [['', 'Everyone'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']].map(([v, t]) => h('option', { value: v }, t))); fk.value = dashKind;
+    const who = h('div', { id: 'dash-who' }), cnt = h('span', { class: 'mute', id: 'dash-count' });
+    const draw = () => {
+      const list = d.people.filter(p => (!dashKind || p.kind === dashKind) && (!dashArea || (dashArea === '(none)' ? !p.area : p.area === dashArea)));
+      cnt.textContent = `${list.length} shown`;
+      who.replaceChildren(list.length ? table(['Name', 'Type', 'Company', 'Area', 'In since'], list.map(p => [p.name, p.kind, p.company || '', p.area || '', h('span', { class: p.stale ? 'bad' : '', title: p.stale ? 'In for more than 16 hours: probably left without clocking out' : '' }, fmt(p.since) + (p.stale ? ' (check)' : ''))]))
+        : h('p', { class: 'mute' }, d.people.length ? 'Nobody matches these filters.' : 'Nobody is recorded as on site. People appear here when they pass an entry reader.'));
+    };
+    fa.onchange = () => { dashArea = fa.value; draw(); fa.blur(); }; fk.onchange = () => { dashKind = fk.value; draw(); fk.blur(); }; // blur so the automatic refresh carries on
+    draw();
+    const dir = e => h('span', { class: 'pill ' + (e.direction === 'in' ? 'ok' : 'mute') }, e.direction === 'in' ? 'IN' : 'OUT');
+    const left = h('div', {},
+      h('div', { class: 'card' }, h('h3', {}, 'Who is on site'), h('div', { class: 'row' }, fa, fk, cnt), who,
+        d.onSite.stale ? h('p', { class: 'mute', style: 'margin-top:10px' }, `${d.onSite.stale} marked "check" are not counted above: they have been in for over 16 hours.`) : ''),
+      h('div', { class: 'card' }, h('h3', {}, 'Head count by area'), d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], d.areas.map(a => [a.area, String(a.employee), String(a.contractor), String(a.visitor), h('strong', {}, String(a.total))])) : h('p', { class: 'mute' }, 'No one on site.')));
+    const right = h('div', {},
+      h('div', { class: 'card' }, h('h3', {}, 'In / out board'), d.movements.length ? table(['', 'Time', 'Person', 'Reader'], d.movements.map(e => [dir(e), fmt(e.time), e.person, e.device])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Entry and exit readers need a direction set (Devices, Edit).')),
+      h('div', { class: 'card' }, h('h3', {}, 'Recent refusals'), d.refusals.length ? table(['Time', 'Reader', 'Person', 'Why'], d.refusals.map(e => [fmt(e.time), e.device, e.person || 'unknown', h('span', { class: 'bad', style: 'white-space:normal' }, e.reason || 'refused')])) : h('p', { class: 'mute' }, 'None in the last 24 hours.')),
+      dev.problems.length ? h('div', { class: 'card' }, h('h3', {}, 'Terminals needing attention'), table(['Terminal', 'State', 'Problem'], dev.problems.map(x => [x.name, h('span', { class: 'pill bad' }, x.online ? 'online' : 'offline'), h('ul', { class: 'issues', style: 'margin:0' }, x.issues.map(t => h('li', {}, t)))]))) : '');
+    return [tiles, h('div', { class: 'cols' }, left, right), h('p', { class: 'mute', id: 'dash-at' }, `Updated ${fmt(d.at)}. Refreshes every few seconds.`)];
+  },
   async devices() {
     const list = await api('GET', 'devices');
     const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'Direction: not set'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both (single reader)']].map(([v, t]) => h('option', { value: v }, t)));
@@ -698,9 +741,9 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    $('login').hidden = true; $('app').hidden = false; tab = 'devices'; render();
+    $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     api('GET', 'me').then(m => { $('ver').textContent = m.version ? 'v' + m.version : ''; }).catch(() => {});
-    timer = setInterval(() => { if (['events', 'devices'].includes(tab) && !holdRefresh && !document.activeElement?.matches('input,select')) render(); }, 4000);
+    timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };

@@ -252,6 +252,32 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }
+      if (a === 'dashboard' && !b && m === 'GET' && opts.reports) {
+        // One call for the first screen: who is on site, where, recent movement, and whether the system is healthy.
+        const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now), fresh = here.filter(x => !x.stale);
+        const count = (k: string) => fresh.filter(x => x.kind === k).length;
+        const devices = await svc.deviceStatuses(tenant), dn = new Map(svc.store.listDevices(tenant).map(d => [d.id, d.name]));
+        const pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
+        const dayStart = new Date(now - 86_400_000).toISOString(), last24 = svc.store.eventsBetween(tenant, dayStart, new Date(now + 60_000).toISOString());
+        const show = (e: any) => ({ time: e.time, device: dn.get(e.deviceId) ?? e.deviceId, area: e.areaId ?? '', person: e.userId ? pn.get(e.userId) ?? '(removed person)' : '', direction: e.direction ?? '', type: e.type,
+          reason: (e.reason ?? '') + (e.cardNumber ? ` (card ending ${e.cardNumber.slice(-4)})` : '') });
+        const recent = last24.slice().sort((x, y) => x.time < y.time ? 1 : -1);
+        const visits = opts.visits ? (opts.visits.list(tenant) as any[]) : [];
+        const today = new Date(now).toISOString().slice(0, 10);
+        return send(200, {
+          at: new Date(now).toISOString(),
+          onSite: { total: fresh.length, employee: count('employee'), contractor: count('contractor'), visitor: count('visitor'), stale: here.length - fresh.length },
+          areas: rp.headcount(tenant, now),
+          people: here.slice(0, 1000).map(({ personId: _p, ...x }) => x),
+          movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 14).map(show),
+          refusals: recent.filter(e => e.type === 'access_denied').slice(0, 8).map(show),
+          last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length },
+          devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online).length,
+            problems: devices.filter(d => !d.online || (d.issues ?? []).length).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
+          sync: { pending: svc.store.pending(tenant), notAccepted: svc.store.failing(tenant, 1000).length },
+          visitors: { expectedToday: visits.filter(v => v.status === 'invited' && String(v.expectedFrom).slice(0, 10) <= today && String(v.expectedTo).slice(0, 10) >= today).length, checkedIn: visits.filter(v => v.status === 'checked_in').length, overstay: visits.filter(v => v.overstay && v.status === 'checked_in').length },
+        });
+      }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
         const rp = opts.reports, q = (k: string) => url.searchParams.get(k) ?? undefined, days = Math.min(Math.max(Number(q('days') ?? 30), 1), 365);
         let rows: any[], cols: readonly (readonly [string, string])[], truncated = false;

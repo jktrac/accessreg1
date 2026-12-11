@@ -83,6 +83,17 @@ Devices > Edit (admins) changes a terminal's name, address, port, password, area
 
 `npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
 
+## Dashboard
+
+The first screen after sign-in. It refreshes every few seconds and shows:
+
+- how many people are on site now, split into employees, contractors and visitors;
+- who is on site, filtered by area and type, and a head count per area;
+- an in/out board of the latest entries and exits, and recent refusals with the reason;
+- terminal health (with each problem in plain words), changes waiting for terminals, visitors still expected today, and refusals in the last 24 hours.
+
+"On site" comes from entry and exit readers, so each reader needs its direction set (Devices > Edit). Anyone in for more than 16 hours is marked "check" and left out of the counts, because they have probably left without clocking out.
+
 ## People details, numbering and required fields
 
 Each person can now carry the full masterfile: title, known-as name, ID number, passport number, nationality, gender, date of birth, address, branch, department, cost centre, position, occupation, skills, notes, pay rate and meal code. "Add with full details" and "Edit" on the People screen show them all; the CSV import recognises them too.
