@@ -102,7 +102,7 @@ const views = {
           err.textContent = '';
           try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value }); close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
-        ...(d.canSetClock ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
+        ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),
           h('div', { class: 'row' }, tz, h('button', { id: 'de-clock', onclick: async () => { clk.textContent = ''; clk.className = 'mute';
             try { const o = await api('POST', `devices/${d.id}/clock`, { timeZone: tz.value.trim() }); clk.textContent = `Clock set to ${o.timeZone} (UTC${o.offsetMinutes >= 0 ? '+' : '-'}${Math.abs(o.offsetMinutes) / 60}). Check the time on the terminal\u2019s screen.`; }
