@@ -196,6 +196,7 @@ export class UfaceDriver implements DeviceDriver {
       deviceId: '', deviceEventId: String(r.id ?? `${t}-${pid}`), time: new Date(t).toISOString(),
       type: granted ? 'access_granted' : 'access_denied',
       userId: stranger ? undefined : fromDeviceId(pid), credentialType: cred,
+      cardNumber: stranger && card ? card : undefined,
       reason: granted ? undefined : stranger ? (cred === 'card' ? 'unknown card' : 'not recognised') : `refused by terminal (code ${type || '?'})`,
     };
   }

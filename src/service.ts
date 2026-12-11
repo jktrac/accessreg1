@@ -61,11 +61,12 @@ export class AccessService {
    * terminals without a live feed, and it also fills the gap after a terminal or the network was down.
    * A cursor per device remembers how far we got; records are de-duplicated on ingest, so overlap is harmless.
    */
-  async pollLogs(tenantId?: string, now = Date.now()): Promise<number> {
+  async pollLogs(tenantId?: string, now = Date.now(), onlyDeviceId?: string): Promise<number> {
     if (this.pollingLogs) return 0;
     this.pollingLogs = true; let added = 0;
     try {
       for (const t of tenantId ? [tenantId] : this.store.tenants()) for (const d of this.store.listDevices(t)) {
+        if (onlyDeviceId && d.id !== onlyDeviceId) continue;
         try {
           const drv = await this.host.driverFor(d);
           if (!drv.capabilities().logPull || !drv.pullLogs) continue;
@@ -240,6 +241,38 @@ export class AccessService {
     const now = new Date().toISOString();
     return this.store.listPeople(tenantId).find(p => this.store.credentialsOf(tenantId, p.id)
       .some(c => c.type === 'card' && c.value === value && !c.revokedAt && (!c.validTo || c.validTo >= now)));
+  }
+
+  // ---- adding a card by swiping it at a terminal
+  /**
+   * Cards presented at one terminal since a marker (see Store.eventCursor). Fetches the terminal's log first, so a swipe shows
+   * within a second or two instead of waiting for the background poll. Full card numbers never leave the server.
+   */
+  async cardScans(tenantId: string, deviceId: string, after: number) {
+    this.device(tenantId, deviceId);
+    await this.pollLogs(tenantId, Date.now(), deviceId);
+    const err = this.logErrors.get(`${tenantId}/${deviceId}`);
+    const name = (p?: Person) => p ? `${p.firstName} ${p.lastName}`.trim() : '';
+    const scans = this.store.eventsAfter(tenantId, deviceId, after).filter(e => e.credentialType === 'card').map(e => {
+      const holder = e.userId ? this.store.getPerson(tenantId, e.userId) : e.cardNumber ? this.cardHolder(tenantId, e.cardNumber) : undefined;
+      return { deviceEventId: e.deviceEventId, time: e.time, cardEnding: e.cardNumber ? e.cardNumber.slice(-4) : '', holder: name(holder), holderId: holder?.id ?? '', assignable: !holder && !!e.cardNumber };
+    }).filter(x => x.assignable || x.holder);
+    return { cursor: this.store.eventCursor(tenantId), scans, error: err };
+  }
+
+  /** Give a person the card that was swiped in a recorded "unknown card" event. It replaces any card they had. */
+  assignScannedCard(tenantId: string, personId: string, deviceId: string, deviceEventId: string, actor = 'system') {
+    const person = this.store.getPerson(tenantId, personId);
+    if (!person) throw new HttpError(404, 'person not found');
+    const e = this.store.getEvent(tenantId, deviceId, deviceEventId);
+    if (!e) throw new HttpError(404, 'that swipe was not found');
+    if (!e.cardNumber) throw new HttpError(410, 'the card number from that swipe is no longer kept (it was assigned already, or the swipe is more than 7 days old). Swipe the card again.');
+    const card = e.cardNumber, old = this.store.credentialsOf(tenantId, personId).filter(c => c.type === 'card' && !c.revokedAt);
+    this.addCredential(tenantId, personId, { type: 'card', value: card }, actor); // refuses a card that belongs to someone else
+    for (const c of old) this.revokeCredential(tenantId, personId, c.id, actor);
+    this.store.scrubCardNumbers(tenantId, { card });
+    this.store.audit(tenantId, actor, 'credential.assign_from_swipe', { personId, deviceId, cardEnding: card.slice(-4), replaced: old.length });
+    return { cardEnding: card.slice(-4), replaced: old.length };
   }
 
   // ---- clean-up check: compare what a terminal holds with what we think it should hold

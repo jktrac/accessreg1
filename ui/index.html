@@ -73,6 +73,7 @@ function drawJpeg(source, w, hgt) {
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
 let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
+let scanStop; // stops waiting for a card swipe
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
 const views = {
@@ -183,12 +184,46 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       const err = h('p', { class: 'bad', id: 'ed-error' });
-      const close = () => { ed.hidden = true; ed.replaceChildren(); };
+      const close = () => { scanStop?.(); ed.hidden = true; ed.replaceChildren(); };
+      // Read the card by swiping it at a terminal, so nobody has to type its number.
+      const term = h('select', { id: 'ed-term', title: 'Terminal to swipe the card at' }, [h('option', { value: '' }, 'Loading terminals…')]);
+      api('GET', 'devices/areas').then(async ids => { let names = {}; try { names = Object.fromEntries((await api('GET', 'devices')).map(d => [d.id, d.name])); } catch {} term.replaceChildren(...(ids.length ? ids.map(d => h('option', { value: d.id }, names[d.id] || d.id)) : [h('option', { value: '' }, 'No terminals yet')])); }).catch(() => {});
+      const scanMsg = h('span', { id: 'ed-scanmsg', class: 'mute' }), scanAct = h('span', {});
+      const say = (t, bad) => { scanMsg.textContent = t; scanMsg.className = bad ? 'bad' : 'mute'; };
+      const scan = async () => {
+        scanStop?.(); scanAct.replaceChildren();
+        if (!term.value) return say('Choose a terminal first.', true);
+        let live = true; scanStop = () => { live = false; scanStop = undefined; };
+        const dev = term.value, at = term.selectedOptions[0].textContent;
+        say('Getting ready…');
+        let cur; try { cur = (await api('GET', `devices/${dev}/scans`)).cursor; } catch (e) { scanStop?.(); return say('Could not start: ' + e.message, true); }
+        const until = Date.now() + 60000;
+        say(`Present the card at ${at} now. Waiting up to 60 seconds…`);
+        scanAct.replaceChildren(h('button', { onclick: () => { scanStop?.(); scanAct.replaceChildren(); say('Stopped.'); } }, 'Stop'));
+        while (live && Date.now() < until) {
+          await new Promise(r => setTimeout(r, 1500)); if (!live) return;
+          let r; try { r = await api('GET', `devices/${dev}/scans?after=${cur}`); } catch (e) { scanStop?.(); scanAct.replaceChildren(); return say('Stopped: ' + e.message, true); }
+          if (!live) return;
+          if (r.error) { scanStop?.(); scanAct.replaceChildren(); return say('The terminal could not be read: ' + r.error, true); }
+          cur = r.cursor;
+          const hit = r.scans[r.scans.length - 1];
+          if (!hit) continue;
+          if (!hit.assignable) { say(hit.holderId === p.id ? `${p.firstName} already has that card. Present a different card, or press Stop.` : `That card already belongs to ${hit.holder}. Present a different card, or press Stop.`, true); continue; }
+          scanStop?.(); say(`Card ending ${hit.cardEnding} was read at ${at}.`);
+          scanAct.replaceChildren(h('button', { class: 'primary', id: 'ed-usecard', onclick: async () => {
+            try { const o = await api('POST', `people/${p.id}/credentials`, { type: 'card', fromSwipe: { deviceId: dev, deviceEventId: hit.deviceEventId } });
+              await render(); $('photoNote').textContent = `Card ending ${o.cardEnding} now belongs to ${p.firstName} ${p.lastName}` + (o.replaced ? ', replacing the previous card.' : '.'); }
+            catch (e) { say('Not assigned: ' + e.message, true); } } }, cards.length ? 'Replace card with this one' : 'Use this card'), ' ', h('button', { onclick: scan }, 'Scan again'));
+          return;
+        }
+        if (live) { scanStop?.(); scanAct.replaceChildren(); say('No card was presented. Press Scan card to try again.'); }
+      };
       ed.replaceChildren(h('h3', {}, `Edit ${p.firstName} ${p.lastName}`),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('First name', fn), fld('Last name', ln), fld('Employee no.', no), fld('Status', st)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Email', em), fld('Phone', ph), fld('Company', co), fld('Access ends on (optional)', ex)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
           cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
+        h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'Or swipe the card:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), scanAct, scanMsg),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
@@ -217,8 +252,24 @@ const views = {
   async events() {
     const [list, people] = await Promise.all([api('GET', 'events?limit=100'), api('GET', 'people')]);
     const names = Object.fromEntries(people.map(p => [p.id, `${p.firstName} ${p.lastName}`]));
-    return [h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason'], list.map(e => [
-      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace('_', ' ')), names[e.userId] || e.userId || '', e.reason || ''])))];
+    const asg = h('div', { class: 'card', hidden: '', id: 'asg' });
+    const assign = e => {
+      holdRefresh = true;
+      const who = h('select', { id: 'asg-person' }, [h('option', { value: '' }, 'Choose a person…'), ...people.slice().sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`)).map(p => h('option', { value: p.id }, `${p.firstName} ${p.lastName}` + (p.employeeNo ? ` (${p.employeeNo})` : '')))]);
+      const err = h('p', { class: 'bad', id: 'asg-error' }), close = () => { asg.hidden = true; asg.replaceChildren(); holdRefresh = false; };
+      asg.replaceChildren(h('h3', {}, `Assign the card ending ${e.cardEnding}`),
+        h('p', { class: 'mute' }, `Swiped at ${e.deviceId} on ${fmt(e.time)} and not recognised. Make sure this is the card you mean before giving it to someone. It replaces any card that person has now.`),
+        h('div', { class: 'row' }, who, h('button', { class: 'primary', id: 'asg-save', onclick: async () => {
+          err.textContent = ''; if (!who.value) { err.textContent = 'Choose a person first.'; return; }
+          try { await api('POST', `people/${who.value}/credentials`, { type: 'card', fromSwipe: { deviceId: e.deviceId, deviceEventId: e.deviceEventId } }); close(); render(); }
+          catch (x) { err.textContent = 'Not assigned: ' + x.message; } } }, 'Assign card'), h('button', { onclick: close }, 'Cancel')), err);
+      asg.hidden = false; asg.scrollIntoView({ block: 'nearest' });
+    };
+    const canAssign = role === 'admin' || role === 'operator';
+    return [asg, h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason', ''], list.map(e => [
+      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace('_', ' ')), names[e.userId] || e.userId || '',
+      (e.reason || '') + (e.cardEnding ? ` (card ending ${e.cardEnding}${e.cardHolder ? ', assigned to ' + e.cardHolder + ' here' : ''})` : ''),
+      e.assignable && canAssign ? h('button', { onclick: () => assign(e) }, 'Assign card') : ''])))];
   },
   async sync() {
     const s = await api('GET', 'sync/status');
@@ -422,7 +473,7 @@ const views = {
   },
 };
 async function render() {
-  camStop?.(); holdRefresh = false;
+  camStop?.(); scanStop?.(); holdRefresh = false;
   const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : true;
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
   try { $('view').replaceChildren(...await views[tab]()); }

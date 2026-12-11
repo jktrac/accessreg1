@@ -67,6 +67,15 @@ If a terminal's log cannot be read, the Sync screen lists it under "Terminals wh
 
 The terminal password is sent over plain HTTP on the site LAN (that is how the terminal works) and is stored in the database unencrypted for now.
 
+## Adding a card by swiping it
+
+Nobody has to type a card number. There are two ways:
+
+- **Listen at a terminal.** People > Edit > choose a terminal > "Scan card at terminal", then present the card within 60 seconds. The screen shows the last four digits and a "Use this card" button. A card that already belongs to someone is named and not offered.
+- **From the Events log.** A swipe refused as "unknown card" has an "Assign card" button; choose the person.
+
+Either way the card replaces any card the person had, and a card that belongs to someone else is refused. The number of an unknown card is kept on the server only, shown as its last four digits, forgotten as soon as it is assigned, and forgotten after 7 days otherwise. Works on any terminal type that reports the number of an unknown card (uFace does, as seen on a real unit).
+
 ## Checking who is on a terminal
 
 On the Devices screen, "Check users" reads a terminal and shows two lists. Nothing changes until an admin chooses an action.

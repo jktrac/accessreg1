@@ -166,6 +166,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const { options: _o, ...dev } = svc.addDevice(tenant, body, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }
+      if (a === 'devices' && b && c === 'scans' && m === 'GET') {
+        need('operator');
+        const after = url.searchParams.get('after');
+        if (after === null) { svc.store.listDevices(tenant).some(x => x.id === b) || (() => { throw new HttpError(404, 'device not found'); })(); await svc.pollLogs(tenant, Date.now(), b); return send(200, { cursor: svc.store.eventCursor(tenant), scans: [] }); }
+        if (!/^\d+$/.test(after)) throw new HttpError(400, 'after must be a number');
+        return send(200, await svc.cardScans(tenant, b, Number(after)));
+      }
       if (a === 'devices' && b && c === 'users' && m === 'GET') return send(200, await svc.checkDevice(tenant, b));
       if (a === 'devices' && b && c === 'users' && m === 'POST') {
         need('admin'); // removing or importing users on a terminal is an admin decision
@@ -185,6 +192,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'people' && b && !c && m === 'DELETE') { svc.deletePerson(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {
+        if (body.type === 'card' && body.fromSwipe) { // the card is taken from a recorded swipe, so its number is never typed or shown
+          const f = body.fromSwipe;
+          if (!f || typeof f.deviceId !== 'string' || typeof f.deviceEventId !== 'string') throw new HttpError(400, 'fromSwipe needs deviceId and deviceEventId');
+          return send(201, svc.assignScannedCard(tenant, b, f.deviceId, f.deviceEventId, actor));
+        }
         const types = ['card', 'pin', 'fingerprint', 'face', 'iris', 'mobile'];
         if (!types.includes(body.type) || typeof body.value !== 'string' || !body.value) throw new HttpError(400, 'type and value required');
         if (body.type === 'face') { // a face credential is a registration photo: base64 JPEG, small enough for a terminal
@@ -286,7 +298,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return { pending: svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).map(label),
           logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/')).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
       })());
-      if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)));
+      if (a === 'events' && m === 'GET') return send(200, svc.store.events(tenant, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)).map(({ cardNumber, ...e }) => {
+        // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
+        if (!cardNumber) return e;
+        const holder = svc.cardHolder(tenant, cardNumber);
+        return { ...e, cardEnding: cardNumber.slice(-4), assignable: !holder, cardHolder: holder ? `${holder.firstName} ${holder.lastName}`.trim() : undefined };
+      }));
       if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }
 
       if (opts.extra) { const r = await opts.extra(req, url, tenant, body); if (r !== undefined) return send(200, r); }

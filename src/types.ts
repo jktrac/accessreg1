@@ -110,6 +110,11 @@ export interface AccessEvent {
   userId?: string;
   credentialType?: CredentialType;
   reason?: string;
+  /**
+   * The number of a card that matched nobody, kept so an admin can assign that card to a person by swiping it.
+   * Never sent to the screen (only its last four digits), removed once assigned, and removed anyway after 7 days.
+   */
+  cardNumber?: string;
   raw?: unknown;
 }
 

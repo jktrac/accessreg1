@@ -81,7 +81,7 @@ if (demo) {
   svc.addCredential(t, p.id, { type: 'card', value: '0004521' });
 }
 
-setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
+setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); store.scrubCardNumbers(t, { before: new Date(Date.now() - 7 * 86_400_000).toISOString() }); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
 
 setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)); }, 5000).unref();
 

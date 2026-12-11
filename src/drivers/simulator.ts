@@ -80,6 +80,7 @@ export class SimulatorDriver implements DeviceDriver {
     this.emit({
       type: ok ? 'access_granted' : 'access_denied', userId: u?.userId, credentialType: kind,
       reason: ok ? undefined : !u ? 'unknown card' : !groupOk ? 'outside schedule or group' : 'blocked or expired', time,
+      cardNumber: !u && kind === 'card' ? card : undefined,
     });
   }
 

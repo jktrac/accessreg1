@@ -166,6 +166,28 @@ export class Store {
       .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant }));
     return Number(r.changes) > 0;
   }
+  /** A marker for "events stored up to now". Based on arrival order, so it does not depend on any terminal's clock. */
+  eventCursor(tenant: string): number {
+    return Number((this.db.prepare('select max(rowid) as m from event where tenant=?').get(tenant) as any)?.m ?? 0);
+  }
+  eventsAfter(tenant: string, device: string, cursor: number): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? and device=? and rowid>? order by rowid').all(tenant, device, cursor) as any[]).map(r => JSON.parse(r.json));
+  }
+  getEvent(tenant: string, device: string, deviceEventId: string): AccessEvent | undefined {
+    const r = this.db.prepare('select json from event where tenant=? and device=? and dev_event_id=?').get(tenant, device, deviceEventId) as any;
+    return r ? JSON.parse(r.json) : undefined;
+  }
+  /** Forget stored unknown-card numbers: one particular card (after it is assigned), or all seen before a moment. */
+  scrubCardNumbers(tenant: string, by: { card?: string; before?: string }): number {
+    let n = 0;
+    const rows = this.db.prepare(`select rowid as id, json from event where tenant=? and json like '%"cardNumber"%'` + (by.before ? ' and time<?' : '')).all(...(by.before ? [tenant, by.before] : [tenant])) as any[];
+    for (const r of rows) {
+      const e = JSON.parse(r.json);
+      if (by.card !== undefined && e.cardNumber !== by.card) continue;
+      delete e.cardNumber; this.db.prepare('update event set json=? where rowid=?').run(JSON.stringify(e), r.id); n++;
+    }
+    return n;
+  }
   eventsBetween(tenant: string, from: string, to: string): AccessEvent[] {
     return (this.db.prepare('select json from event where tenant=? and time>=? and time<=? order by time asc').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json));
   }
