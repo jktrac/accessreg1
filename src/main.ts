@@ -54,7 +54,7 @@ if (demo && !store.countAdmins('demo')) {
   await auth.createAdmin('demo', 'admin', pw, 'admin', 'bootstrap');
   console.log(`Demo login -> tenant: demo  username: admin  password: ${pw}`);
 }
-if (!Object.keys(tokens).length && !store.countAdmins(boot?.[0] ?? '') && !demo) {
+if (!Object.keys(tokens).length && !store.countAdmins() && !demo) { // no admin in any tenant and no other way in
   console.error('No way to sign in. Set ACCESSCTL_BOOTSTRAP="tenant:username:password" (or ACCESSCTL_DEMO=1).'); process.exit(1);
 }
 

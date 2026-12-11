@@ -200,8 +200,9 @@ export class Store {
   listAdmins(t: string): any[] {
     return (this.db.prepare('select json from admin where tenant=?').all(t) as any[]).map(r => this.adminOut(r.json));
   }
-  countAdmins(t: string): number {
-    return (this.db.prepare('select count(*) c from admin where tenant=?').get(t) as any).c;
+  /** Admins in one tenant, or in every tenant when none is named. */
+  countAdmins(t?: string): number {
+    return ((t === undefined ? this.db.prepare('select count(*) c from admin').get() : this.db.prepare('select count(*) c from admin where tenant=?').get(t)) as any).c;
   }
   putSession(hash: string, t: string, u: string, expires: number) {
     this.db.prepare('insert into session(hash,tenant,username,expires) values(?,?,?,?)').run(hash, t, u, expires);
