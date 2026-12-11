@@ -829,12 +829,16 @@ const views = {
     return [h('div', { class: 'card' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, a.detail])))];
   },
 };
+let renderSeq = 0, rendering = 0;
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
   const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : true;
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
-  try { $('view').replaceChildren(...await views[tab]()); }
-  catch (e) { if (e.message === 'unauthorised') return signOut(); $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
+  // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
+  const mine = ++renderSeq; rendering++;
+  try { const nodes = await views[tab](); if (mine === renderSeq) $('view').replaceChildren(...nodes); }
+  catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
+  finally { rendering--; }
 }
 function signOut() { token = ''; role = 'viewer'; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
@@ -863,7 +867,7 @@ $('loginForm').onsubmit = async ev => {
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     api('GET', 'me').then(m => { $('ver').textContent = m.version ? 'v' + m.version : ''; }).catch(() => {});
-    timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !document.activeElement?.matches('input,select')) render(); }, 4000);
+    timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };
