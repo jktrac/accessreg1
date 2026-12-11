@@ -170,3 +170,26 @@ test('a face can be enrolled at the terminal; that photo survives syncs until a 
   await assert.rejects(svc.startFaceCapture(T, sus.id, 'gate'), /not active/);
   fake.stop();
 });
+
+test("the terminal's clock and time zone can be set, a wrong zone is flagged, and events are still read correctly afterwards", async () => {
+  const { fake, store, svc } = await setup();
+  const now = Date.now();
+  fake.record(1, { time: now - 60_000 });                              // the terminal is on China time, as the real unit was
+  await svc.pollLogs(T, now);
+  let st = (await svc.deviceStatuses(T))[0] as any;
+  assert.deepEqual([st.clockOffsetMinutes, st.canSetClock], [480, true]);
+  await assert.rejects(svc.setDeviceClock(T, 'gate', 'Mars/Olympus'), /time zone must be a name/);
+  await assert.rejects(svc.setDeviceClock(T, 'gate', '../etc'), /time zone must be a name/);
+  assert.deepEqual(await svc.setDeviceClock(T, 'gate', 'Africa/Johannesburg', 'adm'), { ok: true, timeZone: 'Africa/Johannesburg', offsetMinutes: 120 });
+  assert.equal(fake.timeZone, 'Africa/Johannesburg'); assert.ok(Math.abs(fake.timeSet - Date.now()) < 5000);
+  assert.equal(store.listDevices(T)[0].timeZone, 'Africa/Johannesburg');
+  fake.record(2, { time: Date.now() - 1000, card: '77' });             // records made after the change, in the new zone
+  fake.record(3, { time: Date.now() - 500 });
+  assert.equal(await svc.pollLogs(T, Date.now()), 2, 'nothing is missed across the zone change');
+  st = (await svc.deviceStatuses(T))[0] as any;
+  assert.deepEqual([st.clockOffsetMinutes, st.clockWrong, st.timeZone], [120, false, 'Africa/Johannesburg']);
+  fake.clockOffset = 480; fake.timeSet = 0;                              // someone resets the terminal: the periodic sync puts it right
+  assert.equal(await svc.syncClocks(T), 1); assert.equal(fake.clockOffset, 120); assert.ok(fake.timeSet > 0);
+  assert.ok(JSON.stringify(store.auditLog(T)).includes('device.clock_set'));
+  fake.stop();
+});

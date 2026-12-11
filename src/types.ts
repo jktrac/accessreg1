@@ -64,6 +64,8 @@ export interface Device {
   areaId?: string;
   /** Which way this reader faces. Used for on-site lists, muster and attendance. 'both' readers cannot tell in from out. */
   direction?: 'in' | 'out' | 'both';
+  /** IANA time zone the terminal's own clock should be on, e.g. Africa/Johannesburg. Set when an admin sets the clock; the clock is then kept in step automatically. */
+  timeZone?: string;
   options?: Record<string, unknown>;
 }
 
@@ -93,6 +95,8 @@ export interface DeviceInfo {
   userCapacity?: number;
   logCount?: number;
   logCapacity?: number;
+  /** The terminal's wall clock relative to UTC, in minutes, where the driver can tell. */
+  clockOffsetMinutes?: number;
 }
 
 export type EventType =

@@ -194,11 +194,14 @@ export class AccessService {
 
   async deviceStatuses(tenantId: string): Promise<DeviceStatus[]> {
     return Promise.all(this.store.listDevices(tenantId).map(async d => {
-      const base = { id: d.id, name: d.name, vendor: d.vendor, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
+      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       try {
         const drv = await this.host.driverFor(d);
         const info = await drv.info();
-        return { ...base, online: true, firmware: info.firmware, userCount: info.userCount, userCapacity: info.userCapacity };
+        // Is the terminal's own clock in the zone it should be? Expected: the zone set for it, else this server's zone.
+        const expected = d.timeZone ? zoneOffsetMinutes(d.timeZone) : -new Date().getTimezoneOffset();
+        const clock = info.clockOffsetMinutes === undefined ? {} : { clockOffsetMinutes: info.clockOffsetMinutes, clockWrong: info.clockOffsetMinutes !== expected };
+        return { ...base, online: true, firmware: info.firmware, userCount: info.userCount, userCapacity: info.userCapacity, canSetClock: !!drv.setClock, ...clock };
       } catch (e: any) { return { ...base, online: false, error: String(e?.message ?? e) }; }
     }));
   }
@@ -286,6 +289,29 @@ export class AccessService {
     const now = new Date().toISOString();
     return this.store.listPeople(tenantId).find(p => this.store.credentialsOf(tenantId, p.id)
       .some(c => c.type === 'card' && c.value === value && !c.revokedAt && (!c.validTo || c.validTo >= now)));
+  }
+
+  // ---- terminal clocks
+  /** Set a terminal's time zone and clock now, and remember the zone so the clock is kept in step from then on. */
+  async setDeviceClock(tenantId: string, deviceId: string, timeZone: string, actor = 'system') {
+    const d = this.device(tenantId, deviceId);
+    if (typeof timeZone !== 'string' || !isTimeZone(timeZone)) throw new HttpError(400, 'time zone must be a name such as Africa/Johannesburg');
+    let drv;
+    try { drv = await this.host.driverFor(d); } catch (e: any) { throw new HttpError(502, `could not reach ${d.name}: ${e?.message ?? e}`); }
+    if (!drv.setClock) throw new HttpError(409, `${d.name} does not let this system set its clock`);
+    try { await drv.setClock(timeZone); } catch (e: any) { throw new HttpError(502, `${d.name} refused: ${String(e?.message ?? e).replace(/^uFace [^:]+: /, '')}`); }
+    this.store.saveDevice({ ...d, timeZone });
+    this.store.audit(tenantId, actor, 'device.clock_set', { deviceId, timeZone });
+    return { ok: true, timeZone, offsetMinutes: zoneOffsetMinutes(timeZone) };
+  }
+  /** Re-send the time to every terminal that has a zone set (clocks drift; attendance depends on them). Offline terminals are skipped. */
+  async syncClocks(tenantId?: string): Promise<number> {
+    let n = 0;
+    for (const t of tenantId ? [tenantId] : this.store.tenants()) for (const d of this.store.listDevices(t)) {
+      if (!d.timeZone) continue;
+      try { const drv = await this.host.driverFor(d); if (drv.setClock) { await drv.setClock(d.timeZone); n++; } } catch { /* next round */ }
+    }
+    return n;
   }
 
   // ---- enrolling a face at a terminal
@@ -451,6 +477,15 @@ export class AccessService {
       credentials: this.store.credentialsOf(tenantId, p.id).map(c => ({ id: c.id, type: c.type, revokedAt: c.revokedAt })),
     }));
   }
+}
+
+export function isTimeZone(z: string): boolean {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return /^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+)+$|^UTC$/.test(z); } catch { return false; }
+}
+/** Minutes ahead of UTC that a time zone is at this moment (handles daylight saving). */
+export function zoneOffsetMinutes(z: string, at = new Date()): number {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: z, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(at).map(x => [x.type, Number(x.value)]));
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at.getTime()) / 60_000);
 }
 
 export class HttpError extends Error {

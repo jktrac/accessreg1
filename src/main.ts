@@ -90,6 +90,8 @@ setInterval(() => { for (const t of store.tenants()) { try { visits.expire(t); s
 
 setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)); }, 5000).unref();
 
+setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error', e)); }, 12 * 3600_000).unref(); // terminals with a zone set
+
 // background sync loop + graceful shutdown
 const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
 server.listen(port, () => console.log(`accessctl listening on :${port}${demo ? ' (DEMO MODE: simulated devices)' : ''}`));

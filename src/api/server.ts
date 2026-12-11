@@ -166,6 +166,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const { options: _o, ...dev } = svc.addDevice(tenant, body, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }
+      if (a === 'devices' && b && c === 'clock' && m === 'POST') { need('admin'); return send(200, await svc.setDeviceClock(tenant, b, body.timeZone, actor)); }
       if (a === 'devices' && b && c === 'scans' && m === 'GET') {
         need('operator');
         const after = url.searchParams.get('after');

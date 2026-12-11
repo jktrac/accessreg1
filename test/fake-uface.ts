@@ -13,6 +13,8 @@ export class FakeUface {
   calls: string[] = [];
   doorOpened = 0;
   capturing = '';
+  timeZone = 'Asia/Shanghai';
+  timeSet = 0;
   /** The person looks at the terminal: it stores their photo under an id of its own making. */
   lookAtTerminal() { if (!this.capturing) return; const faceId = 'T' + Math.random().toString(16).slice(2, 12); this.faces.set(faceId, { faceId, personId: this.capturing, imgBase64: 'taken-by-terminal' }); this.capturing = ''; }
   clockOffset = 480;
@@ -63,6 +65,13 @@ export class FakeUface {
           if (!this.people.has(p('personId'))) return reply(false, undefined, 'person not exist');
           this.faces.set(p('faceId'), { faceId: p('faceId'), personId: p('personId'), imgBase64: p('imgBase64') }); return reply(true);
         case 'face/delete': return reply(this.faces.delete(p('faceId')));
+        case 'device/setTimeZone': { // assumed: IANA names, as in the vendor sample (Asia/Shanghai)
+          let off: number;
+          try { const at = new Date(), q = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: p('timeZone'), hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(at).map(x => [x.type, Number(x.value)])); off = Math.round((Date.UTC(q.year, q.month - 1, q.day, q.hour, q.minute, q.second) - at.getTime()) / 60_000); }
+          catch { return reply(false, undefined, 'Illegal parameter'); }
+          this.clockOffset = off; this.timeZone = p('timeZone'); return reply(true);
+        }
+        case 'setTime': if (!/^\d{13}$/.test(p('timestamp'))) return reply(false, undefined, 'Illegal parameter'); this.timeSet = Number(p('timestamp')); return reply(true);
         case 'face/takeImg': // assumed behaviour: the terminal waits for the person, then registers the photo itself
           if (!this.people.has(p('personId'))) return reply(false, undefined, 'Staff ID does not exist, please call staff registration interface first');
           this.capturing = p('personId'); return reply(true, undefined, 'Entering photo registration');

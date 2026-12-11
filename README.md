@@ -79,6 +79,10 @@ When `ACCESSCTL_SECRET_KEY` is set (always, outside demo mode), these are encryp
 
 Devices > Edit (admins) changes a terminal's name, address, port, password, area, site and direction. A new address or password takes effect at once. "Delete terminal" removes it from the system and keeps its past events; by default it first removes this system's people from the terminal so the door stops opening for them, and refuses if the terminal cannot be reached (untick the box to delete anyway).
 
+## Terminal clocks
+
+The Devices list shows each terminal's own clock zone where the driver can tell (uFace: learnt from its records), in red with "(wrong zone)" when it is not the zone expected. Devices > Edit > "Set terminal clock" sets the terminal's time zone and its clock; the zone is remembered and the clock is corrected again every 12 hours. Event times in this system do not depend on the terminal's zone. **Not yet run on a real terminal**: it relies on the vendor's `device/setTimeZone` and `setTime` calls.
+
 ## Adding a card by swiping it
 
 Nobody has to type a card number. There are two ways:

@@ -77,7 +77,7 @@ export class UfaceDriver implements DeviceDriver {
 
   async info(): Promise<DeviceInfo> {
     const key = await this.call('POST', 'getDeviceKey', {});
-    return { serial: typeof key === 'string' ? key : undefined };
+    return { serial: typeof key === 'string' ? key : undefined, clockOffsetMinutes: this.clockOffset };
   }
 
   private async exists(id: string): Promise<boolean> {
@@ -117,6 +117,16 @@ export class UfaceDriver implements DeviceDriver {
   async deleteUser(userId: string) {
     const id = toDeviceId(userId);
     if (await this.exists(id)) await this.call('POST', 'person/delete', { id }); // removes the person's photos as well
+  }
+
+  /**
+   * Set the terminal's time zone, then its clock (vendor calls device/setTimeZone and setTime). NOT yet run on a real terminal.
+   * The zone goes first so the time we send is shown correctly. What we knew about the terminal's clock is then discarded and learnt again.
+   */
+  async setClock(timeZone: string) {
+    await this.call('POST', 'device/setTimeZone', { timeZone });
+    await this.call('POST', 'setTime', { timestamp: String(Date.now()) });
+    if (!this.clockFixed) this.clockOffset = undefined;
   }
 
   /**

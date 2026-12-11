@@ -13,6 +13,8 @@ export interface DeviceDriver {
   upsertUser(user: DeviceUser): Promise<void>;
   deleteUser(userId: string): Promise<void>;
   listUserIds(): Promise<string[]>;
+  /** Set the terminal's time zone (IANA name) and its clock to the current time. Optional. */
+  setClock?(timeZone: string): Promise<void>;
   /** Put the terminal into face-enrolment mode for a user who is already on it: the person then looks at the terminal. Optional. */
   captureFace?(userId: string): Promise<void>;
   /** Ids of the face photos the terminal holds for a user (used to see when an enrolment has completed). Optional. */
