@@ -154,7 +154,7 @@ export class AlertService {
         const s = this.mailSettings(row.tenant);
         try {
           if (!s) throw new Error('no mail server is set up');
-          await sendMail(s, { to: row.msg.to, subject: row.msg.subject, text: row.msg.text }, this.mailOpts);
+          await sendMail(s, { to: row.msg.to, subject: row.msg.subject, text: row.msg.text, attachments: row.msg.attachments }, this.mailOpts);
           this.store.emailSent(row.id, now); sent++;
         } catch (e: any) { this.store.emailFailed(row.id, String(e?.message ?? e), now + BACKOFF_MIN[Math.min(row.attempts, BACKOFF_MIN.length - 1)] * 60_000); failed++; }
       }

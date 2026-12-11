@@ -1,8 +1,11 @@
 import type { AccessEvent, Person } from './types.ts';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
+import { hours, type TnaService } from './tna.ts';
+import { tablePdf } from './pdf.ts';
 
-export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number }
+export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string> }
+type Keep = (p: Person) => boolean;
 export interface Column<T> { key: keyof T & string; label: string }
 
 const MAX_ROWS = 50_000;
@@ -39,7 +42,7 @@ export class ReportService {
     const inGroup = f.groupId ? new Set([...people.values()].filter(p => p.accessGroupIds.includes(f.groupId!)).map(p => p.id)) : undefined;
     const rows = this.store.eventsBetween(tenant, from, to)
       .filter(e => (!f.userId || e.userId === f.userId) && (!f.deviceId || e.deviceId === f.deviceId) && (!f.areaId || e.areaId === f.areaId)
-        && (!f.type || e.type === f.type) && (!inGroup || (e.userId && inGroup.has(e.userId))))
+        && (!f.type || e.type === f.type) && (!inGroup || (e.userId && inGroup.has(e.userId))) && (!f.only || (!!e.userId && f.only.has(e.userId))))
       .map(e => ({ time: e.time, device: devices.get(e.deviceId)?.name ?? e.deviceId, area: e.areaId ?? '', direction: e.direction ?? '', event: e.type,
         person: e.userId ? this.personName(people.get(e.userId)) : '', credential: e.credentialType ?? '', reason: e.reason ?? '' }))
       .reverse();
@@ -51,7 +54,7 @@ export class ReportService {
    * Who is on site: each person's latest granted event on an 'in' or 'out' reader decides. 'both' readers are ignored
    * because they cannot tell in from out. Anyone "in" for longer than maxHours is flagged stale (probably missed a swipe out).
    */
-  onSite(tenant: string, now = Date.now(), maxHours = 16) {
+  onSite(tenant: string, now = Date.now(), maxHours = 16, keep?: Keep) {
     const { people } = this.names(tenant);
     const last = new Map<string, AccessEvent>();
     for (const e of this.store.eventsBetween(tenant, new Date(now - 3 * DAY).toISOString(), new Date(now).toISOString()))
@@ -59,16 +62,16 @@ export class ReportService {
     const out: { personId: string; name: string; kind: string; company: string; area: string; since: string; stale: boolean }[] = [];
     for (const [id, e] of last) {
       if (e.direction !== 'in') continue;
-      const p = people.get(id); if (!p) continue;
+      const p = people.get(id); if (!p || (keep && !keep(p))) continue;
       out.push({ personId: id, name: this.personName(p), kind: p.kind, company: p.company ?? '', area: e.areaId ?? '', since: e.time, stale: now - Date.parse(e.time) > maxHours * 3_600_000 });
     }
     return out.sort((a, b) => a.area.localeCompare(b.area) || a.name.localeCompare(b.name));
   }
 
   /** Everyone on file with their details (the Access User Detail report). Contains ID numbers, so the API limits it to admins. */
-  masterfile(tenant: string) {
+  masterfile(tenant: string, keep?: Keep) {
     const groups = new Map(this.store.listGroups(tenant).map(g => [g.id, g.name]));
-    return this.store.listPeople(tenant).map(p => ({
+    return this.store.listPeople(tenant).filter(p => !keep || keep(p)).map(p => ({
       userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
       idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
       phone: p.phone ?? '', email: p.email ?? '', address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
@@ -77,9 +80,9 @@ export class ReportService {
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
   }
 
-  headcount(tenant: string, now = Date.now()) {
+  headcount(tenant: string, now = Date.now(), keep?: Keep) {
     const m = new Map<string, { area: string; employee: number; contractor: number; visitor: number; total: number }>();
-    for (const p of this.onSite(tenant, now).filter(x => !x.stale)) {
+    for (const p of this.onSite(tenant, now, 16, keep).filter(x => !x.stale)) {
       const r = m.get(p.area) ?? { area: p.area || '(no area)', employee: 0, contractor: 0, visitor: 0, total: 0 };
       (r as any)[p.kind]++; r.total++; m.set(p.area, r);
     }
@@ -87,24 +90,24 @@ export class ReportService {
   }
 
   /** Emergency muster list: everyone believed to be on site, including possibly-stale entries, so nobody is left off the list. */
-  muster(tenant: string, now = Date.now()) {
-    return this.onSite(tenant, now).map(p => ({ ...p, note: p.stale ? 'last swipe was long ago: confirm in person' : '' }));
+  muster(tenant: string, now = Date.now(), keep?: Keep) {
+    return this.onSite(tenant, now, 16, keep).map(p => ({ ...p, note: p.stale ? 'last swipe was long ago: confirm in person' : '' }));
   }
 
   /** People and credentials whose access ends within `days`. */
-  upcomingExpiry(tenant: string, days: number, now = Date.now()) {
+  upcomingExpiry(tenant: string, days: number, now = Date.now(), keep?: Keep) {
     const limit = now + days * DAY, out: { name: string; kind: string; expiresAt: string; expired: boolean }[] = [];
     for (const p of this.store.listPeople(tenant))
-      if (p.expiresAt && p.status === 'active' && Date.parse(p.expiresAt) <= limit)
+      if (p.expiresAt && p.status === 'active' && Date.parse(p.expiresAt) <= limit && (!keep || keep(p)))
         out.push({ name: this.personName(p), kind: p.kind, expiresAt: p.expiresAt, expired: Date.parse(p.expiresAt) < now });
     return out.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
   }
 
   /** Active people with no successful access in the last `days` days (looks back at most one year). */
-  inactivity(tenant: string, days: number, now = Date.now()) {
+  inactivity(tenant: string, days: number, now = Date.now(), keep?: Keep) {
     const since = new Date(now - Math.min(days, 365) * DAY).toISOString();
     const seen = new Set(this.store.eventsBetween(tenant, since, new Date(now).toISOString()).filter(e => e.type === 'access_granted' && e.userId).map(e => e.userId!));
-    return this.store.listPeople(tenant).filter(p => p.status === 'active' && p.kind !== 'visitor' && !seen.has(p.id))
+    return this.store.listPeople(tenant).filter(p => p.status === 'active' && p.kind !== 'visitor' && !seen.has(p.id) && (!keep || keep(p)))
       .map(p => ({ name: this.personName(p), kind: p.kind, company: p.company ?? '', employeeNo: p.employeeNo ?? '' }));
   }
 
@@ -135,3 +138,132 @@ export const COLUMNS = {
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
 } as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One catalogue of every report, so the screen, CSV, PDF and scheduled emails all run a report the same way.
+
+export interface ReportParams {
+  from?: string; to?: string; days?: number;
+  userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string;
+  /** Filters on the person the row is about. */
+  personKind?: string; department?: string; company?: string; branch?: string;
+}
+type Need = 'period' | 'days' | 'now' | 'none';
+const PERSON = ['personKind', 'department', 'company', 'branch'] as const;
+export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: readonly string[]; group: 'Access' | 'Time & attendance'; admin?: boolean }> = {
+  onsite: { label: 'Who is on site', needs: 'now', filters: PERSON, group: 'Access' },
+  muster: { label: 'Emergency muster list', needs: 'now', filters: PERSON, group: 'Access' },
+  headcount: { label: 'Headcount by area', needs: 'now', filters: PERSON, group: 'Access' },
+  transactions: { label: 'Access history', needs: 'period', filters: ['userId', 'deviceId', 'areaId', 'type', ...PERSON], group: 'Access' },
+  devices: { label: 'Device success rates', needs: 'period', filters: [], group: 'Access' },
+  expiry: { label: 'Upcoming expiry', needs: 'days', filters: PERSON, group: 'Access' },
+  inactivity: { label: 'Inactive users', needs: 'days', filters: PERSON, group: 'Access' },
+  masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
+  'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.late': { label: 'Late arrivals', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.early': { label: 'Early departures', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.absent': { label: 'Absent', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.present': { label: 'Present', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+};
+const LABELS: Record<string, string> = { date: 'Date', name: 'Name', employeeNo: 'Employee no.', shift: 'Shift', firstIn: 'First in', lastOut: 'Last out', lateMin: 'Late (min)', earlyMin: 'Early (min)',
+  workedHours: 'Worked (h)', normalHours: 'Normal (h)', overtimeHours: 'Overtime (h)', sundayHours: 'Sunday (h)', holidayHours: 'Holiday (h)', dayType: 'Day', status: 'Status', problem: 'Problem', note: 'Note', daysWorked: 'Days worked' };
+const TNA_COLS: Record<string, string[]> = {
+  timesheet: ['date', 'name', 'employeeNo', 'shift', 'firstIn', 'lastOut', 'workedHours', 'normalHours', 'overtimeHours', 'lateMin', 'earlyMin', 'status', 'note'],
+  hours: ['name', 'employeeNo', 'daysWorked', 'normalHours', 'overtimeHours', 'sundayHours', 'holidayHours'],
+  late: ['date', 'name', 'employeeNo', 'shift', 'firstIn', 'lateMin'], early: ['date', 'name', 'employeeNo', 'shift', 'lastOut', 'earlyMin'], absent: ['date', 'name', 'employeeNo', 'shift'],
+  present: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'workedHours'], overtime: ['date', 'name', 'employeeNo', 'dayType', 'overtimeHours', 'sundayHours', 'holidayHours'],
+  firstinlastout: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'workedHours', 'status'], incomplete: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'problem'],
+};
+/** The masterfile has too many columns for a page; a PDF of it carries these. The CSV has them all. */
+const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind', 'status', 'company', 'department', 'position', 'phone', 'groups', 'expiresAt'];
+const PDF_MAX_ROWS = 5000;
+
+export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[] }
+export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService }
+
+/** The site's clock offset from UTC in minutes (the time & attendance setting; South African time when not set). */
+export function siteOffset(store: Store, tenant: string): number {
+  try { const r = store.getSetting(tenant, 'tna.rules'); if (r) { const o = Number(JSON.parse(r).tzOffsetMinutes); if (Number.isFinite(o)) return o; } } catch { /* default */ }
+  return 120;
+}
+const zone = (off: number) => `UTC${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}:${String(Math.abs(off) % 60).padStart(2, '0')}`;
+const local = (iso: string, off: number, len = 16) => new Date(Date.parse(iso) + off * 60_000).toISOString().slice(0, len).replace('T', ' ');
+const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+
+export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now()): ReportResult {
+  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna)) throw new HttpError(404, 'unknown report');
+  const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
+  const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
+  // a filter on the person: build one test, and say in words what was applied
+  const tests: Keep[] = [];
+  if (has('personKind')) { const v = p.personKind!; if (!['employee', 'contractor', 'visitor'].includes(v)) throw new HttpError(400, 'person type must be employee, contractor or visitor'); tests.push(x => x.kind === v); filters.push('Type: ' + v); }
+  for (const [k, word] of [['department', 'Department'], ['company', 'Company'], ['branch', 'Branch']] as const)
+    if (has(k)) { const v = String(p[k]).slice(0, 100); tests.push(x => same((x as any)[k], v)); filters.push(`${word}: ${v}`); }
+  const keep: Keep | undefined = tests.length ? x => tests.every(t => t(x)) : undefined;
+  const only = () => keep ? new Set(store.listPeople(tenant).filter(keep).map(x => x.id)) : undefined;
+  if (has('userId')) { const who = store.listPeople(tenant).find(x => x.id === p.userId); filters.push('Person: ' + (who ? `${who.firstName} ${who.lastName}`.trim() : 'removed user')); }
+  if (has('deviceId')) filters.push('Terminal: ' + (store.listDevices(tenant).find(d => d.id === p.deviceId)?.name ?? p.deviceId));
+  if (has('areaId')) filters.push('Area: ' + p.areaId);
+  if (has('type')) filters.push('Event: ' + String(p.type).replace(/_/g, ' '));
+  const days = Math.min(Math.max(Math.round(Number(p.days ?? 30)) || 30, 1), 365);
+  if (def.needs === 'days') filters.push(key === 'expiry' ? `Ending within ${days} day(s)` : `No access for ${days} day(s)`);
+  let from: string | undefined, to: string | undefined;
+  if (def.needs === 'period') {
+    from = p.from ?? new Date(now - 7 * DAY).toISOString(); to = p.to ?? new Date(now).toISOString();
+    if (!isoOk(from) || !isoOk(to)) throw new HttpError(400, 'from and to must be ISO dates');
+    if (Date.parse(to) < Date.parse(from)) throw new HttpError(400, 'to is before from');
+  }
+  let rows: any[], columns: (readonly [string, string])[], truncated = false;
+  if (key.startsWith('tna.')) {
+    const kind = key.slice(4), d1 = local(from!, off, 10), d2 = local(to!, off, 10), ids = only(), tna = ctx.tna!;
+    if (kind === 'timesheet') rows = tna.timesheet(tenant, d1, d2, has('userId') ? p.userId : undefined, now).filter(r => !ids || ids.has(r.personId))
+      .map(r => ({ ...r, workedHours: hours(r.workedMin), normalHours: hours(r.normalMin), overtimeHours: hours(r.overtimeMin + r.sundayMin + r.holidayMin), status: r.status.replace(/_/g, ' '), note: r.note ?? '' }));
+    else rows = tna.report(tenant, kind, d1, d2, now, { personId: has('userId') ? p.userId : undefined, only: ids });
+    columns = TNA_COLS[kind].map(k => [k, LABELS[k] ?? k] as const);
+  } else if (key === 'transactions') {
+    const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: only() }, now);
+    rows = r.rows; truncated = r.truncated; columns = [...COLUMNS.transactions];
+  } else if (key === 'onsite') { rows = rp.onSite(tenant, now, 16, keep); columns = [...COLUMNS.onsite]; }
+  else if (key === 'headcount') { rows = rp.headcount(tenant, now, keep); columns = [...COLUMNS.headcount]; }
+  else if (key === 'muster') { rows = rp.muster(tenant, now, keep); columns = [...COLUMNS.muster]; }
+  else if (key === 'expiry') { rows = rp.upcomingExpiry(tenant, days, now, keep); columns = [...COLUMNS.expiry]; }
+  else if (key === 'inactivity') { rows = rp.inactivity(tenant, days, now, keep); columns = [...COLUMNS.inactivity]; }
+  else if (key === 'devices') { rows = rp.deviceSuccess(tenant, from, to, now); columns = [...COLUMNS.devices]; }
+  else { rows = rp.masterfile(tenant, keep); columns = [...COLUMNS.masterfile]; }
+  return { key, label: def.label, rows, columns, truncated, from, to, filters };
+}
+
+const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut)$/;
+/** Cell text for paper and email: times in the site's own time, yes/blank for true/false. */
+function cells(r: ReportResult, cols: (readonly [string, string])[], off: number): string[][] {
+  return r.rows.map(row => cols.map(([k]) => {
+    const v = row[k];
+    if (v === undefined || v === null || v === false) return '';
+    if (v === true) return 'yes';
+    if (TIME_KEYS.test(k) && typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v)) return local(v, off);
+    return k === 'event' ? String(v).replace(/_/g, ' ') : String(v);
+  }));
+}
+/** The lines printed under a report's title: the period, the filters, the time zone. */
+export function reportSubtitle(r: ReportResult, off: number): string[] {
+  const out: string[] = [];
+  if (r.from && r.to) out.push(r.key.startsWith('tna.') ? `${local(r.from, off, 10)} to ${local(r.to, off, 10)}` : `${local(r.from, off)} to ${local(r.to, off)}`);
+  if (r.filters.length) out.push(r.filters.join('. ') + '.');
+  return out;
+}
+export function reportPdf(store: Store, tenant: string, r: ReportResult, now = Date.now()): Buffer {
+  const off = siteOffset(store, tenant), cols = r.key === 'masterfile' ? r.columns.filter(([k]) => PDF_MASTERFILE.includes(k)) : r.columns;
+  const shown = r.rows.length > PDF_MAX_ROWS ? { ...r, rows: r.rows.slice(0, PDF_MAX_ROWS) } : r, sub = reportSubtitle(r, off);
+  sub.push(`${r.rows.length} row(s). Times are ${zone(off)}.` + (r.rows.length > PDF_MAX_ROWS || r.truncated ? ` Only the first ${Math.min(r.rows.length, PDF_MAX_ROWS)} rows are shown: use the CSV for the full list.` : '')
+    + (r.key === 'masterfile' ? ' The CSV has every column.' : ''));
+  return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), footer: `Access Control. Printed ${local(new Date(now).toISOString(), off)}` });
+}
+/** CSV with times in the site's own time (for emailed reports, which people open straight in a spreadsheet). */
+export function reportCsvLocal(store: Store, tenant: string, r: ReportResult): string {
+  const off = siteOffset(store, tenant);
+  return '﻿' + [r.columns.map(c => csvCell(c[1])).join(','), ...cells(r, r.columns, off).map(row => row.map(csvCell).join(','))].join('\r\n') + '\r\n';
+}

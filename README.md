@@ -47,7 +47,7 @@ Access history (filter by person, device, area, group, event type, dates), who i
 upcoming expiry, inactive users, device success rates. Screen + CSV download (exports are audited; spreadsheet formulas in names are neutralised).
 On-site logic uses the reader direction (set each terminal as entry or exit). 'Both' readers cannot tell in from out and are ignored.
 Someone "in" for more than 16 h is flagged stale: excluded from headcount but kept on the muster list. Look-back for on-site is 3 days.
-Events store the area/direction they had when they happened. Not built: custom report builder, scheduled report emails, Power BI feed.
+Events store the area/direction they had when they happened. Not built: custom report builder, Power BI feed.
 
 ## uFace driver (Uni-Ubi)
 
@@ -185,6 +185,21 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
 - Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
 
+## Report filters, PDF and scheduled emails
+
+The Reports screen lists the access reports and the time & attendance reports together.
+
+- **Filters.** Each report shows the filters that apply to it: period or number of days, person type, department, company, branch, terminal, area, event and person. Department, company and branch lists come from the people on file and only appear once someone has one. Matching ignores capitals.
+- **Download PDF.** A4 landscape, headings repeated on every page, page numbers, the period and filters printed under the title. Times are in site time (the time & attendance clock offset, UTC+02:00 unless changed). A PDF holds at most 5,000 rows and says so when it is cut; the CSV has everything. The people details PDF leaves out ID numbers and other wide columns.
+- **PDF text** is limited to Western European characters. Names in other scripts (for example Chinese or Arabic) print as "?". The CSV keeps them.
+- **Email this report on a schedule** (admins). Set the report and filters in the bar, then choose: period covered (today, yesterday, last 7 days, last week, this month, last month, last 30 days), daily / weekly / monthly, the time of day (site time), PDF, CSV or both, and up to 20 recipients. "Do not send when there is nothing to report" suits exception reports such as late arrivals. "Send now" sends one straight away.
+- Up to 20 schedules. Each run and its result ("Queued", "Nothing to report", "Not sent: no mail server") shows in the list; the email itself shows in the Email log under Settings.
+- A run missed by more than a day because the server was off is skipped, not sent late. Monthly schedules use day 1 to 28.
+- The people details (masterfile) report cannot be scheduled, because it holds ID numbers and email is not encrypted.
+- Attachments over about 7 MB are not sent: the smaller of the two files goes alone, or the run reports that the report is too large.
+- Emailed CSV files use site time and open directly in Excel. The "Download CSV" button still gives times in UTC (ISO format), as before.
+- Not built: logo or company name on the PDF, Excel (.xlsx) output, daylight-saving time zones for schedules (fixed offset).
+
 ## Email alerts
 
 Events can send emails. Settings (admins) has three parts.
@@ -209,7 +224,7 @@ Events can send emails. Settings (admins) has three parts.
 - A terminal is "offline" after two missed status checks in a row (about two minutes).
 - The mail server may not be this computer or a link-local address. Set `ACCESSCTL_SMTP_ALLOW_LOOPBACK=1` to allow a relay on the same machine, and `ACCESSCTL_SMTP_PUBLIC_ONLY=1` (recommended for SaaS) to refuse private network addresses.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
-- Not built: SMS/WhatsApp, scheduled report emails, alerts for door alarms on uFace (the driver does not read alarm events yet).
+- Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
 
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),

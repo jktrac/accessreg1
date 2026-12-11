@@ -10,7 +10,8 @@ import { AccessService, HttpError } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
-import { ReportService, COLUMNS, toCsv } from '../reports.ts';
+import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } from '../reports.ts';
+import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -29,6 +30,7 @@ export interface ApiOptions {
   tna?: TnaService;
   /** Email settings, alert rules and delivery. */
   alerts?: AlertService;
+  schedules?: ReportScheduler;
   loginsPerMinute?: number;
 }
 
@@ -293,24 +295,36 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         });
       }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
-        const rp = opts.reports, q = (k: string) => url.searchParams.get(k) ?? undefined, days = Math.min(Math.max(Number(q('days') ?? 30), 1), 365);
-        let rows: any[], cols: readonly (readonly [string, string])[], truncated = false;
-        const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
-        if (b === 'transactions') { const r = wrap(() => rp.transactions(tenant, { from: q('from'), to: q('to'), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'), type: q('type') })); rows = r.rows; truncated = r.truncated; cols = COLUMNS.transactions; }
-        else if (b === 'onsite') { rows = rp.onSite(tenant); cols = COLUMNS.onsite; }
-        else if (b === 'headcount') { rows = rp.headcount(tenant); cols = COLUMNS.headcount; }
-        else if (b === 'muster') { rows = rp.muster(tenant); cols = COLUMNS.muster; }
-        else if (b === 'expiry') { rows = rp.upcomingExpiry(tenant, days); cols = COLUMNS.expiry; }
-        else if (b === 'inactivity') { rows = rp.inactivity(tenant, days); cols = COLUMNS.inactivity; }
-        else if (b === 'devices') { rows = wrap(() => rp.deviceSuccess(tenant, q('from'), q('to'))); cols = COLUMNS.devices; }
-        else if (b === 'masterfile') { need('admin'); rows = rp.masterfile(tenant); cols = COLUMNS.masterfile; } // full ID numbers: admins only
-        else return send(404, { error: 'unknown report' });
-        if (q('format') === 'csv') {
-          svc.store.audit(tenant, actor, 'report.export', { report: b, rows: rows.length }); // exports contain personal data: keep a record
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${b}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
-          return res.end(toCsv(rows, cols.map(([key, label]) => ({ key, label })) as any));
+        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna };
+        if (b === 'options') {                                       // what the Reports screen needs to build its filters
+          const ppl = svc.store.listPeople(tenant), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || opts.tna)));
+          return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
-        return send(200, { rows, truncated, columns: cols }); // columns: [key, heading] pairs, in display order
+        const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
+        if (def.admin) need('admin');                                // full ID numbers: admins only
+        const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
+        const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
+          type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }));
+        const fmt = q('format'), file = b.replace('.', '-');
+        if (fmt === 'csv' || fmt === 'pdf') {
+          svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
+          if (fmt === 'pdf') {
+            const pdf = reportPdf(svc.store, tenant, r);
+            res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'content-disposition': `attachment; filename="${file}.pdf"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+            return res.end(pdf);
+          }
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${file}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          return res.end(toCsv(r.rows, r.columns.map(([key, label]) => ({ key, label })) as any));
+        }
+        return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters }); // columns: [key, heading] pairs, in display order
+      }
+      if (a === 'report-schedules' && opts.schedules) {
+        need('admin'); const sc = opts.schedules;                    // recipient lists and what leaves by email: an admin matter
+        if (!b && m === 'GET') return send(200, sc.list(tenant));
+        if (!b && m === 'POST') return send(200, sc.save(tenant, body, actor));
+        if (b && c === 'run' && m === 'POST') return send(200, sc.runNow(tenant, b, actor));
+        if (b && !c && m === 'DELETE') { sc.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (opts.visits) {
         const vs = opts.visits;

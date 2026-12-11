@@ -509,35 +509,95 @@ const views = {
         h('button', { onclick: async () => { if (!confirm('Remove the agent for ' + a.site + '?')) return; try { await api('DELETE', 'agents/' + a.id); render(); } catch (e) { warn(e); } } }, 'Remove')])))];
   },
   async reports() {
-    const REPORTS = { onsite: 'Who is on site', muster: 'Emergency muster list', headcount: 'Headcount by area', transactions: 'Access history',
-      devices: 'Device success rates', expiry: 'Upcoming expiry', inactivity: 'Inactive users', ...(role === 'admin' ? { masterfile: 'People details (masterfile)' } : {}) };
-    const kind = h('select', {}, Object.entries(REPORTS).map(([k, v]) => h('option', { value: k }, v)));
+    const admin = role === 'admin';
+    const [opt, devs, ppl, sched] = await Promise.all([api('GET', 'reports/options'), api('GET', 'devices'), api('GET', 'people'), admin ? api('GET', 'report-schedules').catch(() => null) : null]);
+    const DEFS = opt.reports, groups = [...new Set(Object.values(DEFS).map(d => d.group))];
+    const kind = h('select', { id: 'rp-kind' }, groups.map(g => { const og = document.createElement('optgroup'); og.label = g; og.append(...Object.entries(DEFS).filter(([, d]) => d.group === g).map(([k, d]) => h('option', { value: k }, d.label))); return og; }));
     const pad = n => String(n).padStart(2, '0'), loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    const from = h('input', { type: 'datetime-local', value: loc(new Date(Date.now() - 7 * 864e5)) }), to = h('input', { type: 'datetime-local', value: loc(new Date()) });
-    const days = h('input', { type: 'number', value: '30', min: '1', max: '365', style: 'width:80px' });
-    const person = h('input', { placeholder: 'Device or area (optional)' });
-    const note = h('p', { class: 'mute' }), out = h('div', { class: 'card' }, h('p', { class: 'mute' }, 'Choose a report and press Run.'));
-    const query = (csv) => {
-      const k = kind.value, p = new URLSearchParams();
-      if (k === 'transactions' || k === 'devices') { p.set('from', new Date(from.value).toISOString()); p.set('to', new Date(new Date(to.value).getTime() + 59_999).toISOString()); } // the box has minute precision: include the whole minute
-      if (k === 'transactions' && person.value) p.set('areaId', person.value);
-      if (k === 'expiry' || k === 'inactivity') p.set('days', days.value);
-      if (csv) p.set('format', 'csv');
-      return `reports/${k}?${p}`;
+    const d0 = new Date(Date.now() - 7 * 864e5); d0.setHours(0, 0, 0, 0);
+    const from = h('input', { id: 'rp-from', type: 'datetime-local', value: loc(d0) }), to = h('input', { id: 'rp-to', type: 'datetime-local', value: loc(new Date()) });
+    const days = h('input', { id: 'rp-days', type: 'number', value: '30', min: '1', max: '365', style: 'width:80px' });
+    const pick = (id, any, list) => h('select', { id }, [h('option', { value: '' }, any), ...list.map(x => Array.isArray(x) ? h('option', { value: x[0] }, x[1]) : h('option', { value: x }, x))]);
+    const areas = [...new Set(devs.map(d => d.areaId).filter(Boolean))].sort();
+    const F = {                                                       // every filter the reports know, by its API name
+      personKind: pick('rp-kind2', 'Any type', [['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']]),
+      department: pick('rp-dep', 'Any department', opt.departments), company: pick('rp-comp', 'Any company', opt.companies), branch: pick('rp-branch', 'Any branch', opt.branches),
+      deviceId: pick('rp-dev', 'Any terminal', devs.map(d => [d.id, d.name])), areaId: pick('rp-area', 'Any area', areas),
+      type: pick('rp-type', 'Any event', [['access_granted', 'Granted'], ['access_denied', 'Refused']]),
+      userId: pick('rp-person', 'Anyone', ppl.slice().sort((x, y) => (x.firstName + x.lastName).localeCompare(y.firstName + y.lastName)).map(p => [p.id, `${p.firstName} ${p.lastName}`])),
     };
+    const NAMES = { personKind: 'Type', department: 'Department', company: 'Company', branch: 'Branch', deviceId: 'Terminal', areaId: 'Area', type: 'Event', userId: 'Person' };
+    const lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+    const boxes = { from: lab('From', from), to: lab('To', to), days: lab('Days', days), ...Object.fromEntries(Object.entries(F).map(([k, el]) => [k, lab(NAMES[k], el)])) };
+    const note = h('p', { class: 'mute', id: 'rp-note' }), out = h('div', { class: 'card', id: 'rp-out' }, h('p', { class: 'mute' }, 'Choose a report and press Run.'));
+    const used = () => Object.keys(F).filter(k => DEFS[kind.value].filters.includes(k) && F[k].value);
+    const sync = () => { const d = DEFS[kind.value]; const show = (k, on) => { boxes[k].style.display = on ? 'flex' : 'none'; };
+      show('from', d.needs === 'period'); show('to', d.needs === 'period'); show('days', d.needs === 'days');
+      for (const k of Object.keys(F)) show(k, d.filters.includes(k) && (F[k].options.length > 1)); };
+    kind.onchange = sync; sync();
+    const params = () => { const d = DEFS[kind.value], p = {};
+      if (d.needs === 'period') { p.from = new Date(from.value).toISOString(); p.to = new Date(new Date(to.value).getTime() + 59_999).toISOString(); } // the box has minute precision: include the whole minute
+      if (d.needs === 'days') p.days = days.value;
+      for (const k of used()) p[k] = F[k].value;
+      return p; };
+    const query = fmt2 => `reports/${kind.value}?${new URLSearchParams({ ...params(), ...(fmt2 ? { format: fmt2 } : {}) })}`;
+    const TIMES = /^(time|since|expiresAt|firstIn|lastOut)$/;
     const run = async () => { try {
-      const r = await api('GET', query(false));
-      note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). Times: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const cols = r.columns || (r.rows.length ? Object.keys(r.rows[0]).filter(k => k !== 'personId').map(k => [k, k]) : []);
-      out.replaceChildren(r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(cols.map(c => c[1]), r.rows.map(x => cols.map(([k]) => /^(time|since|expiresAt)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+      const r = await api('GET', query());
+      note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). ' + (r.filters.length ? r.filters.join('. ') + '. ' : '') + 'Times on screen: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
+      out.replaceChildren(r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(r.columns.map(c => c[1]), r.rows.map(x => r.columns.map(([k]) => TIMES.test(k) && x[k] ? fmt(x[k]) : x[k] === true ? 'yes' : x[k] === false ? '' : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.'));
     } catch (e) { warn(e); } };
-    const download = async () => { try {
-      const r = await fetch('/api/' + query(true), { headers: { authorization: 'Bearer ' + token } });
+    const download = async kind2 => { try {
+      const r = await fetch('/api/' + query(kind2), { headers: { authorization: 'Bearer ' + token } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value + '.csv' }); document.body.append(a); a.click(); a.remove();
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value.replace('.', '-') + '.' + kind2 }); document.body.append(a); a.click(); a.remove();
     } catch (e) { warn(e); } };
-    return [h('div', { class: 'card' }, h('div', { class: 'row' }, kind, h('label', {}, 'From ', from), h('label', {}, 'To ', to), h('label', {}, 'Days ', days), person,
-      h('button', { class: 'primary', onclick: run }, 'Run'), h('button', { onclick: download }, 'Download CSV')), note), out];
+    const cards = [h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Report', kind), ...Object.values(boxes)),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF'),
+        admin && sched ? h('button', { id: 'rp-sched', onclick: () => form(null) }, 'Email this report on a schedule…') : ''), note), out];
+
+    // ---- scheduled emails (admins)
+    const box = h('div', { id: 'rs-form' }), z = opt.zoneOffsetMinutes, zone = `UTC${z < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(z) / 60))}:${pad(Math.abs(z) % 60)}`;
+    const when = s => (s.frequency === 'daily' ? 'Every day' : s.frequency === 'weekly' ? 'Every ' + opt.weekdays[s.weekday] : 'Day ' + s.monthDay + ' of each month') + ' at ' + s.time;
+    const filt = s => Object.entries(s.params).map(([k, v]) => k === 'days' ? v + ' days' : `${NAMES[k]}: ${k === 'deviceId' ? (devs.find(d => d.id === v) || {}).name || v : k === 'userId' ? ((p => p ? p.firstName + ' ' + p.lastName : 'removed user')(ppl.find(p => p.id === v))) : k === 'type' ? String(v).replace('access_', '') : v}`).join(', ');
+    function form(s) {
+      if (s) { if (!DEFS[s.report]) return warn(new Error('That report is no longer available.')); kind.value = s.report; for (const k of Object.keys(F)) F[k].value = s.params[k] || ''; if (s.params.days) days.value = s.params.days; sync(); } // put the schedule's report and filters back in the bar above
+      const d = DEFS[kind.value];
+      if (kind.value === 'masterfile') return warn(new Error('The people details report holds ID numbers and is not sent by email. Download it instead.'));
+      const nm = h('input', { id: 'rs-name', value: s ? s.name : d.label, style: 'min-width:240px' });
+      const pe = h('select', { id: 'rs-period' }, Object.entries(opt.periods).map(([k, v]) => h('option', { value: k }, v))); pe.value = (s && s.period) || 'yesterday';
+      const fr = h('select', { id: 'rs-freq' }, [['daily', 'Every day'], ['weekly', 'Every week'], ['monthly', 'Every month']].map(([k, v]) => h('option', { value: k }, v))); fr.value = s ? s.frequency : 'daily';
+      const wd = h('select', { id: 'rs-weekday' }, opt.weekdays.map((v, i) => h('option', { value: String(i) }, v))); wd.value = String(s && s.weekday !== undefined ? s.weekday : 1);
+      const md = h('input', { id: 'rs-monthday', type: 'number', min: '1', max: '28', value: String((s && s.monthDay) || 1), style: 'width:80px' });
+      const tm = h('input', { id: 'rs-time', type: 'time', value: s ? s.time : '06:00' });
+      const fm = h('select', { id: 'rs-format' }, [['pdf', 'PDF'], ['csv', 'CSV (opens in Excel)'], ['both', 'PDF and CSV']].map(([k, v]) => h('option', { value: k }, v))); fm.value = s ? s.format : 'pdf';
+      const to2 = h('input', { id: 'rs-to', value: s ? s.recipients.join(', ') : '', placeholder: 'name@company.co.za, another@company.co.za', style: 'min-width:340px' });
+      const se = h('input', { type: 'checkbox', id: 'rs-skip' }); se.checked = !!(s && s.skipEmpty);
+      const on = h('input', { type: 'checkbox', id: 'rs-on' }); on.checked = !s || s.enabled;
+      const fP = lab('Period covered', pe), fW = lab('Day of the week', wd), fM = lab('Day of the month (1 to 28)', md), msg = h('span', { id: 'rs-msg', class: 'mute' });
+      const cur = h('p', { class: 'mute', id: 'rs-cur' });
+      const show = () => { fP.style.display = DEFS[kind.value].needs === 'period' ? 'flex' : 'none'; fW.style.display = fr.value === 'weekly' ? 'flex' : 'none'; fM.style.display = fr.value === 'monthly' ? 'flex' : 'none';
+        const p = params(); delete p.from; delete p.to; cur.textContent = `Report: ${DEFS[kind.value].label}. Filters: ${filt({ params: p }) || 'none'}. These come from the bar at the top of this screen: change them there before saving.`; };
+      fr.onchange = show; show(); const watch = () => { if (box.contains(cur)) show(); }; kind.addEventListener('change', watch); for (const el of [...Object.values(F), days]) el.addEventListener('change', watch);
+      box.replaceChildren(h('h3', { style: 'margin-top:16px' }, s ? 'Edit scheduled report' : 'New scheduled report'), cur,
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Name (used as the email subject)', nm), fP, lab('Send', fr), fW, fM, lab(`At (site time, ${zone})`, tm), lab('Attach as', fm)),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Send to', to2), h('label', { style: 'font-size:13px' }, se, ' Do not send when there is nothing to report'), h('label', { style: 'font-size:13px' }, on, ' Switched on')),
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'rs-save', onclick: async () => {
+          const p = params(); delete p.from; delete p.to;
+          try { await api('POST', 'report-schedules', { id: s ? s.id : undefined, name: nm.value, report: kind.value, params: p, period: pe.value, frequency: fr.value, weekday: Number(wd.value), monthDay: Number(md.value), time: tm.value, format: fm.value, recipients: to2.value, skipEmpty: se.checked, enabled: on.checked }); render(); }
+          catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save schedule'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
+      box.scrollIntoView({ block: 'nearest' }); nm.focus();
+    }
+    if (admin && sched) cards.push(h('div', { class: 'card', id: 'rs-card' }, h('h3', {}, 'Reports sent by email'),
+      h('p', { class: 'mute' }, `A scheduled report is emailed as an attachment at the set time (site time, ${zone}). The mail server is set under Settings. To add one, set up the report above and press "Email this report on a schedule".`),
+      sched.length ? h('div', { style: 'overflow-x:auto' }, table(['Name', 'Report', 'When', 'To', 'Next', 'Last run', ''], sched.map(s => [s.name + (s.enabled ? '' : ' (off)'),
+        h('span', { style: 'white-space:normal' }, (DEFS[s.report] ? DEFS[s.report].label : s.report) + (s.period ? ', ' + opt.periods[s.period].toLowerCase() : '') + (filt(s) ? ' (' + filt(s) + ')' : '') + ', ' + (s.format === 'both' ? 'PDF and CSV' : s.format.toUpperCase())),
+        when(s), h('span', { style: 'white-space:normal' }, s.recipients.join(', ')), s.enabled && s.nextRunAt ? fmt(s.nextRunAt) : '',
+        h('span', { style: 'white-space:normal', class: /^(Failed|Not sent|Skipped)/.test(s.lastResult || '') ? 'bad' : '' }, s.lastRunAt ? fmt(s.lastRunAt) + ': ' + s.lastResult : 'not yet'),
+        h('span', { class: 'acts' }, h('button', { onclick: async () => { try { const r = await api('POST', `report-schedules/${s.id}/run`, {}); await render(); $('rs-flash').textContent = `${s.name}: ${r.result}`; } catch (e) { warn(e); } } }, 'Send now'),
+          h('button', { onclick: () => form(s) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the scheduled report "${s.name}"?`)) return; try { await api('DELETE', 'report-schedules/' + s.id); render(); } catch (e) { warn(e); } } }, 'Delete'))]))) : h('p', { class: 'mute' }, 'No reports are scheduled yet.'),
+      h('p', { id: 'rs-flash', class: 'ok' }), box));
+    return cards;
   },
   async visitors() {
     const [visits, people, groups, vg, bl, notes, permits] = await Promise.all([api('GET', 'visits'), api('GET', 'people'), api('GET', 'groups'),

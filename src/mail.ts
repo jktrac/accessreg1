@@ -11,11 +11,14 @@ export interface MailSettings {
   username?: string; password?: string;
   fromAddress: string; fromName?: string;
 }
-export interface MailMessage { to: string[]; subject: string; text: string }
+export interface MailAttachment { filename: string; contentType: string; base64: string }
+export interface MailMessage { to: string[]; subject: string; text: string; attachments?: MailAttachment[] }
 export interface MailOptions { timeoutMs?: number; allowLoopback?: boolean; publicOnly?: boolean; allowSelfSigned?: boolean }
 
 export const EMAIL = /^[^\s@<>"',;:\\]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/;
 const ALLOWED_PORTS = [25, 465, 587, 2525];
+/** The only kinds of file this program attaches. */
+const ATTACH_TYPES = ['application/pdf', 'text/csv; charset=utf-8'];
 
 /** Check and normalise mail settings. Throws a plain Error with a message fit for the screen. */
 export function checkMailSettings(s: any): MailSettings {
@@ -49,11 +52,19 @@ const encodeHeader = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${
 export function buildMessage(s: MailSettings, m: MailMessage, now = new Date()): string {
   const from = s.fromName ? `${encodeHeader(clean(s.fromName).replace(/["\\]/g, ''))} <${s.fromAddress}>` : s.fromAddress;
   const domain = s.fromAddress.split('@')[1];
-  return [
-    `From: ${from}`, `To: ${m.to.join(', ')}`, `Subject: ${encodeHeader(clean(m.subject).slice(0, 200))}`, `Date: ${now.toUTCString().replace('GMT', '+0000')}`,
-    `Message-ID: <${randomBytes(12).toString('hex')}@${domain}>`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', 'Auto-Submitted: auto-generated', '',
-    ...(b64(m.text).match(/.{1,76}/g) ?? ['']),
-  ].join('\r\n');
+  const head = [`From: ${from}`, `To: ${m.to.join(', ')}`, `Subject: ${encodeHeader(clean(m.subject).slice(0, 200))}`, `Date: ${now.toUTCString().replace('GMT', '+0000')}`,
+    `Message-ID: <${randomBytes(12).toString('hex')}@${domain}>`, 'MIME-Version: 1.0', 'Auto-Submitted: auto-generated'];
+  const lines = (b: string) => b.match(/.{1,76}/g) ?? [''];
+  const files = (m.attachments ?? []).filter(f => ATTACH_TYPES.includes(f.contentType) && /^[A-Za-z0-9+/]*={0,2}$/.test(f.base64));
+  if (!files.length) return [...head, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', ...lines(b64(m.text))].join('\r\n');
+  const bound = 'part-' + randomBytes(12).toString('hex');
+  const out = [...head, `Content-Type: multipart/mixed; boundary="${bound}"`, '', `--${bound}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', ...lines(b64(m.text))];
+  for (const f of files) {
+    const name = clean(f.filename).replace(/[^A-Za-z0-9 ._-]/g, '_').slice(0, 80) || 'report';
+    out.push(`--${bound}`, `Content-Type: ${f.contentType}; name="${name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${name}"`, '', ...lines(f.base64));
+  }
+  out.push(`--${bound}--`);
+  return out.join('\r\n');
 }
 
 /** Send one message over SMTP. Resolves when the server has accepted it; rejects with a message fit for the screen. */

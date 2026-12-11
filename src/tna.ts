@@ -230,8 +230,8 @@ export class TnaService {
       daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate }));
   }
 
-  report(tenant: string, kind: string, from: string, to: string, now = Date.now()) {
-    const ts = this.timesheet(tenant, from, to, undefined, now);
+  report(tenant: string, kind: string, from: string, to: string, now = Date.now(), f: { personId?: string; only?: Set<string> } = {}) {
+    const ts = this.timesheet(tenant, from, to, f.personId, now).filter(r => !f.only || f.only.has(r.personId));
     const pick = (f: (r: DayRow) => boolean) => ts.filter(f);
     switch (kind) {
       case 'late': return pick(r => r.lateMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, firstIn: r.firstIn, lateMin: r.lateMin }));
@@ -241,7 +241,7 @@ export class TnaService {
       case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));
       case 'firstinlastout': return pick(r => !!r.firstIn).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut ?? '', workedHours: hours(r.workedMin), status: r.status }));
       case 'incomplete': return pick(r => r.status === 'incomplete').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', problem: r.note }));
-      case 'hours': return this.summary(tenant, from, to, undefined, now).map(s => ({ name: s.name, employeeNo: s.employeeNo, daysWorked: s.daysWorked, normalHours: hours(s.normalMin), overtimeHours: hours(s.overtimeMin), sundayHours: hours(s.sundayMin), holidayHours: hours(s.holidayMin) }));
+      case 'hours': return this.summary(tenant, from, to, f.personId, now).filter(s => !f.only || f.only.has(s.personId)).map(s => ({ name: s.name, employeeNo: s.employeeNo, daysWorked: s.daysWorked, normalHours: hours(s.normalMin), overtimeHours: hours(s.overtimeMin), sundayHours: hours(s.sundayMin), holidayHours: hours(s.holidayMin) }));
       default: throw new HttpError(404, 'unknown report');
     }
   }

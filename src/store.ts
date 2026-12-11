@@ -169,11 +169,15 @@ export class Store {
   dueEmails(now = Date.now(), limit = 20): { id: number; tenant: string; attempts: number; msg: any }[] {
     return (this.db.prepare('select id,tenant,attempts,json from email where sent_at is null and attempts<5 and next_at<=? order by id limit ?').all(now, limit) as any[]).map(r => ({ id: r.id, tenant: r.tenant, attempts: r.attempts, msg: JSON.parse(r.json) }));
   }
-  emailSent(id: number, now = Date.now()) { this.db.prepare('update email set sent_at=?, error=null where id=?').run(now, id); }
+  emailSent(id: number, now = Date.now()) {
+    const r = this.db.prepare('select json from email where id=?').get(id) as any;
+    let json = r?.json; try { const m = JSON.parse(json); if (m.attachments) { delete m.attachments; json = JSON.stringify(m); } } catch { /* keep as is */ } // attached files are not kept once delivered
+    this.db.prepare('update email set sent_at=?, error=null, json=? where id=?').run(now, json, id);
+  }
   emailFailed(id: number, error: string, nextAt: number) { this.db.prepare('update email set attempts=attempts+1, error=?, next_at=? where id=?').run(error.slice(0, 300), nextAt, id); }
   emailLog(tenant: string, limit = 50) {
     return (this.db.prepare('select id,json,attempts,next_at,sent_at,error from email where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => { const m = JSON.parse(r.json);
-      return { id: r.id, to: m.to, subject: m.subject, rule: m.rule, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
+      return { id: r.id, to: m.to, subject: m.subject, rule: m.rule, files: m.files, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
   }
   emailsSince(tenant: string, sinceIso: string): number { return (this.db.prepare('select json from email where tenant=?').all(tenant) as any[]).filter(r => JSON.parse(r.json).at >= sinceIso).length; }
   purgeEmails(beforeMs: number) { this.db.prepare('delete from email where (sent_at is not null and sent_at<?) or (sent_at is null and attempts>=5 and next_at<?)').run(beforeMs, beforeMs); }
