@@ -47,8 +47,10 @@ const auth = new AuthService(store, { requireTotpForAdmins: process.env.ACCESSCT
 
 // First admin: ACCESSCTL_BOOTSTRAP="tenant:username:password" (only used while the tenant has no admins).
 const boot = process.env.ACCESSCTL_BOOTSTRAP?.split(':');
-if (boot && boot.length >= 3 && !store.countAdmins(boot[0]))
-  await auth.createAdmin(boot[0], boot[1], boot.slice(2).join(':'), 'admin', 'bootstrap');
+if (boot && boot.length >= 3 && !store.countAdmins(boot[0])) {
+  try { await auth.createAdmin(boot[0], boot[1], boot.slice(2).join(':'), 'admin', 'bootstrap'); }
+  catch (e: any) { console.error(`ACCESSCTL_BOOTSTRAP could not create the first admin: ${e?.message ?? e}`); process.exit(1); }
+}
 if (demo && !store.countAdmins('demo')) {
   const pw = process.env.ACCESSCTL_DEMO_PASSWORD ?? `Demo-${randomBytes(6).toString('hex')}!x`;
   await auth.createAdmin('demo', 'admin', pw, 'admin', 'bootstrap');
