@@ -28,7 +28,7 @@ test('licence: levels decide the modules, Global Flexible is ticked per client, 
   let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', [], 10, 2, 1, false, false]);
   assert.throws(() => lic.require('acme', 'visitors', NOW), /Visitors and contractors is not part of your licence \(Basic\)\. Contact your supplier/);
   lic.set('acme', { level: 'standard' }); s = lic.state('acme', NOW);
-  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding'], null, undefined], 'no limits and no end date unless given');
+  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding'], null, undefined], 'no limits and no end date unless given');
   lic.set('acme', { level: 'enterprise', ai: true }); assert.deepEqual([lic.state('acme', NOW).features.length, lic.state('acme', NOW).ai], [Object.keys(FEATURES).length, true]);
   lic.set('acme', { level: 'enterprise' }); assert.equal(lic.state('acme', NOW).ai, false, 'AI is in the level but the supplier has not switched it on for this client');
   lic.set('acme', { level: 'flexible', features: ['apb', 'tna'], ai: true }); assert.deepEqual([lic.state('acme', NOW).features, lic.state('acme', NOW).ai], [['tna', 'apb'], false], 'AI ticked without the AI module does nothing');
@@ -114,7 +114,7 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   for (const p of ['people', 'devices', 'events', 'dashboard', 'reports/onsite', 'reports/onsite?format=csv', 'tna/shifts', 'roles', 'areas', 'branding']) assert.equal((await call(c, 'GET', p)).status, 200, p + ' is in every level');
   // the supplier upgrades the client: it applies on the client's next request
   assert.equal((await call(sa, 'POST', 'platform/tenants/acme/licence', { level: 'standard', maxPeople: 5, maxDevices: 1, term: 'annual', validTo: '2099-01-31' })).status, 200);
-  assert.equal((await call(c, 'GET', 'visits')).status, 200); assert.equal((await call(c, 'GET', 'tna/timesheet')).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).status, 201);
+  assert.equal((await call(c, 'GET', 'visits')).status, 403, 'visitor management is Enterprise'); assert.equal((await call(c, 'GET', 'tna/timesheet')).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).status, 201);
   assert.equal((await call(c, 'POST', 'areas/yard', {})).status, 403, 'anti-passback is Enterprise');
   const list = (await call(sa, 'GET', 'platform/tenants')).json, row = list.tenants.find((x: any) => x.tenant === 'acme');
   assert.deepEqual([list.tenants.map((x: any) => x.tenant), row.levelName, row.people, row.maxPeople, row.devices, row.status, row.admins, Object.keys(list.levelNames)], [['acme'], 'Standard', 3, 5, 1, 'active', 1, ['basic', 'standard', 'enterprise', 'flexible']]);

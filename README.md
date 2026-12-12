@@ -361,7 +361,7 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 
 | Module | Basic | Standard | Enterprise |
 |---|---|---|---|
-| Visitors and contractors | | yes | yes |
+| Visitors and contractors | | | yes |
 | Time & attendance | | yes | yes |
 | Email alerts | | yes | yes |
 | PDF reports | | yes | yes |

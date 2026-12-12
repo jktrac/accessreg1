@@ -16,7 +16,7 @@ export const FEATURES: Record<string, string> = {
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: [], standard: ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding'], enterprise: Object.keys(FEATURES) };
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: [], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding'], enterprise: Object.keys(FEATURES) };
 const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
 const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14;
 
