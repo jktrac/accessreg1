@@ -1,5 +1,6 @@
 // A customer's own name and logo, shown in the page header and printed on PDF reports.
 import { inflateSync, deflateSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
@@ -98,4 +99,15 @@ export function pdfLogo(b: Branding): PdfImage | undefined {
   else { const d = decodePng(raw); img = { width: d.width, height: d.height, filter: 'FlateDecode', colors: d.colors, data: deflateSync(d.pixels), alpha: d.alpha && deflateSync(d.alpha) }; }
   if (cache.size > 50) cache.clear();
   cache.set(key, img); return img;
+}
+
+/** The product name, on every screen, email and report. The customer's own name and logo (above) sit beside it, never in its place. */
+export const PRODUCT = 'Access Register';
+let product: PdfImage | undefined | null = null;
+/** The product's logo for a PDF: printed when the customer has not set a logo of their own. */
+export function productPdfLogo(): PdfImage | undefined {
+  if (product !== null) return product;
+  try { const d = decodePng(readFileSync(new URL('../ui/brand/logo-print.png', import.meta.url))); product = { width: d.width, height: d.height, filter: 'FlateDecode', colors: d.colors, data: deflateSync(d.pixels), alpha: d.alpha && deflateSync(d.alpha) }; }
+  catch { product = undefined; }                                       // a missing file must not stop a report
+  return product;
 }

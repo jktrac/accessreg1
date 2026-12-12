@@ -140,7 +140,7 @@ export function tablePdf(t: PdfTable): Buffer {
   }
   objs[0] = Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'latin1');
   objs[1] = Buffer.from(`<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`, 'latin1');
-  const info = add(`<< /Title ${hex(bytes(t.title).slice(0, 110))} /Producer ${hex(bytes('Access Control'))} >>`);
+  const info = add(`<< /Title ${hex(bytes(t.title).slice(0, 110))} /Producer ${hex(bytes('Access Register'))} >>`);
   const parts: Buffer[] = [Buffer.from('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n', 'latin1')], offs: number[] = []; let pos = parts[0].length;
   objs.forEach((o, i) => { const b = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`, 'latin1'), o, Buffer.from('\nendobj\n', 'latin1')]); offs.push(pos); pos += b.length; parts.push(b); });
   parts.push(Buffer.from(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${pos}\n%%EOF\n`, 'latin1'));

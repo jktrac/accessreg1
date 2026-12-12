@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { EMAIL } from './mail.ts';
-import { REPORT_DEFS, runReport, reportPdf, reportCsvLocal, reportSubtitle, siteOffset, type ReportContext, type ReportParams } from './reports.ts';
+import { REPORT_DEFS, runReport, reportPdf, reportXlsx, reportCsvLocal, reportSubtitle, siteOffset, type ReportContext, type ReportParams } from './reports.ts';
 
 const DAY = 86_400_000, MAX_ATTACH = 10 * 1024 * 1024;
 export const PERIODS: Record<string, string> = { today: 'Today so far', yesterday: 'Yesterday', last7: 'Last 7 days', lastWeek: 'Last week (Monday to Sunday)', thisMonth: 'This month so far', lastMonth: 'Last month', last30: 'Last 30 days' };
@@ -13,7 +13,7 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 export interface ReportSchedule {
   id: string; name: string; report: string; params: ReportParams; period?: string;
   frequency: 'daily' | 'weekly' | 'monthly'; time: string; weekday?: number; monthDay?: number;
-  format: 'pdf' | 'csv' | 'both'; recipients: string[]; skipEmpty: boolean; enabled: boolean;
+  format: 'pdf' | 'csv' | 'xlsx' | 'both'; recipients: string[]; skipEmpty: boolean; enabled: boolean;
   nextRunAt?: string; lastRunAt?: string; lastResult?: string;
 }
 
@@ -70,7 +70,7 @@ export class ReportScheduler {
     const weekday = Number(input.weekday), monthDay = Number(input.monthDay);
     if (frequency === 'weekly' && !(Number.isInteger(weekday) && weekday >= 0 && weekday <= 6)) throw new HttpError(400, 'choose the day of the week');
     if (frequency === 'monthly' && !(Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 28)) throw new HttpError(400, 'the day of the month must be 1 to 28');
-    const format = input.format ?? 'pdf'; if (!['pdf', 'csv', 'both'].includes(format)) throw new HttpError(400, 'choose PDF, CSV or both');
+    const format = input.format ?? 'pdf'; if (!['pdf', 'csv', 'xlsx', 'both'].includes(format)) throw new HttpError(400, 'choose PDF, Excel, CSV, or PDF and CSV');
     const recipients = [...new Set((Array.isArray(input.recipients) ? input.recipients : String(input.recipients ?? '').split(/[,;\s]+/)).map((x: any) => String(x).trim().toLowerCase()).filter(Boolean))] as string[];
     if (!recipients.length) throw new HttpError(400, 'add at least one email address');
     if (recipients.length > 20) throw new HttpError(400, 'at most 20 addresses');
@@ -97,8 +97,9 @@ export class ReportScheduler {
     if (!r.rows.length && s.skipEmpty) return 'Nothing to report, so no email was sent.';
     const stamp = new Date(now + off * 60_000).toISOString().slice(0, 10), base = `${s.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'report'} ${stamp}`;
     let files: { filename: string; contentType: string; base64: string }[] = [];
-    if (s.format !== 'csv') files.push({ filename: base + '.pdf', contentType: 'application/pdf', base64: reportPdf(this.store, tenant, r, now).toString('base64') });
-    if (s.format !== 'pdf') files.push({ filename: base + '.csv', contentType: 'text/csv; charset=utf-8', base64: Buffer.from(reportCsvLocal(this.store, tenant, r), 'utf8').toString('base64') });
+    if (s.format === 'xlsx') files.push({ filename: base + '.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: reportXlsx(this.store, tenant, r, now).toString('base64') });
+    else if (s.format !== 'csv') files.push({ filename: base + '.pdf', contentType: 'application/pdf', base64: reportPdf(this.store, tenant, r, now).toString('base64') });
+    if (s.format === 'csv' || s.format === 'both') files.push({ filename: base + '.csv', contentType: 'text/csv; charset=utf-8', base64: Buffer.from(reportCsvLocal(this.store, tenant, r), 'utf8').toString('base64') });
     let note = '';
     if (files.reduce((n, f) => n + f.base64.length, 0) > MAX_ATTACH) {            // too big for most mailboxes: keep the smallest file that fits
       files = files.filter(f => f.base64.length <= MAX_ATTACH).sort((a, b) => a.base64.length - b.base64.length).slice(0, 1);
@@ -106,7 +107,7 @@ export class ReportScheduler {
       note = '\nThe other file was too large to email and was left out.';
     }
     const text = [`${r.label}: ${s.name}`, ...reportSubtitle(r, off), `${r.rows.length} row(s).` + (r.truncated ? ' The report was cut off at its row limit.' : ''), '',
-      r.rows.length ? 'The report is attached.' : 'There is nothing to report for this period. The attached report is empty.', note.trim(), '', 'This email was sent automatically by Access Control.'].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+      r.rows.length ? 'The report is attached.' : 'There is nothing to report for this period. The attached report is empty.', note.trim(), '', 'This email was sent automatically by Access Register.'].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
     this.store.queueEmail(tenant, { to: s.recipients, subject: `${s.name} (${stamp})`, text, rule: 'Report: ' + s.name, at: new Date(now).toISOString(), files: files.map(f => f.filename), attachments: files }, now);
     return `Queued for ${s.recipients.length} recipient(s): ${r.rows.length} row(s).`;
   }

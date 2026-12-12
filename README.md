@@ -1,4 +1,4 @@
-# accessctl (phase-one core)
+# Access Register
 Vendor-neutral access control core. Run tests: `npm test` (Node 22.18+, no dependencies).
 - src/types.ts        domain model (tenant-scoped), normalised events, driver capabilities
 - src/drivers/        DeviceDriver contract, registry, host (local now; remote site-agent later), simulator
@@ -273,7 +273,9 @@ The Reports screen lists the access reports and the time & attendance reports to
 - The people details (masterfile) report cannot be scheduled, because it holds ID numbers and email is not encrypted.
 - Attachments over about 7 MB are not sent: the smaller of the two files goes alone, or the run reports that the report is too large.
 - Emailed CSV files use site time and open directly in Excel. The "Download CSV" button still gives times in UTC (ISO format), as before.
-- Not built: Excel (.xlsx) output, daylight-saving time zones for schedules (fixed offset).
+- **Excel**: every report also downloads as an Excel workbook ("Download Excel"), and a scheduled report can be sent as Excel. One sheet: title, period and filters at the top, a bold header row that stays in view and has filter arrows, all columns, times in site time. Counts and hours are numbers that can be summed; card, ID and employee numbers stay text so leading zeros survive. Written by the program itself (src/xlsx.ts), no library. Not part of a licence module: it is always on, like CSV.
+- Excel output was checked by opening it with openpyxl and LibreOffice. Not yet opened in Microsoft Excel itself or Numbers.
+- Not built: daylight-saving time zones for schedules (fixed offset).
 
 ## Email alerts
 
@@ -420,6 +422,19 @@ Each run it downloads the latest version from GitHub into an `app` folder beside
 ## Terminals that do not answer
 
 Screens no longer wait for a terminal that is switched off or unreachable. The Dashboard and Devices screens show the last known state at once and check again in the background; a terminal that answers quickly is still shown fresh. The very first look at a terminal waits up to 1.5 seconds and then shows "checking…". Opening another screen shows "Loading…" immediately.
+
+## Filters and pages on Events and Audit
+- **Events**: filter by from/to time, terminal, kind of event and person (part of a name, an employee number or a user number). 100 rows a page with "Older" and "Newer"; the count shows how many match. The search runs in the database, so it covers every stored event, not only the latest few hundred. Filters stay set while you visit other screens; the 4-second refresh keeps them.
+- A user type limited to sites or areas still sees only events from its own terminals, and the counts are of those.
+- **Audit**: filter by from/to time, who, what (one action, or a whole group such as all "person" actions) and any text in the entry. Paged the same way. "Download CSV" gives every matching entry (up to 50,000), and the download is itself recorded as `audit.export`.
+- API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
+- Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
+
+## Product branding
+- The product is **Access Register**: its logo is on the sign-in page, its mark and name in the header of every page, and it is the browser tab icon. Colours come from the logo: deep navy header, bright blue for buttons and the active tab, lighter blue for highlights. Light and dark mode both follow it.
+- The client's own name and logo (Settings, "Company name and logo") sit beside the product's in the header, on a white plate so any logo stays readable on the navy bar. They are separate things: a client can never replace the product logo.
+- PDF reports print the client's logo when they have set one, and the Access Register logo when they have not. The footer always names Access Register. Emails are signed "Access Register".
+- Files: `ui/brand/logo.png` (sign-in page), `mark.png` (header), `favicon.png`, `logo-print.png` (PDFs, on white). To change the artwork, replace those four files.
 
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),

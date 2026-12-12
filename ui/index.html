@@ -3,15 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Access Control Admin</title>
+<title>Access Register</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --mute:#667085; --line:#e3e6ea; --accent:#1f6feb; --ok:#1a7f37; --bad:#c62828; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --card:#1d2127; --ink:#e8eaed; --mute:#98a2b3; --line:#2d333b; --accent:#5b9dff; --ok:#4cc26b; --bad:#ff7b72; } }
+  /* Access Register colours, taken from the logo: deep navy, the bright blue of "Register", the lighter blue of the swoosh. */
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#0c1a30; --mute:#5b6b82; --line:#dce3ee; --accent:#0a66f0; --accent2:#01a5fd; --navy:#0c1a30; --navy2:#12305c; --ok:#1a7f37; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0a1322; --card:#111e33; --ink:#e6edf7; --mute:#93a4bd; --line:#22344f; --accent:#2f8bff; --accent2:#4cc0ff; --ok:#4cc26b; --bad:#ff7b72; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
-  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:12px 16px; background:var(--card); border-bottom:1px solid var(--line); }
-  h1 { font-size:17px; margin:0 auto 0 0; }
+  header { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; padding:10px 16px; background:linear-gradient(90deg, var(--navy), var(--navy2)); color:#fff; border-bottom:3px solid var(--accent); }
+  h1 { font-size:17px; margin:0 auto 0 0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .wordmark { font-weight:800; letter-spacing:-0.02em; font-size:19px; white-space:nowrap; } .wordmark b { color:var(--accent2); font-weight:800; }
+  #brandbox { display:inline-flex; align-items:center; gap:8px; padding-left:12px; margin-left:2px; border-left:1px solid rgba(255,255,255,.25); font-size:14px; font-weight:600; }
+  #brandbox:empty, #brandbox[hidden] { display:none; }
+  #brandlogo { height:30px; max-width:150px; object-fit:contain; background:#fff; border-radius:5px; padding:3px 6px; }
+  header #ver { color:rgba(255,255,255,.6); }
   nav { display:flex; gap:4px; flex-wrap:wrap; }
+  header button { background:transparent; border-color:transparent; color:#dbe6f7; }
+  header button:hover { background:rgba(255,255,255,.1); }
+  header button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  header #out { border-color:rgba(255,255,255,.3); }
+  a { color:var(--accent); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent2); outline-offset:1px; }
   button, input, select { font:inherit; color:inherit; }
   button { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
   button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
@@ -35,13 +48,14 @@
   .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; align-items:start; } .cols > * { min-width:0; } .cols .card { margin-bottom:16px; overflow-x:auto; }
   .issues { margin:6px 0 0; padding:0; list-style:none; font-size:12.5px; width:300px; max-width:100%; white-space:normal; } .issues li { color:var(--bad); margin-top:3px; }
   .acts { display:flex; flex-wrap:wrap; gap:6px; }
-  #login { max-width:380px; margin:12vh auto; }
+  #login { max-width:400px; margin:10vh auto; border-top:4px solid var(--accent); }
+  #loginlogo { display:block; width:100%; max-width:320px; margin:6px auto 18px; background:#fff; border-radius:8px; padding:8px 10px; }
   #msg { color:var(--bad); min-height:1.4em; }
 </style>
 </head>
 <body>
 <div id="login" class="card">
-  <h1>Access Control Admin</h1>
+  <img id="loginlogo" src="/brand/logo.png" alt="Access Register" width="840" height="273" style="height:auto">
   <form id="loginForm">
     <div class="row"><input id="ten" placeholder="Tenant" autocomplete="organization" style="flex:1"></div>
     <div class="row"><input id="usr" placeholder="Username" autocomplete="username" style="flex:1"></div>
@@ -51,7 +65,7 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1><img id="brandlogo" alt="" hidden style="height:30px;max-width:160px;vertical-align:middle;margin-right:10px;object-fit:contain"><span id="brandname"></span>Access Control <span id="ver" class="mute" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <main id="view"></main>
 </div>
@@ -92,6 +106,8 @@ function drawJpeg(source, w, hgt) {
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
+let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
+const EVENT_KINDS = [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['door_alarm', 'Door alarm'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached'], ['apb_reset', 'Anti-passback status set by an admin'], ['device_offline', 'Terminal offline'], ['device_online', 'Terminal back online']];
 let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
 let flash = ''; // one-off confirmation shown at the top of the Devices screen after a change
 let peopleFilter = '';
@@ -489,7 +505,26 @@ const views = {
       peopleCard, bulk];
   },
   async events() {
-    const [list, people] = await Promise.all([api('GET', 'events?limit=100'), api('GET', 'people')]);
+    const PAGE = 100, qs = new URLSearchParams({ paged: '1', limit: PAGE, offset: evF.offset });
+    for (const k of ['deviceId', 'type', 'person']) if (evF[k]) qs.set(k, evF[k]);
+    for (const k of ['from', 'to']) if (evF[k]) qs.set(k, new Date(evF[k]).toISOString());
+    const [found, people, devs] = await Promise.all([api('GET', 'events?' + qs), api('GET', 'people'), api('GET', 'devices/areas')]);
+    if (!found.rows.length && found.total && evF.offset) { evF.offset = Math.max(0, Math.floor((found.total - 1) / PAGE) * PAGE); return views.events(); } // the page emptied behind us
+    const list = found.rows, set = (k, v) => { evF[k] = v; evF.offset = 0; render(); };
+    const inp = (id, k, type, extra) => { const e = h('input', { id, type, ...extra }); e.value = evF[k] || ''; e.onchange = () => set(k, e.value.trim()); return e; };
+    const sel = (id, k, any, opts) => { const e = h('select', { id }, [h('option', { value: '' }, any), ...opts.map(([v, t]) => h('option', { value: v }, t))]); e.value = evF[k] || ''; e.onchange = () => set(k, e.value); return e; };
+    const flab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+    const filtered = ['from', 'to', 'deviceId', 'type', 'person'].some(k => evF[k]);
+    const bar = h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' },
+      flab('From', inp('ev-from', 'from', 'datetime-local')), flab('To', inp('ev-to', 'to', 'datetime-local')),
+      flab('Terminal', sel('ev-device', 'deviceId', 'Any terminal', devs.map(d => [d.id, d.id]))),
+      flab('Event', sel('ev-type', 'type', 'Any event', EVENT_KINDS)),
+      flab('Person', inp('ev-person', 'person', 'search', { placeholder: 'Name or number' })),
+      filtered ? h('button', { id: 'ev-clear', onclick: () => { evF = { offset: 0 }; render(); } }, 'Clear filters') : ''));
+    const pager = h('div', { class: 'row', style: 'margin-top:10px;align-items:center' },
+      h('span', { class: 'mute', id: 'ev-count' }, found.total ? `Showing ${evF.offset + 1} to ${evF.offset + list.length} of ${found.total}` + (filtered ? ' matching' : '') : filtered ? 'Nothing matches these filters.' : 'No events yet.'),
+      evF.offset ? h('button', { id: 'ev-prev', onclick: () => { evF.offset = Math.max(0, evF.offset - PAGE); render(); } }, 'Newer') : '',
+      evF.offset + list.length < found.total ? h('button', { id: 'ev-next', onclick: () => { evF.offset += PAGE; render(); } }, 'Older') : '');
     const names = Object.fromEntries(people.map(p => [p.id, `${p.firstName} ${p.lastName}`]));
     const asg = h('div', { class: 'card', hidden: '', id: 'asg' });
     const assign = e => {
@@ -505,10 +540,10 @@ const views = {
       asg.hidden = false; asg.scrollIntoView({ block: 'nearest' });
     };
     const canAssign = role === 'admin' || role === 'operator';
-    return [asg, h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason', ''], list.map(e => [
-      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace('_', ' ')), names[e.userId] || e.userId || '',
+    return [bar, asg, h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason', ''], list.map(e => [
+      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace(/_/g, ' ')), names[e.userId] || e.userId || '',
       (e.reason || '') + (e.cardEnding ? ` (card ending ${e.cardEnding}${e.cardHolder ? ', assigned to ' + e.cardHolder + ' here' : ''})` : ''),
-      e.assignable && canAssign ? h('button', { onclick: () => assign(e) }, 'Assign card') : ''])))];
+      e.assignable && canAssign ? h('button', { onclick: () => assign(e) }, 'Assign card') : ''])), pager)];
   },
   async sync() {
     const s = await api('GET', 'sync/status');
@@ -609,7 +644,7 @@ const views = {
       const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value.replace('.', '-') + '.' + kind2 }); document.body.append(a); a.click(); a.remove();
     } catch (e) { warn(e); } };
     const cards = [h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Report', kind), ...Object.values(boxes)),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), licensed('pdf') ? h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF') : '',
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), h('button', { id: 'rp-xlsx', onclick: () => download('xlsx') }, 'Download Excel'), licensed('pdf') ? h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF') : '',
         admin && sched ? h('button', { id: 'rp-sched', onclick: () => form(null) }, 'Email this report on a schedule…') : ''), note), out];
 
     // ---- scheduled emails (admins)
@@ -626,7 +661,7 @@ const views = {
       const wd = h('select', { id: 'rs-weekday' }, opt.weekdays.map((v, i) => h('option', { value: String(i) }, v))); wd.value = String(s && s.weekday !== undefined ? s.weekday : 1);
       const md = h('input', { id: 'rs-monthday', type: 'number', min: '1', max: '28', value: String((s && s.monthDay) || 1), style: 'width:80px' });
       const tm = h('input', { id: 'rs-time', type: 'time', value: s ? s.time : '06:00' });
-      const fm = h('select', { id: 'rs-format' }, [['pdf', 'PDF'], ['csv', 'CSV (opens in Excel)'], ['both', 'PDF and CSV']].map(([k, v]) => h('option', { value: k }, v))); fm.value = s ? s.format : 'pdf';
+      const fm = h('select', { id: 'rs-format' }, [['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV'], ['both', 'PDF and CSV']].map(([k, v]) => h('option', { value: k }, v))); fm.value = s ? s.format : 'pdf';
       const to2 = h('input', { id: 'rs-to', value: s ? s.recipients.join(', ') : '', placeholder: 'name@company.co.za, another@company.co.za', style: 'min-width:340px' });
       const se = h('input', { type: 'checkbox', id: 'rs-skip' }); se.checked = !!(s && s.skipEmpty);
       const on = h('input', { type: 'checkbox', id: 'rs-on' }); on.checked = !s || s.enabled;
@@ -647,7 +682,7 @@ const views = {
     if (admin && sched) cards.push(h('div', { class: 'card', id: 'rs-card' }, h('h3', {}, 'Reports sent by email'),
       h('p', { class: 'mute' }, `A scheduled report is emailed as an attachment at the set time (site time, ${zone}). The mail server is set under Settings. To add one, set up the report above and press "Email this report on a schedule".`),
       sched.length ? h('div', { style: 'overflow-x:auto' }, table(['Name', 'Report', 'When', 'To', 'Next', 'Last run', ''], sched.map(s => [s.name + (s.enabled ? '' : ' (off)'),
-        h('span', { style: 'white-space:normal' }, (DEFS[s.report] ? DEFS[s.report].label : s.report) + (s.period ? ', ' + opt.periods[s.period].toLowerCase() : '') + (filt(s) ? ' (' + filt(s) + ')' : '') + ', ' + (s.format === 'both' ? 'PDF and CSV' : s.format.toUpperCase())),
+        h('span', { style: 'white-space:normal' }, (DEFS[s.report] ? DEFS[s.report].label : s.report) + (s.period ? ', ' + opt.periods[s.period].toLowerCase() : '') + (filt(s) ? ' (' + filt(s) + ')' : '') + ', ' + (s.format === 'both' ? 'PDF and CSV' : s.format === 'xlsx' ? 'Excel' : s.format.toUpperCase())),
         when(s), h('span', { style: 'white-space:normal' }, s.recipients.join(', ')), s.enabled && s.nextRunAt ? fmt(s.nextRunAt) : '',
         h('span', { style: 'white-space:normal', class: /^(Failed|Not sent|Skipped)/.test(s.lastResult || '') ? 'bad' : '' }, s.lastRunAt ? fmt(s.lastRunAt) + ': ' + s.lastResult : 'not yet'),
         h('span', { class: 'acts' }, h('button', { onclick: async () => { try { const r = await api('POST', `report-schedules/${s.id}/run`, {}); await render(); $('rs-flash').textContent = `${s.name}: ${r.result}`; } catch (e) { warn(e); } } }, 'Send now'),
@@ -902,7 +937,7 @@ const views = {
       let picked;                                                    // base64 of a newly chosen file; undefined = leave the logo as it is
       file.onchange = () => { const f = file.files[0]; if (!f) return; if (f.size > 300000) { msg.textContent = `That file is ${Math.round(f.size / 1024)} KB. 300 KB at most.`; msg.className = 'bad'; file.value = ''; return; }
         const rd = new FileReader(); rd.onload = () => { picked = String(rd.result).split(',')[1]; prev.src = rd.result; prev.hidden = false; msg.textContent = 'Not saved yet.'; msg.className = 'mute'; }; rd.readAsDataURL(f); };
-      const save = async body => { try { const r = await api('POST', 'branding', body); applyBrand(r); picked = undefined; file.value = ''; if (r.logo) { prev.src = r.logo.dataUrl; prev.hidden = false; } else prev.hidden = true; msg.textContent = 'Saved. It shows at the top of the page and on PDF reports.'; msg.className = 'ok'; } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
+      const save = async body => { try { const r = await api('POST', 'branding', body); applyBrand(r); picked = undefined; file.value = ''; if (r.logo) { prev.src = r.logo.dataUrl; prev.hidden = false; } else prev.hidden = true; msg.textContent = 'Saved. It shows at the top of the page, beside the Access Register logo, and on PDF reports.'; msg.className = 'ok'; } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
       cards.push(h('div', { class: 'card', id: 'br-card' }, h('h3', {}, 'Company name and logo'),
         h('p', { class: 'mute' }, 'Shown at the top of every page and printed on PDF reports, including the ones sent by email. Logo: PNG or JPEG, up to 300 KB. A wide logo on a white or transparent background prints best.'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company name', nm), fld('Logo file', file), prev),
@@ -921,7 +956,7 @@ const views = {
       const ms = h('select', { id: 'em-sec' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (trusted relay only)']].map(([v, t]) => h('option', { value: v }, t))); ms.value = mail.security || 'starttls';
       ms.onchange = () => { mp.value = ms.value === 'tls' ? '465' : ms.value === 'starttls' ? '587' : '25'; };
       const mu = h('input', { id: 'em-user', value: mail.username || '', autocomplete: 'off' }), mw = h('input', { id: 'em-pass', type: 'password', autocomplete: 'new-password', placeholder: mail.hasPassword ? 'Saved. Leave empty to keep' : '' });
-      const mf = h('input', { id: 'em-from', type: 'email', value: mail.fromAddress || '', placeholder: 'access@yourcompany.co.za' }), mn = h('input', { id: 'em-name', value: mail.fromName || 'Access Control' });
+      const mf = h('input', { id: 'em-from', type: 'email', value: mail.fromAddress || '', placeholder: 'access@yourcompany.co.za' }), mn = h('input', { id: 'em-name', value: mail.fromName || 'Access Register' });
       const mt = h('input', { id: 'em-to', type: 'email', placeholder: 'Send a test to…' }), mm = h('span', { id: 'em-msg', class: 'mute' });
       const say = (el, t, bad) => { el.textContent = t; el.className = bad ? 'bad' : 'ok'; };
       const saveMail = async () => { try { await api('POST', 'settings/email', { host: mh.value.trim(), port: Number(mp.value), security: ms.value, username: mu.value.trim() || undefined, password: mw.value || undefined, fromAddress: mf.value.trim(), fromName: mn.value.trim() }); mw.value = ''; $('em-state').textContent = 'Alerts are sent through this mail server.'; say(mm, 'Mail settings saved.'); return true; } catch (e) { say(mm, 'Not saved: ' + e.message, true); return false; } };
@@ -1019,8 +1054,29 @@ const views = {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'pl-new', onclick: () => form(null, true) }, 'New client')), box), levelCard];
   },
   async audit() {
-    const list = await api('GET', 'audit');
-    return [h('div', { class: 'card' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, a.detail])))];
+    const PAGE = 100, q = () => { const p = new URLSearchParams(); for (const k of ['actor', 'action', 'q']) if (auF[k]) p.set(k, auF[k]); for (const k of ['from', 'to']) if (auF[k]) p.set(k, new Date(auF[k]).toISOString()); return p; };
+    const qs = q(); qs.set('paged', '1'); qs.set('limit', PAGE); qs.set('offset', auF.offset);
+    const found = await api('GET', 'audit?' + qs), list = found.rows, set = (k, v) => { auF[k] = v; auF.offset = 0; render(); };
+    const inp = (id, k, type, extra) => { const e = h('input', { id, type, ...extra }); e.value = auF[k] || ''; e.onchange = () => set(k, e.value.trim()); return e; };
+    const flab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+    // "person.update" and "person.delete" share the first part "person": offer both the group and each action
+    const groups = [...new Set(found.actions.map(a => a.split('.')[0]))].filter(g => found.actions.filter(a => a.startsWith(g + '.')).length > 1);
+    const act = h('select', { id: 'au-action' }, [h('option', { value: '' }, 'Any action'), ...[...groups.map(g => [g + '.', 'All "' + g + '" actions']), ...found.actions.map(a => [a, a])].map(([v, t]) => h('option', { value: v }, t))]); act.value = auF.action || ''; act.onchange = () => set('action', act.value);
+    const filtered = ['from', 'to', 'actor', 'action', 'q'].some(k => auF[k]);
+    const csv = async () => { try {
+      const p = q(); p.set('format', 'csv'); const r = await fetch('/api/audit?' + p, { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: 'audit-trail.csv' }); document.body.append(a); a.click(); a.remove();
+    } catch (e) { warn(e); } };
+    const bar = h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' },
+      flab('From', inp('au-from', 'from', 'datetime-local')), flab('To', inp('au-to', 'to', 'datetime-local')), flab('Who', inp('au-actor', 'actor', 'search', { placeholder: 'Username' })), flab('What', act),
+      flab('Any text', inp('au-q', 'q', 'search', { placeholder: 'A name, a terminal, a number' })),
+      filtered ? h('button', { id: 'au-clear', onclick: () => { auF = { offset: 0 }; render(); } }, 'Clear filters') : '', h('button', { id: 'au-csv', onclick: csv }, 'Download CSV')));
+    const pager = h('div', { class: 'row', style: 'margin-top:10px;align-items:center' },
+      h('span', { class: 'mute', id: 'au-count' }, found.total ? `Showing ${auF.offset + 1} to ${auF.offset + list.length} of ${found.total}` + (filtered ? ' matching' : '') : 'Nothing matches these filters.'),
+      auF.offset ? h('button', { id: 'au-prev', onclick: () => { auF.offset = Math.max(0, auF.offset - PAGE); render(); } }, 'Newer') : '',
+      auF.offset + list.length < found.total ? h('button', { id: 'au-next', onclick: () => { auF.offset += PAGE; render(); } }, 'Older') : '');
+    return [bar, h('div', { class: 'card' }, h('div', { style: 'overflow-x:auto' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, h('span', { style: 'white-space:normal;word-break:break-word' }, a.detail)]))), pager)];
   },
 };
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
@@ -1040,7 +1096,7 @@ async function render() {
 // A line under the header when the licence needs attention (ending soon, ended, suspended, over its limits).
 function showLicence() { const el = $('licmsg'); const t = licence && licence.message; el.hidden = !t; el.textContent = t || ''; el.className = 'card ' + (licence && (licence.readOnly || licence.status === 'grace') ? 'bad' : ''); }
 // The customer's own name and logo in the page header.
-function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name + '  ·  ' : ''; }
+function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
 function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';

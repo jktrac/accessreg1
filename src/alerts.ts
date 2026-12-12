@@ -63,7 +63,7 @@ export class AlertService {
   async testMail(tenant: string, to: string, actor = 'system') {
     const s = this.mailSettings(tenant); if (!s) throw new HttpError(409, 'save the mail server settings first');
     if (typeof to !== 'string' || !EMAIL.test(to.trim())) throw new HttpError(400, 'enter the email address to send the test to');
-    try { await sendMail(s, { to: [to.trim()], subject: 'Test message from Access Control', text: 'This is a test message. If you are reading it, the mail settings work.' }, this.mailOpts); }
+    try { await sendMail(s, { to: [to.trim()], subject: 'Test message from Access Register', text: 'This is a test message. If you are reading it, the mail settings work.' }, this.mailOpts); }
     catch (e: any) { this.store.audit(tenant, actor, 'email.test_failed', { to: to.trim() }); throw new HttpError(502, 'Test failed: ' + e.message); }
     this.store.audit(tenant, actor, 'email.test_sent', { to: to.trim() });
     return { ok: true };

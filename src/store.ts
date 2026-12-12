@@ -233,6 +233,21 @@ export class Store {
   auditLog(t: string, limit = 100) {
     return this.db.prepare('select at,actor,action,detail from audit where tenant=? order by id desc limit ?').all(t, limit);
   }
+  /** The audit trail, newest first, narrowed by time, by who, by what (an action or its first part, such as "person"), or by any text in the entry. */
+  findAudit(t: string, f: { from?: string; to?: string; actor?: string; action?: string; text?: string } = {}, limit = 100, offset = 0): { rows: { at: string; actor: string; action: string; detail: string }[]; total: number } {
+    const like = (v: string) => v.replace(/[\\%_]/g, c => '\\' + c);
+    const w = ['tenant=?'], a: any[] = [t];
+    if (f.from) { w.push('at>=?'); a.push(f.from); }
+    if (f.to) { w.push('at<=?'); a.push(f.to); }
+    if (f.actor) { w.push("actor like ? escape '\\'"); a.push('%' + like(f.actor) + '%'); }
+    if (f.action) { w.push("action like ? escape '\\'"); a.push(like(f.action) + '%'); }
+    if (f.text) { w.push("(detail like ? escape '\\' or action like ? escape '\\' or actor like ? escape '\\')"); const x = '%' + like(f.text) + '%'; a.push(x, x, x); }
+    const where = w.join(' and ');
+    return { total: Number((this.db.prepare(`select count(*) as n from audit where ${where}`).get(...a) as any).n),
+      rows: this.db.prepare(`select at,actor,action,detail from audit where ${where} order by id desc limit ? offset ?`).all(...a, limit, offset) as any[] };
+  }
+  /** The different actions on a tenant's audit trail, for a pick-list. */
+  auditActions(t: string): string[] { return (this.db.prepare('select distinct action from audit where tenant=? order by action').all(t) as any[]).map(r => r.action); }
   saveCredential(c: Credential) {
     const cached = this.credCache.get(c.tenantId);
     if (cached) {
@@ -334,6 +349,19 @@ export class Store {
   }
   eventsBetween(tenant: string, from: string, to: string): AccessEvent[] {
     return (this.db.prepare('select json from event where tenant=? and time>=? and time<=? order by time asc').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json));
+  }
+  /** Events, newest first, narrowed by time, terminal, kind and person, one page at a time. `devices` limits the search to those terminals (a scoped user type); `userIds` to those people. */
+  findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string> } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
+    const w = ['tenant=?'], a: any[] = [tenant], list = (xs: string[]) => xs.map(() => '?').join(',');
+    if (f.from) { w.push('time>=?'); a.push(f.from); }
+    if (f.to) { w.push('time<=?'); a.push(f.to); }
+    if (f.deviceId) { w.push('device=?'); a.push(f.deviceId); }
+    if (f.devices) { if (!f.devices.size) return { rows: [], total: 0 }; w.push(`device in (${list([...f.devices])})`); a.push(...f.devices); }
+    if (f.type) { w.push("json_extract(json,'$.type')=?"); a.push(f.type); }
+    if (f.userIds) { if (!f.userIds.length) return { rows: [], total: 0 }; w.push(`json_extract(json,'$.userId') in (${list(f.userIds)})`); a.push(...f.userIds); }
+    const where = w.join(' and ');
+    return { total: Number((this.db.prepare(`select count(*) as n from event where ${where}`).get(...a) as any).n),
+      rows: (this.db.prepare(`select json from event where ${where} order by time desc, rowid desc limit ? offset ?`).all(...a, limit, offset) as any[]).map(r => this.eventOut(r.json)) };
   }
   events(tenant: string, limit = 100): AccessEvent[] {
     return (this.db.prepare('select json from event where tenant=? order by time desc limit ?').all(tenant, limit) as any[]).map(r => JSON.parse(r.json));

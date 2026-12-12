@@ -10,7 +10,7 @@ import { AccessService, HttpError } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
-import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } from '../reports.ts';
+import { ReportService, REPORT_DEFS, runReport, reportPdf, reportXlsx, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
@@ -112,6 +112,8 @@ const SECURITY_HEADERS = {
 /** The running version, from package.json. Shown in the header after sign-in (not before, so it is not advertised to strangers). */
 const VERSION: string = (() => { try { return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })();
 
+/** The product's own images, by the address they are served at. A fixed list: nothing else under ui/ can be fetched. */
+const BRAND_FILES = new Map([['/brand/logo.png', '/brand/logo.png'], ['/brand/mark.png', '/brand/mark.png'], ['/favicon.png', '/brand/favicon.png'], ['/favicon.ico', '/brand/favicon.png']]);
 export function createApi(svc: AccessService, opts: ApiOptions): Server {
   const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10);
   const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
@@ -131,6 +133,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
           'permissions-policy': 'camera=(self), microphone=(), geolocation=()' });
         return res.end(page().replace(/<script>/g, `<script nonce="${nonce}">`));
+      }
+      if (req.method === 'GET' && BRAND_FILES.has(url.pathname)) {       // the product's own logo: public, like the sign-in page it sits on
+        const img = readFileSync(new URL('../../ui' + BRAND_FILES.get(url.pathname), import.meta.url));
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': img.length, 'cache-control': 'public, max-age=86400', ...SECURITY_HEADERS });
+        return res.end(img);
       }
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
       if (url.pathname === '/mcp') {                                    // a client's AI assistant: its own keys and its own rules, see mcp.ts
@@ -436,8 +443,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
           type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }, Date.now(), limit));
         const fmt = q('format'), file = b.replace('.', '-');
-        if (fmt === 'csv' || fmt === 'pdf') {
+        if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
+          if (fmt === 'xlsx') {
+            const x = reportXlsx(svc.store, tenant, r);
+            res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-length': x.length, 'content-disposition': `attachment; filename="${file}.xlsx"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+            return res.end(x);
+          }
           if (fmt === 'pdf') {
             const pdf = reportPdf(svc.store, tenant, r);
             res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'content-disposition': `attachment; filename="${file}.pdf"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
@@ -507,13 +519,37 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return { pending: scope ? 0 : svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId) && ok(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).filter(f => ok(f.deviceId)).map(label),
           logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/') && ok(k.slice(tenant.length + 1))).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
       })());
-      if (a === 'events' && m === 'GET') return send(200, (scope ? svc.store.events(tenant, 5000).filter(e => scope.hasDevice(e.deviceId)) : svc.store.events(tenant, 500)).slice(0, Math.min(Number(url.searchParams.get('limit') ?? 100), 500)).map(({ cardNumber, ...e }) => {
-        // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
-        if (!cardNumber) return e;
-        const holder = svc.cardHolder(tenant, cardNumber);
-        return { ...e, cardEnding: cardNumber.slice(-4), assignable: !holder, cardHolder: !holder ? undefined : scope && !scope.hasPerson(holder.id) ? 'someone outside your areas' : `${holder.firstName} ${holder.lastName}`.trim() };
-      }));
-      if (a === 'audit' && m === 'GET') { need('admin'); return send(200, svc.store.auditLog(tenant)); }
+      if (a === 'events' && m === 'GET') {
+        const q = (k: string) => url.searchParams.get(k) || undefined, num = (k: string, d: number, max: number) => { const n = Number(q(k) ?? d); return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : d; };
+        const when = (k: string) => { const v = q(k); if (v === undefined) return undefined; const t = Date.parse(v); if (Number.isNaN(t)) throw new HttpError(400, `"${k}" is not a date and time`); return new Date(t).toISOString(); };
+        // a person is searched by name or number here, so the screen never has to hold everybody to filter
+        const who = q('person')?.trim().toLowerCase();
+        const userIds = who === undefined ? undefined : svc.store.listPeople(tenant).filter(p => (!scope || scope.hasPerson(p.id))
+          && [`${p.firstName} ${p.lastName}`, p.employeeNo, p.userNo, p.id].some(x => x !== undefined && String(x).toLowerCase().includes(who))).slice(0, 500).map(p => p.id);
+        const found = svc.store.findEvents(tenant, { from: when('from'), to: when('to'), deviceId: q('deviceId'), type: q('type'), userIds, devices: scope ? scope.deviceIds : undefined }, num('limit', 100, 500), num('offset', 0, 10_000_000));
+        const rows = found.rows.map(({ cardNumber, ...e }) => {
+          // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
+          if (!cardNumber) return e;
+          const holder = svc.cardHolder(tenant, cardNumber);
+          return { ...e, cardEnding: cardNumber.slice(-4), assignable: !holder, cardHolder: !holder ? undefined : scope && !scope.hasPerson(holder.id) ? 'someone outside your areas' : `${holder.firstName} ${holder.lastName}`.trim() };
+        });
+        return send(200, q('paged') ? { rows, total: found.total } : rows);
+      }
+      if (a === 'audit' && m === 'GET') {
+        need('admin');
+        const q = (k: string) => url.searchParams.get(k) || undefined;
+        if (!q('paged') && !q('format')) return send(200, svc.store.auditLog(tenant));
+        const when = (k: string) => { const v = q(k); if (v === undefined) return undefined; const t = Date.parse(v); if (Number.isNaN(t)) throw new HttpError(400, `"${k}" is not a date and time`); return new Date(t).toISOString(); };
+        const f = { from: when('from'), to: when('to'), actor: q('actor'), action: q('action'), text: q('q') };
+        if (q('format') === 'csv') {
+          const all = svc.store.findAudit(tenant, f, 50_000, 0);
+          svc.store.audit(tenant, actor, 'audit.export', { rows: all.rows.length, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="audit-trail.csv"', 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          return res.end(toCsv(all.rows as any[], [{ key: 'at', label: 'When (UTC)' }, { key: 'actor', label: 'Who' }, { key: 'action', label: 'What' }, { key: 'detail', label: 'Details' }] as any));
+        }
+        const lim = Math.min(Math.max(Math.floor(Number(q('limit') ?? 100)) || 100, 1), 500), off = Math.max(Math.floor(Number(q('offset') ?? 0)) || 0, 0);
+        return send(200, { ...svc.store.findAudit(tenant, f, lim, off), actions: svc.store.auditActions(tenant) });
+      }
 
       if (opts.extra) { const r = await opts.extra(req, url, tenant, body); if (r !== undefined) return send(200, r); }
       return send(404, { error: 'not found' });

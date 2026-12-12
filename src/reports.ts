@@ -3,8 +3,9 @@ import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { hours, type TnaService } from './tna.ts';
 import { tablePdf } from './pdf.ts';
+import { tableXlsx } from './xlsx.ts';
 import type { AreaMonitor } from './areas.ts';
-import { getBranding, pdfLogo } from './branding.ts';
+import { getBranding, pdfLogo, productPdfLogo, PRODUCT } from './branding.ts';
 
 export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string>; devices?: Set<string> }
 type Keep = (p: Person) => boolean;
@@ -299,7 +300,14 @@ export function reportPdf(store: Store, tenant: string, r: ReportResult, now = D
   sub.push(`${r.rows.length} row(s). Times are ${zone(off)}.` + (r.rows.length > PDF_MAX_ROWS || r.truncated ? ` Only the first ${Math.min(r.rows.length, PDF_MAX_ROWS)} rows are shown: use the CSV for the full list.` : '')
     + (r.key === 'masterfile' ? ' The CSV has every column.' : ''));
   const brand = getBranding(store, tenant);                            // the customer's own name and logo, when they have set them
-  return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), footer: `${brand.name ?? 'Access Control'}. Printed ${local(new Date(now).toISOString(), off)}`, logo: pdfLogo(brand), org: brand.name });
+  return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), footer: `${brand.name ? brand.name + '. ' : ''}${PRODUCT}. Printed ${local(new Date(now).toISOString(), off)}`, logo: pdfLogo(brand) ?? productPdfLogo(), org: brand.name });
+}
+/** The report as an Excel workbook: every column, times in the site's own time, numbers kept as numbers. */
+export function reportXlsx(store: Store, tenant: string, r: ReportResult, now = Date.now()): Buffer {
+  const off = siteOffset(store, tenant), brand = getBranding(store, tenant), text = cells(r, r.columns, off);
+  const sub = [...(brand.name ? [brand.name] : []), ...reportSubtitle(r, off), `${r.rows.length} row(s). Times are ${zone(off)}.` + (r.truncated ? ' The list was cut short: narrow the period or the filters.' : ''), `Produced ${local(new Date(now).toISOString(), off)}`];
+  return tableXlsx({ sheet: r.label, title: r.label, subtitle: sub, columns: r.columns.map(c => c[1]),
+    rows: text.map((row, i) => row.map((v, j) => typeof r.rows[i][r.columns[j][0]] === 'number' ? r.rows[i][r.columns[j][0]] : v)) });
 }
 /** CSV with times in the site's own time (for emailed reports, which people open straight in a spreadsheet). */
 export function reportCsvLocal(store: Store, tenant: string, r: ReportResult): string {

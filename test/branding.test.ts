@@ -42,7 +42,7 @@ test('branding: the name and logo are printed on PDF reports and served to the p
   const store = new Store(), svc = new AccessService(store, { async driverFor() { throw new Error('none'); } } as any, [1]), reports = new ReportService(store), auth = new AuthService(store);
   svc.savePerson(T, { firstName: 'Ann', lastName: 'Test' });
   const plain = reportPdf(store, T, runReport({ store, reports }, T, 'masterfile'));
-  assert.ok(xrefOk(plain) && !plain.includes('/Subtype /Image') && plain.includes('/Producer'), 'no branding: no image');
+  assert.ok(xrefOk(plain) && plain.includes('/Subtype /Image') && plain.includes('/Width 520') && plain.includes('/Producer'), 'no client logo: the Access Register logo is printed instead');
   setBranding(store, T, { name: '  Trac-Tech Access Systems ', logo: fx('logo-rgba.png') }, 'adm');
   assert.deepEqual([getBranding(store, T).name, getBranding(store, T).logo?.width], ['Trac-Tech Access Systems', 240]);
   const pdf = reportPdf(store, T, runReport({ store, reports }, T, 'masterfile')), raw = pdf.toString('latin1');
@@ -66,6 +66,6 @@ test('branding: the name and logo are printed on PDF reports and served to the p
   assert.equal((await call(oper, 'POST', 'branding', { name: 'Mine' })).status, 403);
   assert.equal((await call(boss, 'POST', 'branding', { logo: 'AAAA' })).status, 400);
   const off = (await call(boss, 'POST', 'branding', { name: '', logo: null })).json; assert.deepEqual(off, { name: '', logo: null });
-  assert.ok(!reportPdf(store, T, runReport({ store, reports }, T, 'masterfile')).includes('/Subtype /Image'));
+  assert.ok(reportPdf(store, T, runReport({ store, reports }, T, 'masterfile')).includes('/Width 520'));
   assert.ok(store.auditLog(T).some((a: any) => a.action === 'branding.update'));
 });
