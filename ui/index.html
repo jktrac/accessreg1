@@ -113,6 +113,7 @@ async function saveResponse(r, fallback) {
   let name = fallback; try { name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : fallback; } catch { /* keep the fallback */ }
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name }); document.body.append(a); a.click(); a.remove();
 }
+const MSG_APPS = { whatsapp: 'WhatsApp', telegram: 'Telegram', kakao: 'KakaoTalk', messenger: 'Messenger', signal: 'Signal', wechat: 'WeChat', line: 'LINE', viber: 'Viber', teams: 'Microsoft Teams', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', x: 'X (Twitter)', tiktok: 'TikTok', other: 'Other' };
 const $$hide = el => { if (el) el.style.display = 'none'; };
 /** After something that changes what this account is (handing over ownership): read who we are again, then redraw. */
 async function signInAgain() { const m = await api('GET', 'me'); isOwner = !!m.owner; typeLabel = m.typeLabel || ''; await render(); }
@@ -321,6 +322,16 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
+      // messaging and social media: one row per app, as many as the person has
+      const msgBox = h('div', { id: 'ed-msgs' }), msgRows = [];
+      const msgRow = m => { const app = h('select', { class: 'ed-msgapp' }, Object.entries(MSG_APPS).map(([k, v]) => h('option', { value: k }, v))); app.value = (m && m.app) || 'whatsapp';
+        const other = h('input', { class: 'ed-msgname', placeholder: 'Which app?', maxlength: '30', style: 'width:130px', value: (m && m.name) || '' }), hd = h('input', { class: 'ed-msghandle', placeholder: 'Number, username or link', maxlength: '100', style: 'min-width:240px', value: (m && m.handle) || '' });
+        const row = h('div', { class: 'row', style: 'margin-top:6px' }, app, other, hd), rec = { app, other, hd, row };
+        const show = () => { other.style.display = app.value === 'other' ? '' : 'none'; }; app.onchange = show; show();
+        row.append(h('button', { title: 'Remove this contact', onclick: () => { row.remove(); msgRows.splice(msgRows.indexOf(rec), 1); } }, 'Remove')); msgRows.push(rec); msgBox.append(row); return rec; };
+      for (const m of p.messaging || []) msgRow(m);
+      const msgAdd = h('button', { id: 'ed-msgadd', onclick: () => { if (msgRows.length >= 10) return warn(new Error('At most 10 messaging and social media contacts per person.')); msgRow(null).hd.focus(); } }, 'Add a messaging or social media contact');
+      const messaging = () => msgRows.map(r => ({ app: r.app.value, name: r.app.value === 'other' ? r.other.value : undefined, handle: r.hd.value }));
       // hosting visitors: staff only. A host has a 4-digit host ID, and their visitors get the access group chosen here.
       const hostOk = licensed('visitors') && p.kind !== 'visitor';
       const hb = h('input', { type: 'checkbox', id: 'ed-host' }); hb.checked = !!p.canHost;
@@ -406,6 +417,7 @@ const views = {
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('ID number', idn, 'idNumber'), fld('Passport no.', pas), fld('Nationality', nat, 'nationality'), fld('Gender', gen, 'gender'), fld('Date of birth', dob, 'dateOfBirth')),
         sect('Contact'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mobile number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
+        h('div', { style: 'margin-top:10px;font-size:13px' }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
         h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
@@ -430,7 +442,7 @@ const views = {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, messaging: messaging(), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';

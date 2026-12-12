@@ -1,1 +1,1 @@
-{"name":"accessctl","version": "0.32.0","type":"module","private":true,"scripts":{"test":"node --no-warnings --test test/*.test.ts","typecheck":"tsc -p ."},"devDependencies":{"@types/node":"^22.20.8","typescript":"^5.8.3"}}
+{"name":"accessctl","version": "0.33.0","type":"module","private":true,"scripts":{"test":"node --no-warnings --test test/*.test.ts","typecheck":"tsc -p ."},"devDependencies":{"@types/node":"^22.20.8","typescript":"^5.8.3"}}

@@ -1,4 +1,5 @@
 import { HttpError } from './service.ts';
+import { messagingList } from './messaging.ts';
 
 /**
  * The only person fields a caller may set, each checked. Tenant, id, visitor ID hashes and internal flags can never be set from outside.
@@ -41,6 +42,7 @@ export function personFields(body: any): Record<string, unknown> {
     if (typeof body[k] !== 'string' || !Number.isFinite(Date.parse(body[k]))) throw new HttpError(400, `${k} must be a date`);
     out[k] = new Date(body[k]).toISOString();
   }
+  if (body.messaging !== undefined) out.messaging = messagingList(body.messaging);
   text('hostGroupId', 64);
   if (body.hostPin !== undefined) { if (body.hostPin === null || body.hostPin === '') out.hostPin = undefined; else if (!/^\d{4}$/.test(String(body.hostPin))) throw new HttpError(400, 'the host ID must be exactly 4 digits'); else out.hostPin = String(body.hostPin); }
   for (const k of ['antiPassback', 'tna', 'apbExempt', 'canHost']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }

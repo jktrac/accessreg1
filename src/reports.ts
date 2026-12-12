@@ -3,6 +3,7 @@ import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { hours, type TnaService } from './tna.ts';
 import { tablePdf } from './pdf.ts';
+import { messagingText } from './messaging.ts';
 import { tableXlsx } from './xlsx.ts';
 import type { AreaMonitor } from './areas.ts';
 import { getBranding, pdfLogo, productPdfLogo, PRODUCT } from './branding.ts';
@@ -77,7 +78,7 @@ export class ReportService {
     return this.store.listPeople(tenant).filter(p => !keep || keep(p)).map(p => ({
       userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
       idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
-      phone: p.phone ?? '', email: p.email ?? '', address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
+      phone: p.phone ?? '', email: p.email ?? '', messaging: messagingText(p.messaging), address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
       apbExempt: p.apbExempt ? 'yes' : '', canHost: p.canHost ? 'yes' : '', hostPin: p.canHost ? p.hostPin ?? '' : '', position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
       expiresAt: p.expiresAt ?? '', tna: p.tna ? 'yes' : '', credentials: [...new Set(this.store.credentialsOf(tenant, p.id).filter(c => !c.revokedAt).map(c => c.type))].join(', '),
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
@@ -140,7 +141,7 @@ export const COLUMNS = {
   apbstatus: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['status', 'Anti-passback status'], ['since', 'Since'], ['reader', 'Last reader'], ['exempt', 'Left out of the rule']],
   inactivity: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['employeeNo', 'Employee no.']],
   masterfile: [['userNo', 'User no.'], ['employeeNo', 'Employee no.'], ['title', 'Title'], ['firstName', 'First name'], ['lastName', 'Last name'], ['knownAs', 'Known as'], ['kind', 'Type'], ['status', 'Status'],
-    ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Contact number'], ['email', 'Email'], ['address', 'Address'],
+    ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Mobile number'], ['email', 'Email'], ['messaging', 'Messaging and social media'], ['address', 'Address'],
     ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
@@ -284,7 +285,7 @@ function cells(r: ReportResult, cols: (readonly [string, string])[], off: number
 }
 /** A report as plain text cells with times in site time: for an AI assistant or any other reader that is not a screen. */
 export function reportTable(store: Store, tenant: string, r: ReportResult): { columns: string[]; rows: string[][]; zone: string } {
-  const off = siteOffset(store, tenant), cols = r.columns.filter(([k]) => !['idNumber', 'passportNumber', 'dateOfBirth', 'address', 'phone', 'email'].includes(k));
+  const off = siteOffset(store, tenant), cols = r.columns.filter(([k]) => !['idNumber', 'passportNumber', 'dateOfBirth', 'address', 'phone', 'email', 'messaging'].includes(k));
   return { columns: cols.map(c => c[1]), rows: cells(r, cols, off), zone: zone(off) };
 }
 /** The lines printed under a report's title: the period, the filters, the time zone. */

@@ -50,6 +50,8 @@ export interface Person {
   skills?: string[];
   payRate?: number;
   mealCode?: string;
+  /** Messaging and social media contacts: WhatsApp, Telegram, KakaoTalk and so on (messaging.ts). */
+  messaging?: { app: string; name?: string; handle: string }[];
   // ---- hosting visitors (employees and contractors only)
   /** May receive visitors: only such a person can be chosen as the host of a visit. */
   canHost?: boolean;

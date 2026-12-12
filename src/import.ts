@@ -1,6 +1,7 @@
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import { personFields } from './validate.ts';
+import { MESSAGING_COLUMNS, MESSAGING_APPS } from './messaging.ts';
 import { getPeopleSettings, missingRequired } from './people-settings.ts';
 
 /** Parse CSV text: quoted fields, doubled quotes, commas or semicolons (Excel in South Africa writes semicolons), any line ending, optional BOM. */
@@ -67,8 +68,8 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const header = rows[0], col: Record<string, number> = {}, ignored: string[] = [];
   header.forEach((hd, i) => {
-    const key = Object.keys(COLUMNS).find(k => COLUMNS[k].includes(norm(hd)));
-    if (key && col[key] === undefined) col[key] = i; else if (hd) ignored.push(hd);
+    const key = Object.keys(COLUMNS).find(k => COLUMNS[k].includes(norm(hd))), app = Object.keys(MESSAGING_COLUMNS).find(k => MESSAGING_COLUMNS[k].includes(norm(hd)));
+    if (key && col[key] === undefined) col[key] = i; else if (!key && app && col['msg:' + app] === undefined) col['msg:' + app] = i; else if (hd) ignored.push(hd);
   });
   if (col.firstName === undefined && col.fullName === undefined) throw new HttpError(400, 'no name column found. The header row needs "First name" and "Last name" (or "Full name")');
   const settings = getPeopleSettings(svc.store, tenant);
@@ -76,7 +77,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
   const people = svc.store.listPeople(tenant);
   const byEmpNo = new Map(people.filter(p => p.employeeNo).map(p => [p.employeeNo!.trim().toLowerCase(), p]));
   const byName = new Map(people.filter(p => !p.employeeNo).map(p => [`${p.firstName} ${p.lastName}`.trim().toLowerCase(), p]));
-  const res: ImportResult = { dryRun: opts.dryRun, total: rows.length - 1, created: 0, updated: 0, unchanged: 0, errors: [], columns: Object.keys(col), ignoredColumns: ignored };
+  const res: ImportResult = { dryRun: opts.dryRun, total: rows.length - 1, created: 0, updated: 0, unchanged: 0, errors: [], columns: Object.keys(col).map(k => k.startsWith('msg:') ? MESSAGING_APPS[k.slice(4)] : k), ignoredColumns: ignored };
   const seenEmp = new Map<string, number>(), seenCard = new Map<string, number>();
   const plan: { line: number; id?: string; fields: Record<string, unknown>; card?: string }[] = [];
 
@@ -96,6 +97,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
       if (get('gender')) body.gender = ({ m: 'M', male: 'M', f: 'F', female: 'F', other: 'Other' } as Record<string, string>)[get('gender').toLowerCase()] ?? get('gender');
       if (get('dateOfBirth')) body.dateOfBirth = toDate(get('dateOfBirth')).slice(0, 10);
+      const msgs = Object.keys(MESSAGING_COLUMNS).filter(a => get('msg:' + a)).map(a => ({ app: a, handle: get('msg:' + a) })); if (msgs.length) body.messaging = msgs;
       if (get('skills')) body.skills = get('skills').split(/[;|]/).map(x => x.trim()).filter(Boolean);
       if (groupIds.length) body.accessGroupIds = groupIds; // an empty cell leaves an existing person's groups (and every other field) as they are
       if (get('status')) body.status = get('status').toLowerCase();
@@ -103,6 +105,8 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       if (get('expiresAt')) body.expiresAt = toDate(get('expiresAt'));
       const fields = personFields(body);
       const existing = emp ? byEmpNo.get(emp.toLowerCase()) : undefined;
+      // a filled messaging column replaces that app on someone already on file; their other apps stay
+      if (fields.messaging && existing?.messaging) fields.messaging = [...existing.messaging.filter(m => !msgs.some(x => x.app === m.app)), ...(fields.messaging as any[])];
       if (!emp && byName.has(`${first} ${last}`.trim().toLowerCase())) throw new Error(`${first} ${last} already exists and the row has no employee number, so it is not clear whether this is the same person`);
       if (existing && !opts.updateExisting) { res.unchanged++; return; }
       const merged: any = { ...(existing ?? { ...settings.defaults, employeeNo: settings.employeeNo.auto ? 'auto' : undefined }), ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) };

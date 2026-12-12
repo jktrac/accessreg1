@@ -499,6 +499,12 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## Messaging and social media contacts
+- Every person's record (People > Edit, under Contact) has a list of messaging and social media contacts: WhatsApp, Telegram, KakaoTalk, Messenger, Signal, WeChat, LINE, Viber, Microsoft Teams, Instagram, Facebook, LinkedIn, X, TikTok, or "Other" with the app's name typed in. Each is a number, username or link. Up to 10 per person.
+- They appear in the people details report as one column ("Messaging and social media"), and in its CSV and Excel downloads.
+- Import: a spreadsheet column headed with the app's name (WhatsApp, Telegram, Kakao, Messenger, Signal, WeChat, Line, Viber, Teams, Instagram, Facebook, LinkedIn, Twitter or X, TikTok) is read. On an update, a filled cell replaces that app only.
+- They are contact details for people to use. The system does not send messages through these apps: notices still go by email. An AI assistant is never given them.
+
 ## Hosts for visitors
 - **Who may host**: on People, an employee or contractor gets the tick "May host visitors". A host must have an email address (notices go there); the mobile number is kept beside it for reception. A visitor can never be a host.
 - **Host ID**: every host has a 4-digit host ID, unique in the account. Type one or leave it empty to be given one. Reception can pick a host by name or type the ID. It identifies the host; it is not a password, and it is separate from a door PIN.
