@@ -112,7 +112,7 @@ test('visitors are numbered from the visitor range and are not held to employee 
   const { store, svc, call } = await api(t);
   setPeopleSettings(store, T, { required: ['department', 'idNumber'] });
   const g = svc.saveGroup(T, { name: 'Visitors', areaIds: [] }); assert.equal((await call('adm', 'POST', '/api/settings/visitor-group', { groupId: g.id })).status, 200);
-  const hostP = svc.savePerson(T, { firstName: 'Host', lastName: 'Person' });
+  const hostP = svc.savePerson(T, { firstName: 'Host', lastName: 'Person', email: 'host@example.co.za', canHost: true });
   const from = new Date(Date.now() - 60_000).toISOString(), to = new Date(Date.now() + 3600_000).toISOString();
   const inv = await call('ops', 'POST', '/api/visits', { firstName: 'Vee', lastName: 'Sitor', hostPersonId: hostP.id, purpose: 'Meeting', expectedFrom: from, expectedTo: to });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));

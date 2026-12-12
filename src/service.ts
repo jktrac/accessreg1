@@ -294,6 +294,20 @@ export class AccessService {
     const known = new Set(this.store.listGroups(tenantId).map(g => g.id));
     const bad = p.accessGroupIds.find(g => !known.has(g));
     if (bad) throw new HttpError(400, `unknown access group ${bad}`);
+    // hosting visitors: staff only, reachable by email, and each host has an ID of their own
+    if (p.canHost) {
+      if (p.kind === 'visitor') throw new HttpError(400, 'a visitor cannot host visitors: only employees and contractors can');
+      if (!p.email) throw new HttpError(400, 'A host needs an email address: notices about their visitors are sent there.');
+      if (p.hostGroupId && !known.has(p.hostGroupId)) throw new HttpError(400, 'unknown access group for this host\'s visitors');
+    }
+    if (p.canHost || p.hostPin) {
+      const taken = new Map(this.store.listPeople(tenantId).filter(o => o.id !== p.id && o.hostPin).map(o => [o.hostPin!, o]));
+      if (p.hostPin && taken.has(p.hostPin)) { const o = taken.get(p.hostPin)!; throw new HttpError(409, `host ID ${p.hostPin} already belongs to ${o.firstName} ${o.lastName}`.trim()); }
+      if (p.canHost && !p.hostPin) {
+        if (taken.size >= 9000) throw new HttpError(409, 'no host IDs are left: type one in, or remove the host right from people who no longer host');
+        do p.hostPin = String(randomInt(0, 10_000)).padStart(4, '0'); while (taken.has(p.hostPin));
+      }
+    }
     // numbers identify one person each
     if (p.employeeNo || p.userNo) for (const o of this.store.listPeople(tenantId)) {
       if (o.id === p.id) continue;

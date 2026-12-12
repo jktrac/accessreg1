@@ -71,6 +71,7 @@ const visits = new VisitService(svc, secret);
 // network addresses, so a customer's settings cannot be used to probe the hosting network.
 const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PUBLIC_ONLY === '1', allowLoopback: process.env.ACCESSCTL_SMTP_ALLOW_LOOPBACK === '1' });
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
+visits.mailReady = t => !!alerts.mailSettings(t);   // hosts are emailed about their visitors
 const reports = new ReportService(store), tna = new TnaService(svc);
 const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.

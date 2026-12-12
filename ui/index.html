@@ -112,6 +112,7 @@ async function saveResponse(r, fallback) {
   let name = fallback; try { name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : fallback; } catch { /* keep the fallback */ }
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name }); document.body.append(a); a.click(); a.remove();
 }
+let visitFlash = null; // the visit just booked, shown once above the list
 let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
 const EVENT_KINDS = [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['door_alarm', 'Door alarm'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached'], ['apb_reset', 'Anti-passback status set by an admin'], ['device_offline', 'Terminal offline'], ['device_online', 'Terminal back online']];
 let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
@@ -316,6 +317,14 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
+      // hosting visitors: staff only. A host has a 4-digit host ID, and their visitors get the access group chosen here.
+      const hostOk = licensed('visitors') && p.kind !== 'visitor';
+      const hb = h('input', { type: 'checkbox', id: 'ed-host' }); hb.checked = !!p.canHost;
+      const hpin = inp('hostpin', p.hostPin, { maxlength: '4', inputmode: 'numeric', placeholder: 'automatic', style: 'width:110px', autocomplete: 'off' });
+      const hgrp = h('select', { id: 'ed-hostgroup' }, [h('option', { value: '' }, 'The standard visitor group'), ...groups.map(gopt)]); hgrp.value = p.hostGroupId || '';
+      const hostRow = h('div', { class: 'row', id: 'ed-hostrow', style: 'align-items:flex-end;margin-top:10px' }, fld('Host ID (4 digits)', hpin), fld('Their visitors get this access group', hgrp),
+        h('span', { class: 'mute', style: 'font-size:13px;max-width:420px' }, 'The host is emailed when their visitor checks in, at each door the visitor enters or leaves by, and at check-out. That needs the email address above; the mobile number is kept for reception.'));
+      const hostShow = () => { hostRow.style.display = hb.checked ? '' : 'none'; }; hb.onchange = hostShow; hostShow();
       const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt; apx.disabled = !can.apbExempt; if (!can.apbExempt) apx.title = 'Your role may not change this. An admin can give a role that right under Admins.';
       // Anti-passback status: where the rule believes this person is, per area, and a way for an admin to put it right
       const apbBox = h('div', { id: 'ed-apb' });
@@ -392,7 +401,7 @@ const views = {
         sect('Identity'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('ID number', idn, 'idNumber'), fld('Passport no.', pas), fld('Nationality', nat, 'nationality'), fld('Gender', gen, 'gender'), fld('Date of birth', dob, 'dateOfBirth')),
         sect('Contact'),
-        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Contact number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mobile number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
         h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
@@ -411,17 +420,18 @@ const views = {
           hasPin ? h('button', { id: 'ed-nopin', onclick: async () => { if (!confirm(`Remove the PIN of ${p.firstName}?`)) return; try { await api('DELETE', `people/${p.id}/pin`); await render(); $('photoNote').textContent = `PIN removed for ${p.firstName} ${p.lastName}.`; } catch (e) { warn(e); } } }, 'Remove PIN') : ''),
         h('p', { style: 'margin:8px 0 0' }, pinOut)]),
         h('label', { style: 'display:block;margin-top:10px;font-size:13px' }, apx, ' Leave this person out of anti-passback (their swipes are never reported as breaches)'), apbBox,
+        ...(hostOk ? [sect('Visitors'), h('label', { style: 'display:block;font-size:13px' }, hb, ' May host visitors (can be chosen as the host when a visitor is booked)'), hostRow] : []),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';
               if (card.value.trim()) try { await api('POST', `people/${made.id}/credentials`, { type: 'card', value: card.value.trim() }); } catch (e) { cardNote = ` The card was not added: ${e.message}.`; }
-              await render(); $('photoNote').textContent = `Added ${made.firstName} ${made.lastName}` + (made.userNo ? ` (user no. ${made.userNo}${made.employeeNo ? ', employee no. ' + made.employeeNo : ''}).` : '.') + cardNote;
+              await render(); $('photoNote').textContent = `Added ${made.firstName} ${made.lastName}` + (made.userNo ? ` (user no. ${made.userNo}${made.employeeNo ? ', employee no. ' + made.employeeNo : ''}).` : '.') + (made.canHost ? ` Host ID: ${made.hostPin}.` : '') + cardNote;
               return;
             }
             // card first: if the number belongs to someone else, nothing else is changed
@@ -697,8 +707,8 @@ const views = {
     return cards;
   },
   async visitors() {
-    const [visits, people, groups, vg, bl, notes, permits] = await Promise.all([api('GET', 'visits'), api('GET', 'people'), api('GET', 'groups'),
-      api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60')]);
+    const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
+      api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60'), api('GET', 'settings/host-notices')]);
     const out = [];
     if (!vg.groupId) {
       const sel = h('select', {}, groups.map(gopt));
@@ -707,24 +717,31 @@ const views = {
       if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access screen first.'));
       return out;
     }
-    const hosts = people.filter(p => p.kind === 'employee' && p.status === 'active');
-    const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Email' });
-    const idn = h('input', { placeholder: 'ID / passport no. (for blacklist check)' }), pur = h('input', { placeholder: 'Purpose' });
+    const f = h('input', { id: 'vi-first', placeholder: 'First name' }), l = h('input', { id: 'vi-last', placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Email' });
+    const idn = h('input', { placeholder: 'ID / passport no. (for blacklist check)' }), pur = h('input', { id: 'vi-purpose', placeholder: 'Purpose' });
     const kind = h('select', {}, ['visitor', 'contractor'].map(k => h('option', {}, k)));
-    const host = h('select', {}, hosts.map(p => h('option', { value: p.id }, p.firstName + ' ' + p.lastName)));
+    // every visit is linked to a host: pick one by name, or type their 4-digit host ID
+    const host = h('select', { id: 'vi-host' }, [h('option', { value: '' }, 'Choose the host…'), ...hosts.map(p => h('option', { value: p.id }, `${p.name} · host ID ${p.hostPin}`))]);
+    const hostPin = h('input', { id: 'vi-hostpin', placeholder: 'or host ID', maxlength: '4', inputmode: 'numeric', style: 'width:110px', autocomplete: 'off' }), hostNote = h('span', { id: 'vi-hostnote', class: 'mute' });
+    const hostInfo = () => { const x = hosts.find(p => p.id === host.value); hostNote.className = 'mute'; hostNote.textContent = x ? `Visitors of ${x.name} get the access group "${x.groupName}".` : ''; };
+    host.onchange = () => { hostPin.value = (hosts.find(p => p.id === host.value) || {}).hostPin || ''; hostInfo(); };
+    hostPin.oninput = () => { const x = hosts.find(p => p.hostPin === hostPin.value.trim()); host.value = x ? x.id : ''; hostInfo(); if (!x && hostPin.value.trim().length === 4) { hostNote.textContent = 'No host has that ID.'; hostNote.className = 'bad'; } };
     const pad = n => String(n).padStart(2, '0'), local = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const from = h('input', { type: 'datetime-local', value: local(new Date()) }), to = h('input', { type: 'datetime-local', value: local(new Date(Date.now() + 4 * 3600e3)) });
     const permit = h('input', { placeholder: 'Permit (contractors): type' }), permitExp = h('input', { type: 'date', title: 'Permit expiry' });
     const shown = h('div', { class: 'mute' });
     const act = (id, what, body) => async () => { try { await api('POST', `visits/${id}/${what}`, body); render(); } catch (e) { warn(e); } };
     out.push(h('div', { class: 'card', ...(has('visitors', 'a') ? {} : { hidden: '' }) }, h('h3', {}, 'Invite a visitor or contractor'),
-      h('div', { class: 'row' }, f, l, co, em), h('div', { class: 'row' }, idn, pur, kind, host),
+      hosts.length ? '' : h('p', { class: 'bad', id: 'vi-nohosts' }, 'Nobody may host visitors yet. On the People screen, edit an employee or contractor and tick "May host visitors".'),
+      h('div', { class: 'row' }, f, l, co, em), h('div', { class: 'row' }, idn, pur, kind), h('div', { class: 'row', style: 'align-items:center' }, h('span', { style: 'font-size:13px' }, 'Host:'), host, hostPin, hostNote),
       h('div', { class: 'row' }, h('label', {}, 'From ', from), h('label', {}, 'To ', to), permit, permitExp,
-        h('button', { class: 'primary', onclick: async () => { try {
+        h('button', { class: 'primary', id: 'vi-invite', onclick: async () => { try {
+          if (!host.value) throw new Error('Choose the host this visitor is coming to see.');
           const r = await api('POST', 'visits', { firstName: f.value, lastName: l.value, company: co.value || undefined, email: em.value || undefined, idNumber: idn.value || undefined,
             purpose: pur.value, kind: kind.value, hostPersonId: host.value, expectedFrom: new Date(from.value).toISOString(), expectedTo: new Date(to.value).toISOString(),
             permits: permit.value && permitExp.value ? [{ type: permit.value, expiresAt: new Date(permitExp.value + 'T23:59:59').toISOString() }] : undefined });
-          shown.replaceChildren(h('strong', {}, 'Invited. QR pass: '), h('code', { style: 'word-break:break-all' }, r.pass)); } catch (e) { warn(e); } } }, 'Invite')), shown));
+          visitFlash = { name: r.visit.visitorName, host: r.visit.hostName, pass: r.pass }; render(); } catch (e) { warn(e); } } }, 'Invite')), shown));
+    if (visitFlash) { shown.replaceChildren(h('strong', { id: 'vi-done' }, `Invited ${visitFlash.name}, host ${visitFlash.host}. QR pass: `), h('code', { style: 'word-break:break-all' }, visitFlash.pass)); visitFlash = null; }
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', ''], visits.map(v => [
       v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.hostName, v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
       h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')),
@@ -734,8 +751,14 @@ const views = {
       h('button', { onclick: async () => { try { await api('POST', 'blacklist', { idNumber: bid.value, reason: brs.value }); render(); } catch (e) { warn(e); } } }, 'Add')) : '',
       table(['ID (last 4)', 'Reason', 'Added', ''], bl.map(b => ['…' + b.idLast4, b.reason, fmt(b.addedAt), role === 'admin' ? h('button', { onclick: async () => { try { await api('DELETE', 'blacklist/' + b.id); render(); } catch (e) { warn(e); } } }, 'Remove') : '']))));
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Permits expiring within 60 days'), permits.length ? table(['Name', 'Permit', 'Expires', ''], permits.map(p => [p.name, p.type, fmt(p.expiresAt), p.expired ? h('span', { class: 'bad' }, 'expired') : ''])) : h('p', { class: 'mute' }, 'None.')));
-    out.push(h('div', { class: 'card' }, h('h3', {}, 'Host notifications'), h('p', { class: 'mute' }, 'Recorded here. Email/SMS delivery is not connected yet.'),
-      table(['Time', 'Type', 'To', 'Message'], notes.slice(0, 20).map(n => [fmt(n.at), n.kind, n.toEmail || '', n.message]))));
+    const nr = h('input', { type: 'checkbox', id: 'hn-reception' }); nr.checked = hn.reception; const nd = h('input', { type: 'checkbox', id: 'hn-doors' }); nd.checked = hn.doors; const nmsg = h('span', { id: 'hn-msg', class: 'mute' });
+    nr.disabled = nd.disabled = role !== 'admin';
+    const saveHn = async () => { try { await api('POST', 'settings/host-notices', { reception: nr.checked, doors: nd.checked }); nmsg.textContent = 'Saved.'; nmsg.className = 'ok'; } catch (e) { nmsg.textContent = e.message; nmsg.className = 'bad'; } }; nr.onchange = nd.onchange = saveHn;
+    const KIND = { arrived: 'Checked in', left: 'Checked out', door: 'Door', overstay: 'Did not check out', invite: 'Invited' };
+    out.push(h('div', { class: 'card', id: 'hn-card' }, h('h3', {}, 'Notices to hosts'), h('p', { class: 'mute' }, 'A host is emailed about their own visitors. This needs a mail server (Settings) and an email address on the host. At most 50 door notices are sent per visit.'),
+      h('label', { style: 'display:block;font-size:13px' }, nr, ' When the visitor checks in or out at reception, or has not checked out by the end of the visit'),
+      h('label', { style: 'display:block;font-size:13px;margin-top:4px' }, nd, ' At every door the visitor enters or leaves by'), h('p', {}, nmsg),
+      table(['Time', 'Type', 'To', 'Message', 'Result'], notes.slice(0, 30).map(n => [fmt(n.at), KIND[n.kind] || n.kind, n.toEmail || '', h('span', { style: 'white-space:normal' }, n.message), h('span', { class: String(n.status).startsWith('not sent') ? 'bad' : 'mute' }, n.status || '')]))));
     return out;
   },
   async admins() {

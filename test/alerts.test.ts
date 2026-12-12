@@ -139,12 +139,14 @@ test('alerts: mail that cannot be sent is retried and the reason is kept; termin
 test('alerts: a visitor arriving emails the host; settings and rules are validated and admin-only; the password is never returned', async t => {
   const { smtp, store, svc, alerts, visits } = await world(t);
   const g = svc.saveGroup(T, { name: 'Visitors', areaIds: [] }); visits.setVisitorGroup(T, g.id);
-  const hostP = svc.savePerson(T, { firstName: 'Host', lastName: 'Person', email: 'host@example.co.za' });
+  const hostP = svc.savePerson(T, { firstName: 'Host', lastName: 'Person', email: 'host@example.co.za', canHost: true });
   alerts.saveRule(T, { name: 'Tell the host', trigger: 'visitor_arrived', recipients: ['reception@example.co.za'], toHost: true });
   const v = visits.invite(T, { firstName: 'Vee', lastName: 'Sitor', hostPersonId: hostP.id, purpose: 'Meeting', expectedFrom: new Date(Date.now() - 60_000).toISOString(), expectedTo: new Date(Date.now() + 3600_000).toISOString() }, 'ops');
   visits.checkIn(T, v.visit.id, {}, 'ops');
   await alerts.pump();
-  assert.deepEqual(smtp.received[0].to, ['reception@example.co.za', 'host@example.co.za']); assert.match(FakeSmtp.body(smtp.received[0].data), /Vee Sitor has arrived/);
+  // the host is told directly, once; the alert rule copies reception in and does not email the host a second time
+  assert.deepEqual(smtp.received.map((m: any) => m.to).sort(), [['host@example.co.za'], ['reception@example.co.za']]);
+  for (const m of smtp.received) assert.match(FakeSmtp.body(m.data), /Vee Sitor has arrived/);
   for (const bad of [{ trigger: 'nope' }, { name: '' }, { recipients: ['not-an-email'] }, { recipients: [] }, { quietMinutes: -5 }, { deviceId: 'ghost', trigger: 'access_denied' }])
     assert.throws(() => alerts.saveRule(T, { name: 'x', trigger: 'access_denied', recipients: ['a@example.co.za'], ...bad }), Error, JSON.stringify(bad));
   // API
@@ -165,5 +167,5 @@ test('alerts: a visitor arriving emails the host; settings and rules are validat
   const list = await call('adm', 'GET', '/api/alerts'); assert.equal(list.body.rules.length, 1); assert.ok(list.body.triggers.device_offline.label);
   const made = await call('adm', 'POST', '/api/alerts', { name: 'Alarm', trigger: 'door_alarm', recipients: 'a@example.co.za' });
   assert.equal(made.status, 200); assert.equal((await call('adm', 'DELETE', '/api/alerts/' + made.body.id)).status, 200); assert.equal((await call('adm', 'DELETE', '/api/alerts/' + made.body.id)).status, 404);
-  assert.equal((await call('adm', 'GET', '/api/alerts/log')).body.length, 1);
+  assert.equal((await call('adm', 'GET', '/api/alerts/log')).body.length, 2, 'the host notice and the alert');
 });

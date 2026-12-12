@@ -1,5 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Person, PersonKind } from './types.ts';
+import type { AccessEvent, Person, PersonKind } from './types.ts';
+import { siteOffset } from './reports.ts';
 import { AccessService, HttpError } from './service.ts';
 
 export type VisitStatus = 'invited' | 'checked_in' | 'checked_out' | 'cancelled' | 'denied' | 'expired';
@@ -10,15 +11,23 @@ export interface Visit {
   visitorName: string; company?: string; hostPersonId: string; hostName: string; purpose: string;
   expectedFrom: string; expectedTo: string; status: VisitStatus;
   checkedInAt?: string; checkedOutAt?: string; denyReason?: string; overstay?: boolean; anonymisedAt?: string;
+  /** The access group the visitor was given: the host's own group for visitors, or the account's standard one. */
+  accessGroupId?: string;
+  /** How many door notices the host has been sent for this visit. */
+  notices?: number;
 }
 
 export interface InviteInput {
   firstName: string; lastName: string; kind?: 'visitor' | 'contractor'; company?: string; email?: string; phone?: string;
-  idNumber?: string; hostPersonId: string; purpose: string; expectedFrom: string; expectedTo: string;
+  idNumber?: string; /** The host, by record… */ hostPersonId?: string; /** …or by their 4-digit host ID. */ hostPin?: string; purpose: string; expectedFrom: string; expectedTo: string;
   permits?: { type: string; expiresAt: string }[];
 }
 
 const MAX_VISIT_MS = 14 * 86_400_000;
+/** A host is told about at most this many door movements per visit, so a busy day cannot bury their inbox. */
+const MAX_DOOR_NOTICES = 50, FRESH_MS = 15 * 60_000, MAX_PER_HOUR = 100;
+export interface HostNotices { /** Check-in, check-out and overstay at reception. */ reception: boolean; /** Every door the visitor enters or leaves by. */ doors: boolean }
+const listening = new WeakSet<AccessService>();
 const EARLY_GRACE_MS = 30 * 60_000;
 const isoOk = (s: unknown): s is string => typeof s === 'string' && !Number.isNaN(Date.parse(s));
 const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url');
@@ -32,6 +41,52 @@ export class VisitService {
   constructor(svc: AccessService, secretKey: string) {
     if (!secretKey || secretKey.length < 16) throw new Error('visit service needs a secret key of at least 16 characters');
     this.svc = svc; this.key = Buffer.from(secretKey);
+    // door events of checked-in visitors go to their host; one listener per service, however many of these are made
+    if (!listening.has(svc)) { listening.add(svc); svc.subscribe((tenant, e) => { try { this.onDoor(tenant, e); } catch (err) { console.error('host notice error', err); } }); }
+  }
+  /** Set at start-up: whether the account has a mail server. Without one, notices are recorded but cannot be sent. */
+  mailReady?: (tenant: string) => boolean;
+
+  // ---- hosts
+  /** Everyone who may host visitors right now, with the access group their visitors get. */
+  hosts(tenant: string) {
+    const groups = new Map(this.svc.store.listGroups(tenant).map(g => [g.id, g.name])), std = this.getVisitorGroup(tenant);
+    return this.svc.store.listPeople(tenant).filter(p => p.canHost && p.status === 'active' && p.kind !== 'visitor').map(p => {
+      const g = p.hostGroupId && groups.has(p.hostGroupId) ? p.hostGroupId : std;
+      return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), hostPin: p.hostPin, department: p.department, company: p.company, groupId: g, groupName: g ? groups.get(g) : undefined, ownGroup: g === p.hostGroupId };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  hostNotices(tenant: string): HostNotices {
+    try { const v = JSON.parse(this.svc.store.getSetting(tenant, 'visitors.hostNotices') ?? '{}'); return { reception: v.reception !== false, doors: v.doors !== false }; } catch { return { reception: true, doors: true }; }
+  }
+  setHostNotices(tenant: string, input: any, actor = 'system'): HostNotices {
+    if (typeof input?.reception !== 'boolean' || typeof input?.doors !== 'boolean') throw new HttpError(400, 'reception and doors must each be true or false');
+    const v = { reception: input.reception, doors: input.doors };
+    this.svc.store.setSetting(tenant, 'visitors.hostNotices', JSON.stringify(v)); this.svc.store.audit(tenant, actor, 'settings.hostNotices', v); return v;
+  }
+  private when(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.svc.store, tenant) * 60_000).toISOString().slice(11, 16); }
+  /** Email the host of a visit, and keep a record of it whether or not it could be sent. Returns true when an email was queued. */
+  private tellHost(tenant: string, v: Visit, kind: string, message: string, now: number): boolean {
+    const host = this.svc.store.getPerson(tenant, v.hostPersonId);
+    const hourAgo = new Date(now - 3_600_000).toISOString();
+    const why = !host ? 'the host is no longer on file' : !host.email ? 'the host has no email address' : this.mailReady && !this.mailReady(tenant) ? 'no mail server is set up (Settings)'
+      : this.svc.store.emailsSince(tenant, hourAgo) >= MAX_PER_HOUR ? 'the hourly email limit was reached' : undefined;
+    this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId: v.id, toPersonId: host?.id, toEmail: host?.email, message, status: why ? `not sent: ${why}` : 'emailed' });
+    if (why) return false;
+    this.svc.store.queueEmail(tenant, { to: [host!.email!], subject: message, text: `${message}\n\nVisit: ${v.visitorName}${v.company ? ` (${v.company})` : ''}, ${v.purpose}.\n\n--\nYou receive this because you are the host of this visit in Access Register.`, rule: 'Host notice', at: new Date(now).toISOString() }, now);
+    return true;
+  }
+  /** A door event came in. If it is a visitor who is checked in, their host hears where they went. */
+  private onDoor(tenant: string, e: AccessEvent, now = Date.now()) {
+    if (e.type !== 'access_granted' || !e.userId || now - Date.parse(e.time) > FRESH_MS) return;   // not a backlog a terminal sends after being offline
+    const p = this.svc.store.getPerson(tenant, e.userId); if (!p || p.kind === 'employee') return;
+    if (!this.hostNotices(tenant).doors) return;
+    const v = (this.svc.store.listVisits(tenant) as Visit[]).find(x => x.personId === e.userId && x.status === 'checked_in');
+    if (!v || (v.checkedInAt && e.time < v.checkedInAt) || (v.notices ?? 0) >= MAX_DOOR_NOTICES) return;
+    const dev = this.svc.store.listDevices(tenant).find(d => d.id === e.deviceId), did = e.direction === 'in' ? 'entered at' : e.direction === 'out' ? 'left by' : 'passed';
+    v.notices = (v.notices ?? 0) + 1; this.svc.store.saveVisit(tenant, v);
+    this.tellHost(tenant, v, 'door', `Your visitor ${v.visitorName} ${did} ${dev?.name ?? e.deviceId}${e.areaId ? ` (${e.areaId})` : ''} at ${this.when(tenant, e.time)}`
+      + (v.notices === MAX_DOOR_NOTICES ? '. This is the last door notice for this visit' : ''), now);
   }
 
   private mac(domain: string, data: string) { return createHmac('sha256', this.key).update(domain + ':' + data).digest(); }
@@ -89,9 +144,14 @@ export class VisitService {
   }
 
   // ---- notifications (recorded now; delivery by email/SMS is a later integration)
-  private notify(tenant: string, kind: string, to: Person | undefined, message: string, visitId: string) {
-    this.svc.store.addNotification(tenant, { at: new Date().toISOString(), kind, visitId, toPersonId: to?.id, toEmail: to?.email, message, status: 'pending' });
-    try { this.onNotify?.(tenant, { kind, toEmail: to?.email, message }); } catch { /* an alert problem must never stop a check-in */ }
+  private notify(tenant: string, kind: string, to: Person | undefined, message: string, visitId: string, now = Date.now()) {
+    // what happens at reception goes straight to the host, unless the account switched that off
+    let direct = false;
+    const v = kind === 'invite' ? undefined : this.svc.store.getVisit(tenant, visitId) as Visit | undefined;
+    try { if (v && this.hostNotices(tenant).reception) { this.tellHost(tenant, v, kind, message, now); direct = true; } } catch (err) { console.error('host notice error', err); }
+    if (!direct) this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId, toPersonId: to?.id, toEmail: to?.email, message, status: kind === 'invite' ? 'recorded' : 'not sent: host notices are switched off' });
+    // alert rules (Settings) can copy others in; the host is not emailed a second time by them
+    try { this.onNotify?.(tenant, { kind, toEmail: direct ? undefined : to?.email, message }); } catch { /* an alert problem must never stop a check-in */ }
   }
 
   private setStatus(tenant: string, v: Visit, status: VisitStatus, denyReason?: string) {
@@ -117,9 +177,17 @@ export class VisitService {
     if (to < now) throw new HttpError(400, 'visit window is already over');
     const kind = input.kind ?? 'visitor';
     if (kind !== 'visitor' && kind !== 'contractor') throw new HttpError(400, 'kind must be visitor or contractor');
-    const host = this.svc.store.getPerson(tenant, input.hostPersonId);
-    if (!host || host.status !== 'active') throw new HttpError(400, 'host must be an active person');
-    const group = this.getVisitorGroup(tenant);
+    // every visit has a host, and only someone given the right to host can be one
+    const pin = input.hostPin === undefined || input.hostPin === null || input.hostPin === '' ? undefined : String(input.hostPin);
+    if (!pin && !input.hostPersonId) throw new HttpError(400, 'choose the host this visitor is coming to see');
+    const host = pin ? this.svc.store.listPeople(tenant).find(p => p.canHost && p.hostPin === pin) : this.svc.store.getPerson(tenant, String(input.hostPersonId));
+    if (!host) throw new HttpError(400, pin ? `no host has the host ID ${pin.slice(0, 8)}` : 'the host was not found');
+    if (pin && input.hostPersonId && input.hostPersonId !== host.id) throw new HttpError(400, 'the host ID belongs to a different person than the host chosen');
+    const hostName = `${host.firstName} ${host.lastName}`.trim();
+    if (host.kind === 'visitor' || !host.canHost) throw new HttpError(400, `${hostName} may not host visitors. Tick "May host visitors" on their record under People first.`);
+    if (host.status !== 'active') throw new HttpError(400, `${hostName} is not active, so cannot host a visitor`);
+    // the visitor gets the host's own access group for visitors, or the account's standard visitor group
+    const group = host.hostGroupId && this.svc.store.listGroups(tenant).some(g => g.id === host.hostGroupId) ? host.hostGroupId : this.getVisitorGroup(tenant);
     if (!group) throw new HttpError(409, 'set the visitor access group first, otherwise visitors would get no (or wrong) access');
     const norm = input.idNumber ? this.normId(input.idNumber) : '';
     const idHash = norm ? this.idHash(tenant, norm) : undefined;
@@ -136,7 +204,7 @@ export class VisitService {
     }, actor);
     const visit: Visit = {
       id: randomUUID(), tenantId: tenant, personId: person.id, kind, visitorName: `${person.firstName} ${person.lastName}`, company: input.company,
-      hostPersonId: host.id, hostName: `${host.firstName} ${host.lastName}`, purpose: input.purpose.trim(),
+      hostPersonId: host.id, hostName, purpose: input.purpose.trim(), accessGroupId: group,
       expectedFrom: input.expectedFrom, expectedTo: input.expectedTo, status: 'invited',
     };
     this.svc.store.saveVisit(tenant, visit);
@@ -165,7 +233,7 @@ export class VisitService {
     v.status = 'checked_in'; v.checkedInAt = new Date(now).toISOString();
     this.svc.store.saveVisit(tenant, v);
     this.svc.store.audit(tenant, actor, 'visit.checkin', { id: v.id });
-    this.notify(tenant, 'arrived', this.svc.store.getPerson(tenant, v.hostPersonId), `${v.visitorName} has arrived`, v.id);
+    this.notify(tenant, 'arrived', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} has arrived and checked in at ${this.when(tenant, v.checkedInAt!)}`, v.id, now);
     return v;
   }
 
@@ -176,6 +244,7 @@ export class VisitService {
     v.checkedOutAt = new Date(now).toISOString();
     this.setStatus(tenant, v, 'checked_out');
     this.svc.store.audit(tenant, actor, 'visit.checkout', { id: v.id });
+    this.notify(tenant, 'left', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} checked out at ${this.when(tenant, v.checkedOutAt!)}`, v.id, now);
     return v;
   }
 
@@ -194,7 +263,7 @@ export class VisitService {
     for (const v of this.svc.store.listVisits(tenant) as Visit[]) {
       if (Date.parse(v.expectedTo) >= now) continue;
       if (v.status === 'invited') { this.setStatus(tenant, v, 'expired'); n++; }
-      else if (v.status === 'checked_in') { v.overstay = true; this.setStatus(tenant, v, 'expired'); n++; this.notify(tenant, 'overstay', this.svc.store.getPerson(tenant, v.hostPersonId), `${v.visitorName} did not check out`, v.id); }
+      else if (v.status === 'checked_in') { v.overstay = true; this.setStatus(tenant, v, 'expired'); n++; this.notify(tenant, 'overstay', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} did not check out by the end of the visit`, v.id, now); }
     }
     return n;
   }

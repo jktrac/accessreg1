@@ -197,7 +197,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const ppl = [a === 'people' && b !== 'import' ? b : undefined, qp('personId'), qp('userId'), str(body.personId), str(body.hostPersonId)];
         if (devs.some(x => x && !scope.hasDevice(x))) throw new HttpError(404, 'device not found');
         if (ppl.some(x => x && !scope.hasPerson(x))) throw new HttpError(404, 'person not found');
-        if (a === 'visits' && b && !['verify', 'purge'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
+        if (a === 'visits' && b && !['verify', 'purge', 'hosts'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
       }
       const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
       // The licence: an expired or suspended client can look but not change; a module outside its level is refused by name.
@@ -487,6 +487,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const vs = opts.visits;
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined).filter(v => !scope || scope.hasPerson(v.hostPersonId)));
+        if (a === 'visits' && b === 'hosts' && !c && m === 'GET') return send(200, vs.hosts(tenant).filter(x => !scope || scope.hasPerson(x.id)));   // who may be chosen as a host
         if (a === 'visits' && !b && m === 'POST') { const r = wrap(() => vs.invite(tenant, body, actor)); return send(201, r); }
         if (a === 'visits' && b === 'verify' && m === 'POST') {
           const r = vs.verifyPass(String(body.token ?? ''));
@@ -502,6 +503,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'blacklist' && b && m === 'DELETE') { need('admin'); wrap(() => vs.removeBlacklist(tenant, b, actor)); return send(200, { ok: true }); }
         if (a === 'notifications' && m === 'GET') return send(200, svc.store.listNotifications(tenant).filter(n => !scope || (!!n.toPersonId && scope.hasPerson(n.toPersonId))));
         if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)).filter(x => !scope || scope.hasPerson(x.personId)));
+        if (a === 'settings' && b === 'host-notices' && m === 'GET') return send(200, vs.hostNotices(tenant));
+        if (a === 'settings' && b === 'host-notices' && m === 'POST') { need('admin'); return send(200, wrap(() => vs.setHostNotices(tenant, body, actor))); }
         if (a === 'settings' && b === 'visitor-group' && m === 'GET') return send(200, { groupId: vs.getVisitorGroup(tenant) ?? null });
         if (a === 'settings' && b === 'visitor-group' && m === 'POST') { need('admin'); wrap(() => vs.setVisitorGroup(tenant, String(body.groupId ?? ''), actor)); return send(200, { ok: true }); }
       }

@@ -27,7 +27,7 @@ test('a role limited to a site or area sees only its terminals, their events and
   const gAll = svc.saveGroup(T, { name: 'Managers (all branches)', areaIds: ['cpt', 'dbn', 'dbn-store'] }), gV = svc.saveGroup(T, { name: 'Visitors', areaIds: ['cpt', 'dbn'] });
   visits.setVisitorGroup(T, gV.id);
   const shift = tna.saveShift(T, { name: 'Day', start: '08:00', end: '17:00', breakMinutes: 60, graceLateMinutes: 5, graceEarlyMinutes: 5 });
-  const person = (first: string, groups: string[], extra: any = {}) => svc.savePerson(T, { firstName: first, lastName: 'Test', accessGroupIds: groups, tna: true, shiftId: shift.id, ...extra });
+  const person = (first: string, groups: string[], extra: any = {}) => svc.savePerson(T, { firstName: first, lastName: 'Test', accessGroupIds: groups, tna: true, shiftId: shift.id, email: first.toLowerCase() + '@example.co.za', canHost: true, ...extra });
   const cara = person('Cara', [gC.id], { department: 'Sales', idNumber: '8001015009087' }), dan = person('Dan', [gD.id], { department: 'Stores' }), mo = person('Mo', [gAll.id], { department: 'Management' });
   const ev = (dev: string, p: { id: string } | undefined, minsAgo: number, type: any = 'access_granted') => svc.ingestEvent(T, { deviceId: dev, deviceEventId: String(++seq), time: new Date(Date.now() - minsAgo * 60_000).toISOString(), type, userId: p?.id, credentialType: 'card' });
   ev('cptIn', cara, 50); ev('dbnIn', dan, 40); ev('dbnIn', mo, 30); ev('cptIn', undefined, 20, 'access_denied'); ev('dbnStore', undefined, 10, 'access_denied');

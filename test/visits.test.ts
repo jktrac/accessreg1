@@ -16,7 +16,7 @@ function setup() {
   const grp = svc.saveGroup(T, { name: 'Visitors', areaIds: ['lobby'] });
   visits.setVisitorGroup(T, grp.id);
   svc.addDevice(T, { id: 'lobby', name: 'Lobby', vendor: 'simulator', host: 'h', areaId: 'lobby' });
-  const host1 = svc.savePerson(T, { firstName: 'Hannah', lastName: 'Host', email: 'hannah@example.com' });
+  const host1 = svc.savePerson(T, { firstName: 'Hannah', lastName: 'Host', email: 'hannah@example.com', canHost: true });
   const now = Date.parse('2026-11-02T08:00:00Z');
   const win = { expectedFrom: new Date(now + H).toISOString(), expectedTo: new Date(now + 5 * H).toISOString() };
   const base = { firstName: 'Vic', lastName: 'Visitor', hostPersonId: host1.id, purpose: 'Meeting', ...win };
@@ -66,7 +66,7 @@ test('check-in window rules and state machine', () => {
 
 test('invite validation: host, dates, length, group configured', () => {
   const { visits, svc, base, now } = setup();
-  assert.throws(() => visits.invite(T, { ...base, hostPersonId: 'nope' }, 'x', now), /active person/);
+  assert.throws(() => visits.invite(T, { ...base, hostPersonId: 'nope' }, 'x', now), /host was not found/);
   assert.throws(() => visits.invite(T, { ...base, expectedTo: base.expectedFrom }, 'x', now), /end after/);
   assert.throws(() => visits.invite(T, { ...base, expectedTo: new Date(now + 20 * 24 * H).toISOString() }, 'x', now), /14 days/);
   assert.throws(() => visits.invite(T, { ...base, expectedFrom: 'garbage' }, 'x', now), /ISO/);
@@ -94,7 +94,7 @@ test('blacklist is per tenant', () => {
   const { visits, svc, base, now } = setup();
   visits.addBlacklist(T, '8001015009087', 'x');
   const g = svc.saveGroup('t2', { name: 'V' }); visits.setVisitorGroup('t2', g.id);
-  const h = svc.savePerson('t2', { firstName: 'H', lastName: 'H' });
+  const h = svc.savePerson('t2', { firstName: 'H', lastName: 'H', email: 'h@example.com', canHost: true });
   assert.doesNotThrow(() => visits.invite('t2', { ...base, hostPersonId: h.id, idNumber: '8001015009087' }, 'x', now));
 });
 

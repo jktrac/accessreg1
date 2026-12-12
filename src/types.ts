@@ -50,6 +50,13 @@ export interface Person {
   skills?: string[];
   payRate?: number;
   mealCode?: string;
+  // ---- hosting visitors (employees and contractors only)
+  /** May receive visitors: only such a person can be chosen as the host of a visit. */
+  canHost?: boolean;
+  /** Host ID: four digits, one host each. Reception can find the host by it. Given automatically when left empty. */
+  hostPin?: string;
+  /** The access group this host's visitors receive. Empty: the account's standard visitor group. */
+  hostGroupId?: string;
   /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
   keepTerminalPhotos?: boolean;
   /** Devices at which a face was enrolled directly (the photo exists on that terminal only). */
