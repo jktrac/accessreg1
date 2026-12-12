@@ -1,6 +1,6 @@
 // The fixed user types every account has, beside the user types a client makes for itself (roles.ts).
 //
-// In a client's account:   Tenant (account owner) · System admin · System operator · Receptionist · System user · System support · Host
+// In a client's account:   Tenant (account owner) · System admin · System operator · Receptionist · System user · System support · Security guard · Host
 // On the supplier's side:  Platform owner · Platform administrator · Platform technician   (accounts in the platform tenant only)
 //
 // Each fixed type is a base rank (what the server's admin checks see) plus, for the narrower ones, the screens it may use.
@@ -15,7 +15,8 @@ export const TENANT_TYPES: Record<string, FixedType> = {
   operator: { label: 'System operator', rank: 'operator', about: 'People, terminals, access, visitors and reports. No settings and no user accounts.' },
   receptionist: { label: 'Receptionist', rank: 'operator', about: 'Books visitors, checks them in and out, and can look people up. Nothing else.', access: screens({ dashboard: 'v', people: 'v', visitors: 'vae' }) },
   viewer: { label: 'System user', rank: 'viewer', about: 'Sees every screen and can run and download reports. Changes nothing.' },
-  support: { label: 'System support', rank: 'operator', about: 'Terminals (settings and clock included), sync and events, to keep the equipment running. No people records, visitors or reports.', access: screens({ dashboard: 'v', devices: 've', sync: 've', events: 'v', access: 'v' }) },
+  support: { label: 'System support', rank: 'operator', about: 'Terminals (settings and clock included), sync and events, to keep the equipment running. No people records, visitors or reports.', access: screens({ dashboard: 'v', devices: 've', sync: 've', events: 'v', access: 'v', emap: 'v', alarms: 've' }) },
+  guard: { label: 'Security guard', rank: 'operator', about: 'Watches the e-map and the alarm panel, responds to alarms and records what happened. Sees events and the dashboard. Nothing else.', access: screens({ dashboard: 'v', events: 'v', emap: 'v', alarms: 've' }) },
   host: { label: 'Host', rank: 'operator', about: 'A person who receives visitors: sees and books only their own visitors.', access: screens({ visitors: 'vae' }), host: true },
 };
 export const PLATFORM_TYPES: Record<string, FixedType> = {

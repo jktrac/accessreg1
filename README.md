@@ -499,6 +499,29 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## E-map and alarm panel
+
+Licence module **E-map and alarm panel** (Enterprise by default). Two screens, **E-map** and **Alarms**.
+
+**E-map.** An administrator adds maps: a site plan first, then a map for each building or floor, each one a PNG or JPEG picture (a large picture is made smaller in the browser before it is sent; the stored picture is at most 700 KB). Maps sit in a tree ("Belongs under"). With **Arrange**, terminals are placed on the picture and dragged to where they stand; each gets an icon from a fixed set (door, turnstile, gate or boom, card reader, face terminal, time clock, exit, lift, parking, camera, building, floor) and an optional label. A link to another map can be placed the same way, so a guard clicks a building on the site plan to open its floor.
+
+- An icon is **green** when all is well, **red** when its terminal has an open alarm or is not answering, and grey while it is still being checked. A red icon pulses until someone has acknowledged the alarm.
+- A map link, and the map's entry in the tree, turn red when anything on that map or on a map under it is red, so a problem on a floor shows on the site plan.
+- The latest event is shown at its terminal for 20 seconds as it happens (who, and whether granted or refused). Clicking a terminal shows its state, its latest event and a button to the alarm panel.
+- The screen refreshes every 4 seconds.
+
+**Alarms.** Chosen events raise an alarm: by default door forced, door held open, tamper, duress, power failure, terminal offline and anti-passback breach; occupancy limit and access refused can be ticked too. While an alarm is open, repeats of the same event at the same terminal are counted on the one line. A guard **acknowledges** an alarm (it then shows who is dealing with it), and when it is dealt with **records and closes** it: an issue chosen from the list plus notes. Closed alarms stay in the history with who closed them and when; every step is in the audit log. A terminal coming back online is noted on its offline alarm, but a person still closes it. The menu shows the number of open alarms.
+
+**Issue list.** Administrators edit the list on the Alarms screen (one issue per line, up to 50). An issue that begins with "Other" makes the notes compulsory.
+
+**Who can do what.** The fixed user type **Security guard** sees the dashboard, events and the e-map, and responds to alarms. System support has the same rights on these two screens; system users see them without responding; administrators also draw maps and change the settings. Custom user types have the areas "E-map" and "Alarm panel", and a type limited to sites or areas sees only the terminals and alarms inside them.
+
+**Report.** "Alarms and how they were dealt with" (CSV, Excel, PDF): raised, alarm, terminal, person, events, status, acknowledged by and when, closed by and when, issue, notes.
+
+In demo mode, `POST /api/sim/<deviceId>/event {"type":"door_forced"}` raises an event so both screens can be tried without hardware.
+
+Not included: sounding a siren or opening a door from the map, camera pictures, and notices by email or WhatsApp when an alarm is raised (the Alerts feature can already send email on the same events).
+
 ## WhatsApp notices to hosts
 A host can be told on WhatsApp, beside the email, when their visitor checks in, checks out, or has not checked out in time; and, if the account ticks it, at every door. It uses Meta's WhatsApp Business Platform (Cloud API) directly, with no other provider in between.
 

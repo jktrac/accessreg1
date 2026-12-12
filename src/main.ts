@@ -18,6 +18,8 @@ import { BackupJob } from './backup.ts';
 import { LicenceService } from './licence.ts';
 import { AiService } from './ai.ts';
 import { WhatsAppService } from './whatsapp.ts';
+import { EmapService } from './emap.ts';
+import { AlarmService, ALARM_EVENTS } from './alarms.ts';
 import { OAuthService, checkPublicUrl } from './oauth.ts';
 import { dirname, join } from 'node:path';
 
@@ -73,6 +75,8 @@ const visits = new VisitService(svc, secret);
 const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PUBLIC_ONLY === '1', allowLoopback: process.env.ACCESSCTL_SMTP_ALLOW_LOOPBACK === '1' });
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 visits.mailReady = t => !!alerts.mailSettings(t);
+// site maps and the alarm panel
+const emaps = new EmapService(store), alarmPanel = new AlarmService(svc);
 // WhatsApp notices to hosts: through the account's own sender, or the supplier's
 const whatsapp = new WhatsAppService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM });
 visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
@@ -81,7 +85,7 @@ const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM);
 const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
-if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); }
+if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
@@ -92,7 +96,7 @@ let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
 const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, emaps, alarms: alarmPanel, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -101,6 +105,14 @@ const server = createApi(svc, {
       if (!dev) return { error: 'device not found' };
       const drv = await localHost.driverFor(dev) as SimulatorDriver;
       drv.presentCard(String(body.card ?? '')); return { ok: true };
+    }
+    // demo only: POST /api/sim/<deviceId>/event {type}  raises a door or terminal event (door_forced, tamper, ...) so the e-map and alarm panel can be tried without hardware
+    const e = url.pathname.match(/^\/api\/sim\/([^/]+)\/event$/);
+    if (e && req.method === 'POST') {
+      const dev = svc.store.listDevices(tenant).find(d => d.id === e[1]);
+      if (!dev) return { error: 'device not found' };
+      if (!(String(body.type) in ALARM_EVENTS)) return { error: 'type must be one of: ' + Object.keys(ALARM_EVENTS).join(', ') };
+      svc.ingestEvent(tenant, { deviceId: dev.id, deviceEventId: 'sim-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), time: new Date().toISOString(), type: body.type as never, reason: 'simulated' }); return { ok: true };
     }
     return undefined;
   } : undefined,

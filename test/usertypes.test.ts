@@ -40,7 +40,7 @@ test('user types in a client account: owner, system admin, operator, receptionis
 
   // what can be handed out here: the fixed types and the account's own; never the supplier's
   const ty = (await call(boss, 'GET', 'admins/types')).json;
-  assert.deepEqual(ty.types.map((x: any) => x.name), ['System admin', 'System operator', 'Receptionist', 'System user', 'System support', 'Host']);
+  assert.deepEqual(ty.types.map((x: any) => x.name), ['System admin', 'System operator', 'Receptionist', 'System user', 'System support', 'Security guard', 'Host']);
   assert.deepEqual([ty.iAmOwner, ty.hosts.map((x: any) => x.name)], [true, ['Ann Able', 'Ben Botha']]);
   for (const [u, role, extra] of [['adm2', 'admin'], ['oper', 'operator'], ['desk', 'receptionist'], ['user', 'viewer'], ['supp', 'support'], ['hostann', 'host', { personId: ann.id }]] as const)
     assert.equal((await call(boss, 'POST', 'admins', { username: u, password: PW, role, ...(extra ?? {}) })).status, 201, u);

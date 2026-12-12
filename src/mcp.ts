@@ -38,7 +38,7 @@ function reportsFor(c: Ctx): string[] {
   if (!view(c, 'reports')) return [];
   return Object.entries(REPORT_DEFS).filter(([k, d]) => !d.admin                       // never the people details report: it holds ID numbers
     && (d.group !== 'Time & attendance' || (!!c.deps.tna && module(c, 'tna') && view(c, 'tna')))
-    && (!k.startsWith('apb') || (!!c.deps.areas && module(c, 'apb')))).map(([k]) => k);
+    && (!k.startsWith('apb') || (!!c.deps.areas && module(c, 'apb'))) && (k !== 'alarms' || module(c, 'emap'))).map(([k]) => k);
 }
 /** "2026-12-01" means that whole day in site time; anything else must be a full date and time. */
 function instant(v: unknown, end: boolean, off: number, what: string): string | undefined {

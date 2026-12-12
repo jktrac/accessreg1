@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
-export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'Time & Attendance' };
+export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'Time & Attendance', emap: 'E-map', alarms: 'Alarm panel' };
 /**
  * What a role may do on one screen: letters from "vaed" (view, add, edit, delete); empty means the screen is hidden.
  * Older roles stored none / view / edit; those are read as "", "v" and every right the screen has.
@@ -13,7 +13,7 @@ export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 
 export type Rights = string;
 export type Access = Record<string, Rights>;
 /** The rights that mean something on each screen. Changes that only an admin may make are not on offer. */
-export const RIGHTS_FOR: Record<string, string> = { dashboard: 'v', devices: 've', people: 'vaed', events: 'v', sync: 've', access: 'v', reports: 'v', visitors: 'vae', tna: 'v' };
+export const RIGHTS_FOR: Record<string, string> = { dashboard: 'v', devices: 've', people: 'vaed', events: 'v', sync: 've', access: 'v', reports: 'v', visitors: 'vae', tna: 'v', emap: 'v', alarms: 've' };
 export const RIGHT_WORDS: Record<string, string> = { v: 'View', a: 'Add', e: 'Edit', d: 'Delete' };
 /** Rights that are not tied to one screen. A full admin has them all; a custom role has those ticked. */
 export const EXTRAS: Record<string, string> = {
@@ -65,6 +65,8 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'reports': return { areas: b?.startsWith('tna.') ? ['reports', 'tna'] : ['reports'], need };
     case 'visits': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };  // a new visit is an add; check-in, check-out and cancel are edits
     case 'blacklist': case 'notifications': case 'permits': return { areas: ['visitors'], need };
+    case 'emaps': return { areas: ['emap'], need: 'v' };                         // looking at maps; drawing them is for admins, checked where it is done
+    case 'alarms': return { areas: ['alarms'], need: get ? 'v' : 'e' };          // acknowledging and closing an alarm is the edit right
     case 'tna': return { areas: ['tna'], need, lookup: get && (b === 'shifts' || b === 'rules') && !c };
     default: return { areas: [], need };                                       // account, admin-only areas: the base role decides
   }
@@ -83,7 +85,7 @@ export function enforceAccess(access: Access, roleName: string, method: string, 
 }
 
 /** Names a client's own user type may not take: the fixed types of usertypes.ts, old and new spellings. */
-const RESERVED = ['viewer', 'operator', 'admin', 'owner', 'tenant', 'tenant (account owner)', 'account owner', 'system admin', 'system operator', 'receptionist', 'system user', 'system support', 'host', 'platform owner', 'platform administrator', 'platform technician'];
+const RESERVED = ['security guard', 'viewer', 'operator', 'admin', 'owner', 'tenant', 'tenant (account owner)', 'account owner', 'system admin', 'system operator', 'receptionist', 'system user', 'system support', 'host', 'platform owner', 'platform administrator', 'platform technician'];
 export class RoleService {
   private store: Store;
   constructor(store: Store) { this.store = store; }

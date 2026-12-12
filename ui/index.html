@@ -45,6 +45,21 @@
   .tile .n { font-size:28px; font-weight:650; line-height:1.1; font-variant-numeric:tabular-nums; } .tile .l { font-size:12.5px; color:var(--mute); margin-top:4px; }
   .tile.warn { border-color:var(--bad); } .tile.warn .n { color:var(--bad); }
   .tile button { margin-top:8px; }
+  /* e-map: a picture with terminals on it; green is well, red needs attention */
+  .em-wrap { display:grid; grid-template-columns:230px 1fr; gap:14px; align-items:start; } @media (max-width:820px) { .em-wrap { grid-template-columns:1fr; } }
+  .em-tree button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; margin:2px 0; } .em-tree button.on { font-weight:600; }
+  .em-dot { width:10px; height:10px; border-radius:50%; background:#1a7f37; flex:none; box-shadow:0 0 0 2px #fff; } .em-dot.red { background:#c62828; }
+  .em-canvas { position:relative; line-height:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:#fff; user-select:none; } .em-canvas img { width:100%; height:auto; display:block; }
+  .em-item { position:absolute; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:3px; line-height:1.2; cursor:pointer; touch-action:none; }
+  .em-badge { width:36px; height:36px; border-radius:50%; background:#1a7f37; display:grid; place-items:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.45); }
+  .em-badge svg { width:22px; height:22px; fill:none; stroke:#fff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .em-item.red .em-badge { background:#c62828; } .em-item.grey .em-badge { background:#7a8597; } .em-item.link .em-badge { border-radius:8px; }
+  .em-item.new .em-badge { animation:em-pulse 1s ease-in-out infinite; } @keyframes em-pulse { 50% { box-shadow:0 0 0 9px rgba(198,40,40,.35); } }
+  @media (prefers-reduced-motion: reduce) { .em-item.new .em-badge { animation:none; outline:3px solid rgba(198,40,40,.5); } }
+  .em-item.sel .em-badge { outline:3px solid var(--accent2); }
+  .em-label { font-size:11.5px; font-weight:600; color:#0c1a30; background:rgba(255,255,255,.9); padding:1px 6px; border-radius:4px; white-space:nowrap; max-width:160px; overflow:hidden; text-overflow:ellipsis; }
+  .em-bubble { position:absolute; bottom:calc(100% + 4px); font-size:11.5px; background:#0c1a30; color:#fff; padding:3px 8px; border-radius:6px; white-space:nowrap; } .em-bubble.bad { background:#c62828; }
+  .al-new td:first-child { box-shadow:inset 4px 0 0 var(--bad); }
   .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; align-items:start; } .cols > * { min-width:0; } .cols .card { margin-bottom:16px; overflow-x:auto; }
   .issues { margin:6px 0 0; padding:0; list-style:none; font-size:12.5px; width:300px; max-width:100%; white-space:normal; } .issues li { color:var(--bad); margin-top:3px; }
   .acts { display:flex; flex-wrap:wrap; gap:6px; }
@@ -119,6 +134,43 @@ const steps = (id, list) => h('ol', { id, style: 'margin:8px 0 12px;padding-left
 const $$hide = el => { if (el) el.style.display = 'none'; };
 /** After something that changes what this account is (handing over ownership): read who we are again, then redraw. */
 async function signInAgain() { const m = await api('GET', 'me'); isOwner = !!m.owner; typeLabel = m.typeLabel || ''; await render(); }
+// ---- e-map and alarm panel
+let allowedTab = () => false, emInfoRef = null;                        // which screens this user has (set when the menu is drawn); the terminal whose details are open under the map
+const fldG = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
+let emSel = null, emEdit = null, emPicked = null, alShow = 'open', alClosing = null; // the map on screen; a draft while an admin is arranging it; the item picked in it; open or all alarms; the alarm being closed
+const emPics = {};                                                      // map id -> the picture, fetched once
+const EM_ICONS = {
+  door: '<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>', turnstile: '<circle cx="12" cy="12" r="2.5"/><path d="M12 9.5V3M14.2 13.2l5.6 3.3M9.8 13.2l-5.6 3.3"/>',
+  gate: '<path d="M5 21V7M5 9h16M9 9l2-3M14 9l2-3M3 21h4"/>', reader: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 8h4M10 16h4M10 12h4"/>',
+  face: '<circle cx="12" cy="9" r="4"/><path d="M5 21c1-4 4-6 7-6s6 2 7 6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+  exit: '<path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/>', lift: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M9 11l3-4 3 4M9 14l3 4 3-4"/>',
+  parking: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M10 17V7h3a3 3 0 010 6h-3"/>', camera: '<rect x="3" y="8" width="12" height="9" rx="1"/><path d="M15 11l6-3v9l-6-3"/>',
+  building: '<path d="M5 21V4h10v17M15 10h4v11M3 21h18M8 8h1M11 8h1M8 12h1M11 12h1M8 16h1M11 16h1"/>', floor: '<path d="M12 4l9 4-9 4-9-4 9-4zM3 12l9 4 9-4M3 16l9 4 9-4"/>',
+};
+const emGlyph = name => { const b = h('span', { class: 'em-badge' }); b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (EM_ICONS[name] || EM_ICONS.door) + '</svg>'; return b; }; // fixed drawings only, never anything typed in
+const EV_WORDS = { access_granted: 'Granted', access_denied: 'Refused', door_forced: 'Door forced', door_held_open: 'Door held open', tamper: 'Tamper', duress: 'Duress', power_fail: 'Power failure', device_offline: 'Offline', device_online: 'Back online', antipassback: 'Anti-passback breach', area_full: 'Area full', door_opened: 'Door opened' };
+const hhmm = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+async function emPicture(id, fresh) {
+  if (emPics[id] && !fresh) return emPics[id];
+  const r = await fetch(`/api/emaps/${id}/image`, { headers: { authorization: 'Bearer ' + token } }); if (!r.ok) throw new Error('The map picture could not be loaded.');
+  if (emPics[id]) URL.revokeObjectURL(emPics[id]); return (emPics[id] = URL.createObjectURL(await r.blob()));
+}
+/** A chosen picture file, made small enough to send: at most 1800 pixels on its long side, as a JPEG. */
+async function emShrink(file) {
+  if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error('Choose a PNG or JPEG picture.');
+  const url = URL.createObjectURL(file), img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('That file could not be read as a picture.')); img.src = url; });
+  try { for (const [side, q] of [[1800, 0.85], [1500, 0.8], [1200, 0.75], [1000, 0.7]]) {
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const out = c.toDataURL('image/jpeg', q); if (out.length < 900000) return out;
+  } throw new Error('The picture is too detailed to shrink enough. Save it smaller and try again.'); } finally { URL.revokeObjectURL(url); }
+}
+let alCounts = null;                                                    // the last count fetched, so redrawing the menu does not blank it
+function alarmPaint() { const b = document.getElementById('nav-alarms'), c = alCounts; if (!b || !c) return; b.textContent = c.open ? `Alarms (${c.open})` : 'Alarms'; b.style.boxShadow = c.new ? 'inset 0 -3px 0 #ff5a52' : ''; b.title = c.open ? `${c.open} open, ${c.new} not yet seen` : 'No open alarms'; }
+async function alarmBadge() {
+  if (!document.getElementById('nav-alarms') || !token) return;
+  try { alCounts = await api('GET', 'alarms/count'); alarmPaint(); } catch { /* not now */ }
+}
 let visitFlash = null; // the visit just booked, shown once above the list
 let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
 const EVENT_KINDS = [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['door_alarm', 'Door alarm'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached'], ['apb_reset', 'Anti-passback status set by an admin'], ['device_offline', 'Terminal offline'], ['device_online', 'Terminal back online']];
@@ -726,6 +778,103 @@ const views = {
       h('p', { id: 'rs-flash', class: 'ok' }), box));
     return cards;
   },
+  async emap() {
+    const [d, live] = await Promise.all([api('GET', 'emaps'), api('GET', 'emaps/live')]), maps = d.maps, byId = Object.fromEntries(maps.map(m => [m.id, m]));
+    if (!byId[emSel]) emSel = (maps.find(m => !m.parentId) || maps[0] || {}).id || null;
+    const cur = byId[emSel], ed = emEdit && cur && emEdit.id === cur.id ? emEdit : (emEdit = null); holdRefresh = !!ed;
+    const fld = fldG, go = id => { emSel = id; emEdit = null; emPicked = null; emInfoRef = null; render(); };
+    // the maps as a tree: a red dot where something on it, or under it, needs attention
+    const kids = pid => maps.filter(m => (m.parentId || '') === (pid || '') || (!pid && m.parentId && !byId[m.parentId]));
+    const tree = (pid, depth) => kids(pid).flatMap(m => [h('button', { class: m.id === emSel ? 'on' : '', style: `padding-left:${10 + depth * 16}px`, onclick: () => go(m.id) }, h('span', { class: 'em-dot' + (live.maps[m.id] && live.maps[m.id].attention ? ' red' : '') }), m.name), ...(depth < 8 ? tree(m.id, depth + 1) : [])]);
+    const nm = h('input', { id: 'em-newname', placeholder: 'Name, e.g. Head office, ground floor' }), par = h('select', { id: 'em-newparent' }, [h('option', { value: '' }, 'Top level (the site)'), ...maps.map(m => h('option', { value: m.id }, 'Under: ' + m.name))]), pic = h('input', { id: 'em-newpic', type: 'file', accept: 'image/png,image/jpeg' });
+    const side = h('div', { class: 'card em-tree', id: 'em-tree' }, h('h3', {}, 'Maps'), maps.length ? tree('', 0) : h('p', { class: 'mute' }, d.canEdit ? 'No maps yet. Add the site plan first, then a map for each building or floor.' : 'No maps have been drawn yet. An administrator adds them.'),
+      d.canEdit ? h('details', { id: 'em-new', style: 'margin-top:12px', ...(maps.length ? {} : { open: '' }) }, h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Add a map'),
+        h('p', { class: 'mute', style: 'font-size:13px' }, 'A floor plan or site plan as a PNG or JPEG picture. A large picture is made smaller before it is sent.'), nm, h('div', { style: 'margin:6px 0' }, par), pic,
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'em-add', onclick: async () => { try { if (!pic.files[0]) throw new Error('Choose the picture for this map.'); const m = await api('POST', 'emaps', { name: nm.value, parentId: par.value || undefined, image: await emShrink(pic.files[0]) }); emSel = m.id; emEdit = { id: m.id, items: [] }; render(); } catch (e) { warn(e); } } }, 'Add map'))) : '');
+    if (!cur) return [h('div', { class: 'em-wrap' }, side, h('div', { class: 'card' }, h('p', { class: 'mute' }, 'Choose or add a map.')))];
+    const items = ed ? ed.items : cur.items, src = await emPicture(cur.id), canvas = h('div', { class: 'em-canvas', id: 'em-canvas' }, h('img', { src, alt: cur.name, draggable: 'false' }));
+    const info = h('div', { id: 'em-info' });
+    const tell = (it, st) => {            // what is known about one terminal, under the map
+      if (it.kind === 'map') return;
+      emInfoRef = it.ref; info.replaceChildren(h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', {}, st ? st.name : it.ref), !st ? h('p', { class: 'mute' }, 'This terminal is outside what you may see, or was removed.') : [
+        h('p', {}, h('span', { class: 'pill ' + (st.state === 'ok' ? 'ok' : st.state === 'unknown' ? 'mute' : 'bad') }, st.state === 'ok' ? 'all well' : st.state === 'alarm' ? 'alarm' : st.state === 'error' ? 'error' : 'checking'), st.why.length ? '  ' + st.why.join('; ') : ''),
+        st.last ? h('p', { class: 'mute' }, `Latest event: ${EV_WORDS[st.last.type] || st.last.type.replace(/_/g, ' ')}${st.last.who ? ', ' + st.last.who : ''}, ${fmt(st.last.time)}`) : h('p', { class: 'mute' }, 'No events from this terminal yet.'),
+        st.alarms && allowedTab('alarms') ? h('button', { class: 'primary', id: 'em-toalarms', onclick: () => { tab = 'alarms'; alShow = 'open'; render(); } }, `Open the alarm panel (${st.alarms})`) : ''])); };
+    for (const it of items) {
+      const st = it.kind === 'device' ? live.devices[it.ref] : null, red = it.kind === 'device' ? st && (st.state === 'alarm' || st.state === 'error') : live.maps[it.ref] && live.maps[it.ref].attention;
+      const el = h('div', { class: 'em-item' + (it.kind === 'map' ? ' link' : '') + (red ? ' red' : it.kind === 'device' && (!st || st.state === 'unknown') ? ' grey' : '') + (st && st.newAlarms ? ' new' : '') + (ed && emPicked === it.id ? ' sel' : ''), style: `left:${it.x * 100}%;top:${it.y * 100}%`, 'data-ref': it.ref,
+        title: it.kind === 'map' ? 'Open ' + ((byId[it.ref] || {}).name || 'map') : st ? [st.name, ...st.why, st.last ? `Latest: ${EV_WORDS[st.last.type] || st.last.type}${st.last.who ? ', ' + st.last.who : ''} ${hhmm(st.last.time)}` : ''].filter(Boolean).join('\n') : '' },
+        emGlyph(it.icon), h('span', { class: 'em-label' }, it.label || (it.kind === 'map' ? (byId[it.ref] || {}).name : st ? st.name : it.ref) || ''));
+      // an event in the last 20 seconds is shown at the terminal as it happens
+      if (!ed && st && st.last && Date.now() - Date.parse(st.last.time) < 20000) el.append(h('span', { class: 'em-bubble' + (st.last.type === 'access_granted' || st.last.type === 'device_online' ? '' : ' bad') }, `${EV_WORDS[st.last.type] || st.last.type.replace(/_/g, ' ')}${st.last.who ? ' · ' + st.last.who : ''}`));
+      if (!ed) el.onclick = () => it.kind === 'map' ? go(it.ref) : tell(it, st);
+      else el.onpointerdown = ev => {       // arranging: drag to move, click to pick
+        ev.preventDefault(); el.setPointerCapture(ev.pointerId); let moved = false; const box = canvas.getBoundingClientRect();
+        el.onpointermove = mv => { moved = true; it.x = Math.min(1, Math.max(0, (mv.clientX - box.left) / box.width)); it.y = Math.min(1, Math.max(0, (mv.clientY - box.top) / box.height)); el.style.left = it.x * 100 + '%'; el.style.top = it.y * 100 + '%'; };
+        el.onpointerup = () => { el.onpointermove = el.onpointerup = null; if (!moved || emPicked !== it.id) { emPicked = it.id; render(); } };
+      };
+      canvas.append(el);
+    }
+    if (!ed && emInfoRef) { const it = items.find(i => i.kind === 'device' && i.ref === emInfoRef); if (it) tell(it, live.devices[it.ref]); else emInfoRef = null; }
+    const iconSel = (id, value, kinds) => { const el = h('select', { id }, Object.entries(d.icons).filter(([k]) => !kinds || kinds.includes(k)).map(([k, v]) => h('option', { value: k }, v))); if (value) el.value = value; return el; };
+    let tools = '';
+    if (ed) {
+      const free = d.devices.filter(x => !ed.items.some(i => i.kind === 'device' && i.ref === x.id)), others = maps.filter(m => m.id !== cur.id && !ed.items.some(i => i.kind === 'map' && i.ref === m.id));
+      const dv = h('select', { id: 'em-dev' }, free.map(x => h('option', { value: x.id }, x.name + (x.areaId ? ` (${x.areaId})` : '')))), di = iconSel('em-devicon', 'door'), mp = h('select', { id: 'em-map' }, others.map(m => h('option', { value: m.id }, m.name))), mi = iconSel('em-mapicon', 'building');
+      const put = (kind, ref, icon) => { const it = { id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, ref, x: 0.5, y: 0.5, icon }; ed.items.push(it); emPicked = it.id; render(); };
+      const picked = ed.items.find(i => i.id === emPicked), rn = h('input', { id: 'em-name', value: ed.name === undefined ? cur.name : ed.name, style: 'min-width:220px' }); rn.oninput = () => { ed.name = rn.value; };
+      const rp = h('select', { id: 'em-parent' }, [h('option', { value: '' }, 'Top level (the site)'), ...maps.filter(m => m.id !== cur.id).map(m => h('option', { value: m.id }, 'Under: ' + m.name))]); rp.value = ed.parentId === undefined ? cur.parentId || '' : ed.parentId; rp.onchange = () => { ed.parentId = rp.value; };
+      const np = h('input', { id: 'em-pic', type: 'file', accept: 'image/png,image/jpeg' }), msg = h('span', { id: 'em-msg', class: 'mute' });
+      let pickRow = h('p', { class: 'mute' }, 'Drag an icon to where the terminal is. Click an icon to change or remove it.');
+      if (picked) { const pi = iconSel('em-pickicon', picked.icon); pi.onchange = () => { picked.icon = pi.value; render(); }; const pl = h('input', { id: 'em-picklabel', value: picked.label || '', placeholder: 'Label (empty: its own name)', maxlength: '40' }); pl.onchange = () => { picked.label = pl.value; render(); };
+        pickRow = h('div', { class: 'row', style: 'align-items:flex-end' }, h('strong', {}, picked.kind === 'map' ? 'Link to: ' + ((byId[picked.ref] || {}).name || '') : (d.devices.find(x => x.id === picked.ref) || {}).name || picked.ref), fld('Icon', pi), fld('Label', pl), h('button', { id: 'em-remove', onclick: () => { ed.items = ed.items.filter(i => i !== picked); emPicked = null; render(); } }, 'Take off the map')); }
+      tools = h('div', { class: 'card', id: 'em-tools', style: 'margin-top:12px' }, h('h3', {}, 'Arranging this map'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, free.length ? [fld('Add a terminal', dv), fld('Shown as', di), h('button', { id: 'em-put', onclick: () => put('device', dv.value, di.value) }, 'Place it')] : h('span', { class: 'mute' }, 'Every terminal is on this map.'),
+          others.length ? [fld('Add a link to another map', mp), fld('Shown as', mi), h('button', { id: 'em-putmap', onclick: () => put('map', mp.value, mi.value) }, 'Place it')] : ''),
+        h('div', { style: 'margin-top:10px' }, pickRow),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Name of this map', rn), fld('Belongs under', rp), fld('Replace the picture', np)),
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'em-save', onclick: async () => { try {
+            await api('PATCH', 'emaps/' + cur.id, { name: rn.value, parentId: rp.value, items: ed.items, image: np.files[0] ? await emShrink(np.files[0]) : undefined }); if (np.files[0]) await emPicture(cur.id, true); emEdit = null; emPicked = null; render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save map'),
+          h('button', { id: 'em-cancel', onclick: () => { emEdit = null; emPicked = null; render(); } }, 'Cancel'),
+          h('button', { id: 'em-delete', onclick: async () => { if (!confirm(`Delete the map "${cur.name}"? Maps under it move up a level. The terminals themselves are not touched.`)) return; try { await api('DELETE', 'emaps/' + cur.id); emEdit = null; emSel = cur.parentId || null; render(); } catch (e) { warn(e); } } }, 'Delete map'), msg));
+    }
+    const up = cur.parentId && byId[cur.parentId];
+    return [h('div', { class: 'em-wrap' }, side, h('div', {}, h('div', { class: 'card' },
+      h('div', { class: 'row', style: 'align-items:center;margin-bottom:10px' }, up ? h('button', { id: 'em-up', onclick: () => go(up.id) }, '↑ ' + up.name) : '', h('h3', { style: 'margin:0 auto 0 0' }, cur.name),
+        h('span', { class: 'mute', style: 'font-size:13px' }, h('span', { class: 'em-dot', style: 'display:inline-block;margin-right:4px' }), 'all well   ', h('span', { class: 'em-dot red', style: 'display:inline-block;margin:0 4px 0 10px' }), 'alarm or error'),
+        d.canEdit && !ed ? h('button', { id: 'em-edit', onclick: () => { emEdit = { id: cur.id, items: cur.items.map(i => ({ ...i })) }; emPicked = null; render(); } }, 'Arrange') : ''),
+      canvas), tools, info))];
+  },
+  async alarms() {
+    const [d, st] = await Promise.all([api('GET', 'alarms' + (alShow === 'all' ? '?show=all' : '')), role === 'admin' && !access ? api('GET', 'alarms/settings') : null]), may = has('alarms', 'e');
+    holdRefresh = alClosing !== null; if (alShow === 'open' || !alCounts) { alCounts = d.counts; alarmPaint(); }
+    const when = a => fmt(a.at) + (a.count > 1 ? ` (latest ${hhmm(a.lastAt)})` : '');
+    const act = (path, body) => async () => { try { await api('POST', path, body); alClosing = null; await render(); alarmBadge(); } catch (e) { warn(e); await render(); } };
+    const rows = d.alarms.flatMap(a => {
+      const status = a.status === 'new' ? h('span', { class: 'pill bad' }, 'not yet seen') : a.status === 'acknowledged' ? h('span', { class: 'pill mute', style: 'white-space:normal' }, `${a.acknowledgedBy} is on it, since ${hhmm(a.acknowledgedAt)}`) : h('span', { style: 'white-space:normal' }, h('strong', {}, a.issue), a.notes ? ': ' + a.notes : '', h('div', { class: 'mute', style: 'font-size:12.5px' }, `Closed by ${a.resolvedBy}, ${fmt(a.resolvedAt)}`));
+      const buttons = a.status === 'resolved' || !may ? '' : h('span', { class: 'acts' }, a.status === 'new' ? h('button', { class: 'al-ack', onclick: act(`alarms/${a.id}/acknowledge`) }, 'Acknowledge') : '', h('button', { class: 'al-close primary', onclick: () => { alClosing = a.id; render(); } }, 'Record and close'));
+      const tr = h('tr', { class: a.status === 'new' ? 'al-new' : '' }, [when(a), h('strong', {}, a.what), a.deviceName + (a.areaId ? ` (${a.areaId})` : '') + (a.clearedAt ? `, back online ${hhmm(a.clearedAt)}` : ''), a.personName || '', a.count > 1 ? String(a.count) : '', status, buttons].map(c => h('td', {}, c)));
+      if (alClosing !== a.id) return [tr];
+      const is = h('select', { id: 'al-issue' }, [h('option', { value: '' }, 'What was it?'), ...d.issues.map(x => h('option', { value: x }, x))]), nt = h('input', { id: 'al-notes', placeholder: 'Notes: what you found and what you did', style: 'min-width:340px', maxlength: '1000' });
+      return [tr, h('tr', {}, h('td', { colspan: '7' }, h('div', { class: 'row', style: 'align-items:center' }, h('strong', {}, 'Record the issue:'), is, nt,
+        h('button', { class: 'primary', id: 'al-save', onclick: async () => { if (!is.value) return warn(new Error('Choose what it was from the list.')); await act(`alarms/${a.id}/resolve`, { issue: is.value, notes: nt.value })(); } }, 'Close alarm'), h('button', { onclick: () => { alClosing = null; render(); } }, 'Cancel'))))];
+    });
+    const tb = h('table', { id: 'al-table' }, h('thead', {}, h('tr', {}, ['Raised', 'Alarm', 'Terminal', 'Person', 'Events', 'Status', ''].map(x => h('th', {}, x)))), h('tbody', {}, rows));
+    const show = h('select', { id: 'al-show' }, [['open', 'Open alarms'], ['all', 'All, including closed (latest 300)']].map(([v, t]) => h('option', { value: v }, t))); show.value = alShow; show.onchange = () => { alShow = show.value; alClosing = null; render(); };
+    const out = [h('div', { class: 'card', id: 'al-card' }, h('div', { class: 'row', style: 'align-items:center;margin-bottom:8px' }, h('h3', { style: 'margin:0 auto 0 0' }, 'Alarm panel'),
+        h('span', { id: 'al-counts', class: d.counts.new ? 'bad' : 'mute' }, d.counts.open ? `${d.counts.open} open, ${d.counts.new} not yet seen` : 'No open alarms'), show, allowedTab('emap') ? h('button', { onclick: () => { tab = 'emap'; render(); } }, 'Show the map') : ''),
+      h('p', { class: 'mute' }, may ? 'Acknowledge an alarm to show you are dealing with it. When it is dealt with, record what it was and close it. Repeats of the same alarm at the same terminal are counted on one line while it is open.' : 'You can see alarms here. Responding to them needs a user type with that right, such as Security guard.'),
+      d.alarms.length ? tb : h('p', { class: 'ok', id: 'al-none' }, alShow === 'open' ? 'Nothing needs attention.' : 'No alarms have been raised yet.'))];
+    if (st && !readOnly) {
+      const boxes = Object.entries(st.events).map(([k, v]) => { const c = h('input', { type: 'checkbox', id: 'al-ev-' + k }); c.checked = st.triggers.includes(k); c.dataset.v = k; c.onchange = () => { holdRefresh = true; }; return h('label', { style: 'display:inline-flex;align-items:center;gap:6px;margin:3px 16px 3px 0;font-size:13.5px' }, c, v); });
+      const ta = h('textarea', { id: 'al-issues', rows: String(Math.min(14, Math.max(6, st.issues.length + 1))), style: 'width:100%;max-width:520px;font:inherit;padding:8px;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:7px' }); ta.value = st.issues.join('\n');
+      const msg = h('span', { id: 'al-setmsg', class: 'mute' }); ta.onfocus = () => { holdRefresh = true; };
+      out.push(h('div', { class: 'card', id: 'al-settings' }, h('h3', {}, 'Alarm settings'), h('p', { class: 'mute' }, 'Which events raise an alarm:'), h('div', {}, boxes),
+        h('p', { class: 'mute', style: 'margin-top:12px' }, 'The issue list guards choose from when they close an alarm. One per line. An issue that begins with "Other" makes the notes compulsory.'), ta,
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'al-setsave', onclick: async () => { try { await api('POST', 'alarms/settings', { triggers: boxes.map(l => l.querySelector('input')).filter(c => c.checked).map(c => c.dataset.v), issues: ta.value.split('\n') }); holdRefresh = false; await render(); $('al-setmsg').textContent = 'Saved.'; $('al-setmsg').className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save settings'), msg)));
+    }
+    return out;
+  },
   async visitors() {
     if (hostMode) return views.myVisitors();
     const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
@@ -1229,9 +1378,11 @@ const views = {
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
-  const allowed = k => k === 'myVisitors' ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'myVisitors' ? false : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
-  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1))));
+  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', ...(k === 'alarms' ? { id: 'nav-alarms' } : {}), onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1))));
+  alarmPaint(); if (!alCounts) alarmBadge();
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
   if (shown !== tab) $('view').replaceChildren(h('p', { class: 'mute', id: 'loading' }, 'Loading…')); // a different screen: say so at once, so a click is seen to have worked
@@ -1244,7 +1395,7 @@ async function render() {
 function showLicence() { const el = $('licmsg'); const t = licence && licence.message; el.hidden = !t; el.textContent = t || ''; el.className = 'card ' + (licence && (licence.readOnly || licence.status === 'grace') ? 'bad' : ''); }
 // The customer's own name and logo in the page header.
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
-function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -1272,7 +1423,7 @@ $('loginForm').onsubmit = async ev => {
     try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
     applyBrand(await api('GET', 'branding').catch(() => null));
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
-    timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
+    timer = setInterval(() => { alarmBadge(); if (['events', 'devices', 'dashboard', 'emap', 'alarms'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };

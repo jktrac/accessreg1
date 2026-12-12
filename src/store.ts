@@ -47,6 +47,10 @@ export class Store {
       create index if not exists oauth_grant_refresh on oauth_grant(refresh);
       create table if not exists email(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
       create table if not exists wa_out(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
+      create table if not exists emap(id text, tenant text, json text, primary key(tenant,id));
+      create table if not exists emap_image(id text, tenant text, type text, data blob, primary key(tenant,id));
+      create table if not exists alarm(id integer primary key autoincrement, tenant text, device text, type text, status text, at text, json text);
+      create index if not exists alarm_open on alarm(tenant, status);
       create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
       create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
       create table if not exists shift(id text, tenant text, json text, primary key(tenant,id));
@@ -184,6 +188,24 @@ export class Store {
   emailLog(tenant: string, limit = 50) {
     return (this.db.prepare('select id,json,attempts,next_at,sent_at,error from email where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => { const m = JSON.parse(r.json);
       return { id: r.id, to: m.to, subject: m.subject, rule: m.rule, files: m.files, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
+  }
+  // ---- site maps: the record (name, parent, what is placed where) and, apart from it, the picture
+  saveEmap(tenant: string, m: object & { id: string }) { this.db.prepare('insert or replace into emap(id,tenant,json) values(?,?,?)').run(m.id, tenant, JSON.stringify(m)); }
+  getEmap(tenant: string, id: string): any | undefined { const r = this.db.prepare('select json from emap where tenant=? and id=?').get(tenant, id) as any; return r ? JSON.parse(r.json) : undefined; }
+  listEmaps(tenant: string): any[] { return (this.db.prepare('select json from emap where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
+  deleteEmap(tenant: string, id: string) { this.db.prepare('delete from emap where tenant=? and id=?').run(tenant, id); this.db.prepare('delete from emap_image where tenant=? and id=?').run(tenant, id); }
+  putEmapImage(tenant: string, id: string, type: string, data: Buffer) { this.db.prepare('insert or replace into emap_image(id,tenant,type,data) values(?,?,?,?)').run(id, tenant, type, data); }
+  getEmapImage(tenant: string, id: string): { type: string; data: Buffer } | undefined { const r = this.db.prepare('select type,data from emap_image where tenant=? and id=?').get(tenant, id) as any; return r ? { type: r.type, data: Buffer.from(r.data) } : undefined; }
+  // ---- alarms: one row per alarm, open until a guard records what it was
+  addAlarm(tenant: string, a: object & { deviceId: string; type: string; at: string; status: string }): number { return Number(this.db.prepare('insert into alarm(tenant,device,type,status,at,json) values(?,?,?,?,?,?)').run(tenant, a.deviceId, a.type, a.status, a.at, JSON.stringify(a)).lastInsertRowid); }
+  updateAlarm(tenant: string, id: number, a: object & { status: string }) { this.db.prepare('update alarm set status=?, json=? where tenant=? and id=?').run(a.status, JSON.stringify(a), tenant, id); }
+  getAlarm(tenant: string, id: number): any | undefined { const r = this.db.prepare('select id,json from alarm where tenant=? and id=?').get(tenant, id) as any; return r ? { ...JSON.parse(r.json), id: r.id } : undefined; }
+  /** The alarm still open (not resolved) for this terminal and kind of event, if there is one. */
+  openAlarm(tenant: string, deviceId: string, type: string): any | undefined { const r = this.db.prepare("select id,json from alarm where tenant=? and device=? and type=? and status<>'resolved' order by id desc limit 1").get(tenant, deviceId, type) as any; return r ? { ...JSON.parse(r.json), id: r.id } : undefined; }
+  listAlarms(tenant: string, f: { open?: boolean; from?: string; to?: string } = {}, limit = 500): any[] {
+    const w = ['tenant=?'], a: any[] = [tenant];
+    if (f.open) w.push("status<>'resolved'"); if (f.from) { w.push('at>=?'); a.push(f.from); } if (f.to) { w.push('at<=?'); a.push(f.to); }
+    return (this.db.prepare(`select id,json from alarm where ${w.join(' and ')} order by id desc limit ?`).all(...a, limit) as any[]).map(r => ({ ...JSON.parse(r.json), id: r.id }));
   }
   // ---- WhatsApp messages waiting to go out, and what became of them (same shape as the email queue)
   queueWa(tenant: string, m: unknown, now = Date.now()) { this.db.prepare('insert into wa_out(tenant,json,next_at) values(?,?,?)').run(tenant, JSON.stringify(m), now); }

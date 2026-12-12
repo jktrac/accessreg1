@@ -22,6 +22,8 @@ import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
+import { EMAP_ICONS, type EmapService } from '../emap.ts';
+import { ALARM_EVENTS, type AlarmService } from '../alarms.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
@@ -50,6 +52,8 @@ export interface ApiOptions {
   licence?: LicenceService;
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
+  /** Site maps with terminals on them, and the alarm panel. */
+  emaps?: EmapService; alarms?: AlarmService;
   /** WhatsApp notices to hosts. */
   whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
@@ -228,7 +232,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'reports' && b?.startsWith('tna.') ? 'tna'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
           : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
-          : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
+          : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
           : (a === 'areas' && m !== 'GET') || a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
       }
@@ -294,6 +298,24 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (c === 'sender' && m === 'POST') { wa.setSender(tenant, body, actor); return send(200, view()); }
         if (c === 'sender' && m === 'DELETE') { wa.removeSender(tenant, actor); if (!wa.senderFor(tenant) && wa.settings(tenant).enabled) wa.setSettings(tenant, { enabled: false, doors: wa.settings(tenant).doors }, actor); return send(200, view()); }
         if (c === 'test' && m === 'POST') return send(200, { result: wa.test(tenant, body.to, actor) });
+      }
+      if (a === 'alarms' && opts.alarms) {                              // the alarm panel: what needs a person to look, and what they recorded
+        const al = opts.alarms, devs = scope?.deviceIds;
+        if (b === 'settings' && !c && m === 'GET') return send(200, { ...al.settings(tenant), events: ALARM_EVENTS });
+        if (b === 'settings' && !c && m === 'POST') { need('admin'); return send(200, { ...al.setSettings(tenant, body, actor), events: ALARM_EVENTS }); }
+        if (b === 'count' && !c && m === 'GET') return send(200, al.counts(tenant, devs));
+        if (!b && m === 'GET') { const q = (k: string) => url.searchParams.get(k) || undefined; return send(200, { alarms: al.list(tenant, { open: q('show') !== 'all', from: q('from'), to: q('to'), devices: devs }), counts: al.counts(tenant, devs), issues: al.settings(tenant).issues }); }
+        if (b && c === 'acknowledge' && m === 'POST') return send(200, al.acknowledge(tenant, b, actor, devs));
+        if (b && c === 'resolve' && m === 'POST') return send(200, al.resolve(tenant, b, body, actor, devs));
+      }
+      if (a === 'emaps' && opts.emaps) {                                // site, building and floor maps with terminals on them
+        const em = opts.emaps, devs = scope?.deviceIds, shown = (x: ReturnType<EmapService['list']>[number]) => devs ? { ...x, items: x.items.filter(i => i.kind === 'map' || devs.has(i.ref)) } : x;
+        if (!b && m === 'GET') return send(200, { maps: em.list(tenant).map(shown), icons: EMAP_ICONS, devices: svc.store.listDevices(tenant).filter(d => !devs || devs.has(d.id)).map(d => ({ id: d.id, name: d.name, areaId: d.areaId })), canEdit: me.role === 'admin' && !me.access && !me.readOnly });
+        if (b === 'live' && !c && m === 'GET') return send(200, em.live(tenant, await svc.deviceStatuses(tenant), opts.alarms?.list(tenant, { open: true }, 5000) ?? [], devs));
+        if (b && c === 'image' && m === 'GET') { const img = em.image(tenant, b); res.writeHead(200, { 'content-type': 'image/' + img.type, 'content-length': img.data.length, 'cache-control': 'private, max-age=60', ...SECURITY_HEADERS }); return res.end(img.data); }
+        if (!b && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(201, em.save(tenant, { ...body, id: undefined }, actor)); }
+        if (b && !c && m === 'PATCH') { need('admin'); return send(200, em.save(tenant, { ...body, id: b }, actor)); }
+        if (b && !c && m === 'DELETE') { need('admin'); em.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (a === 'file-naming' && !b) {                                 // how produced files are named: an admin sets it
         need('admin');
@@ -486,7 +508,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apb')))));
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apb')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))));
           return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });

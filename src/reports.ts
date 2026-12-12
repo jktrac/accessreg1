@@ -136,6 +136,7 @@ export const COLUMNS = {
   headcount: [['area', 'Area'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors'], ['total', 'Total']],
   muster: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['area', 'Area'], ['since', 'Since'], ['note', 'Note']],
   expiry: [['name', 'Name'], ['kind', 'Type'], ['expiresAt', 'Expires'], ['expired', 'Expired']],
+  alarms: [['time', 'Raised'], ['what', 'Alarm'], ['device', 'Terminal'], ['area', 'Area'], ['name', 'Person'], ['count', 'Events'], ['status', 'Status'], ['acknowledgedBy', 'Acknowledged by'], ['acknowledgedAt', 'Acknowledged'], ['resolvedBy', 'Closed by'], ['resolvedAt', 'Closed'], ['issue', 'Issue recorded'], ['notes', 'Notes']],
   apb: [['time', 'Time'], ['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['device', 'Reader'], ['breach', 'Breach'], ['reason', 'Detail']],
   apbcount: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['violations', 'Violations'], ['entries', 'Double entries'], ['exits', 'Double exits'], ['last', 'Last violation']],
   apbstatus: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['status', 'Anti-passback status'], ['since', 'Since'], ['reader', 'Last reader'], ['exempt', 'Left out of the rule']],
@@ -169,6 +170,7 @@ export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: 
   apb: { label: 'Anti-passback violations', needs: 'period', filters: ['userId', 'deviceId', 'areaId', ...PERSON], group: 'Access' },
   apbcount: { label: 'Anti-passback violations by person', needs: 'period', filters: ['areaId', ...PERSON], group: 'Access' },
   apbstatus: { label: 'Anti-passback status (who is inside, by the rule)', needs: 'now', filters: ['userId', ...PERSON], group: 'Access' },
+  alarms: { label: 'Alarms and how they were dealt with', needs: 'period', filters: ['deviceId', 'areaId'], group: 'Access' },
   masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
   'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
   'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
@@ -243,6 +245,12 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   } else if (key === 'transactions') {
     const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: idsOf(picked), devices: devs }, now);
     rows = r.rows; truncated = r.truncated; columns = [...COLUMNS.transactions];
+  } else if (key === 'alarms') {
+    // every alarm raised in the period, with who dealt with it and what they recorded
+    rows = (store.listAlarms(tenant, { from, to }, 5000) as any[]).filter(a => (!devs || devs.has(a.deviceId)) && (!has('deviceId') || a.deviceId === p.deviceId) && (!has('areaId') || a.areaId === p.areaId))
+      .map(a => ({ time: a.at, what: a.what, device: a.deviceName, area: a.areaId ?? '', name: a.personName ?? '', count: a.count, status: a.status === 'new' ? 'not yet seen' : a.status, acknowledgedBy: a.acknowledgedBy ?? '', acknowledgedAt: a.acknowledgedAt ?? '',
+        resolvedBy: a.resolvedBy ?? '', resolvedAt: a.resolvedAt ?? '', issue: a.issue ?? '', notes: a.notes ?? '' }));
+    truncated = rows.length >= 5000; columns = [...COLUMNS.alarms];
   } else if (key === 'apb' || key === 'apbcount') {
     // breaches as recorded at the time, with the person's details as they are now
     const people = new Map(store.listPeople(tenant).map(x => [x.id, x])), dn = new Map(store.listDevices(tenant).map(d => [d.id, d.name])), ids = idsOf(picked);
@@ -272,7 +280,7 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   return { key, label: def.label, rows, columns, truncated, from, to, filters };
 }
 
-const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut|last)$/;
+const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut|last|acknowledgedAt|resolvedAt)$/;
 /** Cell text for paper and email: times in the site's own time, yes/blank for true/false. */
 function cells(r: ReportResult, cols: (readonly [string, string])[], off: number): string[][] {
   return r.rows.map(row => cols.map(([k]) => {
