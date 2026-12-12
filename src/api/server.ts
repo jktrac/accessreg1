@@ -12,7 +12,7 @@ import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
 import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
-import { AREAS, RoleService, enforceAccess } from '../roles.ts';
+import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
 import type { TnaService } from '../tna.ts';
@@ -167,9 +167,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'visits' && b && !['verify', 'purge'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
       }
       const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
+      // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
+      const may = (right: string) => me.access ? !!me.extras?.includes(right) : me.role === 'admin';
+      const mustMay = (right: string) => { if (!may(right)) throw new HttpError(403, `Your role${me.roleName ? ` (${me.roleName})` : ''} may not do this: ${EXTRAS[right].toLowerCase()}. An admin can give a role that right under Admins.`); };
 
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -182,7 +185,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'roles') {
         need('admin'); const rs = new RoleService(svc.store);
-        if (!b && m === 'GET') { const dv = svc.store.listDevices(tenant), uniq = (k: 'siteId' | 'areaId') => [...new Set(dv.map(x => x[k]).filter(Boolean))].sort(); return send(200, { roles: rs.list(tenant), areas: AREAS, scopeSites: uniq('siteId'), scopeAreas: uniq('areaId') }); }
+        if (!b && m === 'GET') { const dv = svc.store.listDevices(tenant), uniq = (k: 'siteId' | 'areaId') => [...new Set(dv.map(x => x[k]).filter(Boolean))].sort(); return send(200, { roles: rs.list(tenant), areas: AREAS, rightsFor: RIGHTS_FOR, rightWords: RIGHT_WORDS, extras: EXTRAS, scopeSites: uniq('siteId'), scopeAreas: uniq('areaId') }); }
         if (!b && m === 'POST') return send(200, rs.save(tenant, body, actor));
         if (b && !c && m === 'DELETE') { rs.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
@@ -213,7 +216,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && me.access.people === 'none') }).filter(p => !scope || scope.hasPerson(p.id)));
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && !me.access.people?.includes('v')) }).filter(p => !scope || scope.hasPerson(p.id)));
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
         if (scope) {                                                   // a new person must land inside the role's areas, and nowhere else
@@ -221,6 +224,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (!ids.length) throw new HttpError(400, 'Give the person at least one access group, so they belong to your areas.');
           scopedGroups(scope, [], ids);
         }
+        if (body.apbExempt === true) mustMay('apbExempt');
         const { idHash: _h, ...made } = svc.savePerson(tenant, personFields(body) as any, actor, { enforceRequired: true });
         return send(201, made);
       }
@@ -228,6 +232,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
         const fields = personFields(body);
+        if (fields.apbExempt !== undefined && !!fields.apbExempt !== !!cur.apbExempt) mustMay('apbExempt'); // only a change needs the right: saving the form as it was does not
         if (scope && fields.accessGroupIds) {
           // groups for other areas are not shown to this role, so the screen cannot send them back: keep them as they are
           const hidden = cur.accessGroupIds.filter(id => { const g = scope.group(id); return !g || !scope.touches(g); });
@@ -265,7 +270,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!svc.store.getPerson(tenant, b)) throw new HttpError(404, 'person not found');
         const mine = (rows: { areaId: string }[]) => rows.filter(x => !scope || scope.areaIds.has(x.areaId));
         if (m === 'GET') return send(200, mine(opts.areas.statusOf(tenant, b)));
-        if (m === 'POST') { need('admin'); return send(200, opts.areas.setStatus(tenant, b, String(body.areaId ?? ''), body.status, actor)); }
+        if (m === 'POST') { mustMay('apbStatus'); if (scope && !scope.areaIds.has(String(body.areaId))) throw new HttpError(404, 'area not found'); return send(200, opts.areas.setStatus(tenant, b, String(body.areaId ?? ''), body.status, actor)); }
       }
       if (a === 'people' && b && c === 'pin' && m === 'POST') return send(201, svc.newPin(tenant, b, actor));
       if (a === 'people' && b && c === 'pin' && m === 'DELETE') return send(200, svc.removePin(tenant, b, actor));
@@ -406,6 +411,16 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)).filter(x => !scope || scope.hasPerson(x.personId)));
         if (a === 'settings' && b === 'visitor-group' && m === 'GET') return send(200, { groupId: vs.getVisitorGroup(tenant) ?? null });
         if (a === 'settings' && b === 'visitor-group' && m === 'POST') { need('admin'); wrap(() => vs.setVisitorGroup(tenant, String(body.groupId ?? ''), actor)); return send(200, { ok: true }); }
+      }
+      if (a === 'apb' && b === 'areas' && m === 'GET' && opts.areas) return send(200, opts.areas.list(tenant).filter(x => x.antiPassback && (!scope || scope.areaIds.has(x.areaId))).map(x => ({ areaId: x.areaId, inside: x.inside }))); // the areas with the rule on, for the bulk form
+      if (a === 'apb' && b === 'bulk' && m === 'POST' && opts.areas) {
+        // Set the Anti-Passback Status of many people at once. dryRun: say how many it would be, and change nothing.
+        mustMay('apbStatus');
+        const areaId = String(body.areaId ?? ''); if (scope && !scope.areaIds.has(areaId)) throw new HttpError(404, 'area not found');
+        const from = body.from ?? 'any'; if (!['any', 'inside', 'outside', 'unknown'].includes(from)) throw new HttpError(400, 'from must be any, inside, outside or unknown');
+        const dep = typeof body.department === 'string' ? body.department.trim().toLowerCase() : '', kind = typeof body.personKind === 'string' ? body.personKind : '';
+        const ids = svc.store.listPeople(tenant).filter(p => p.status === 'active' && (!scope || scope.hasPerson(p.id)) && (!dep || (p.department ?? '').trim().toLowerCase() === dep) && (!kind || p.kind === kind)).map(p => p.id);
+        return send(200, opts.areas.setStatusBulk(tenant, areaId, body.status, ids, from, body.dryRun === true, actor));
       }
       if (a === 'areas' && opts.areas) {
         if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));

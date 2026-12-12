@@ -81,10 +81,19 @@ export class AreaMonitor {
 
   /** Where anti-passback believes a person is, for every area with the rule on. */
   statusOf(tenant: string, personId: string, now = Date.now()): { areaId: string; status: ApbStatus; since?: string; reader?: string }[] {
-    const rules = this.rules(tenant), cursor = Number(this.store.getSetting(tenant, 'area.cursor') ?? this.store.eventCursor(tenant));
-    // what has been judged so far, plus anything that has arrived since (on a copy, so judging is not disturbed)
-    const pos = new Map(this.positions(tenant, rules, cursor, now)), names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name]));
-    for (const e of this.store.eventsInRows(tenant, cursor, this.store.eventCursor(tenant)).sort((a, b) => a.time < b.time ? -1 : 1)) if (e.userId === personId) this.note(pos, { ...e, tenantId: tenant });
+    return this.statusIn(tenant, this.current(tenant, now), personId, now);
+  }
+  /** The status of many people, worked out from one snapshot. */
+  statusOfMany(tenant: string, personIds: string[], now = Date.now()) { const snap = this.current(tenant, now); return new Map(personIds.map(id => [id, this.statusIn(tenant, snap, id, now)])); }
+  /** Everyone's latest position: what has been judged so far, plus anything that has arrived since (on a copy, so judging is not disturbed). */
+  private current(tenant: string, now: number): Map<string, Move> {
+    const cursor = Number(this.store.getSetting(tenant, 'area.cursor') ?? this.store.eventCursor(tenant));
+    const pos = new Map(this.positions(tenant, this.rules(tenant), cursor, now));
+    for (const e of this.store.eventsInRows(tenant, cursor, this.store.eventCursor(tenant)).sort((a, b) => a.time < b.time ? -1 : 1)) this.note(pos, { ...e, tenantId: tenant });
+    return pos;
+  }
+  private statusIn(tenant: string, pos: Map<string, Move>, personId: string, now: number): { areaId: string; status: ApbStatus; since?: string; reader?: string }[] {
+    const rules = this.rules(tenant), names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name]));
     return Object.entries(rules).filter(([, r]) => r.antiPassback).sort(([a], [b]) => a.localeCompare(b)).map(([areaId, r]) => {
       const m = pos.get(`${areaId}|${personId}`);
       if (!m || m.direction === 'none' || now - Date.parse(m.time) > r.forgetHours * HOUR) return { areaId, status: 'unknown' as const };
@@ -103,6 +112,26 @@ export class AreaMonitor {
     this.note(pos, { ...e, tenantId: tenant });                      // takes effect at once, not a round later
     this.store.audit(tenant, actor, 'apb.status', { personId, name: `${p.firstName} ${p.lastName}`.trim(), areaId, status });
     return this.statusOf(tenant, personId, now).find(s => s.areaId === areaId);
+  }
+
+  /**
+   * Set many people's position in one go: after a fire drill, a power cut, or a turnstile left open.
+   * `from` narrows it to people the rule currently places inside, outside or nowhere. People already in the wanted state are left alone.
+   */
+  setStatusBulk(tenant: string, areaId: string, status: ApbStatus, personIds: string[], from: 'any' | ApbStatus = 'any', dryRun = false, actor = 'system', now = Date.now()) {
+    if (!this.rules(tenant)[areaId]?.antiPassback) throw new HttpError(400, 'anti-passback is not switched on for that area');
+    if (!['inside', 'outside', 'unknown'].includes(status)) throw new HttpError(400, 'status must be inside, outside or unknown');
+    const rule = this.rules(tenant)[areaId], snap = this.current(tenant, now);
+    const todo = personIds.filter(id => { const m = snap.get(`${areaId}|${id}`), cur: ApbStatus = !m || m.direction === 'none' || now - Date.parse(m.time) > rule.forgetHours * HOUR ? 'unknown' : m.direction === 'in' ? 'inside' : 'outside'; return cur !== status && (from === 'any' || cur === from); });
+    if (dryRun) return { count: todo.length, changed: false };
+    const pos = this.positions(tenant, this.rules(tenant), Number(this.store.getSetting(tenant, 'area.cursor') ?? this.store.eventCursor(tenant)), now);
+    this.store.tx(() => { for (const id of todo) {
+      const e: AccessEvent = { deviceId: MANUAL, deviceEventId: `apbset:${id}:${areaId}:${now}`, time: new Date(now).toISOString(), type: 'apb_reset', userId: id, areaId,
+        direction: status === 'inside' ? 'in' : status === 'outside' ? 'out' : undefined, reason: `Anti-passback status set to ${status} by ${actor} (bulk).` };
+      this.store.saveEvent(tenant, e); this.note(pos, { ...e, tenantId: tenant });
+    } });
+    this.store.audit(tenant, actor, 'apb.status.bulk', { areaId, status, from, count: todo.length });
+    return { count: todo.length, changed: true };
   }
 
   /** Look at what has arrived since the last round. Returns how many breaches and limit warnings were recorded. */

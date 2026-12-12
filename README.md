@@ -200,26 +200,43 @@ Access screen > "Areas: anti-passback and occupancy limit" (admins change, other
 - Terminal clocks matter: breaches are judged in time order, so keep terminal clocks set (Devices > clock).
 - **People left out.** On the person form: "Leave this person out of anti-passback". Their swipes are never reported. The people details report has a column for it.
 - **Readers left out.** Devices > Edit: "Leave this reader out of anti-passback". Swipes there are not checked and do not change where a person is. Use it for a reader inside an area that should not count as the way in or out.
-- **Anti-Passback Status.** The person form shows, for each area with the rule on, where the rule believes the person is (Inside, Outside or Unknown), since when, and at which reader. An admin can change it when someone is in the wrong state, for example after following a colleague out without swiping. "Unknown" accepts their next swipe either way. Each change is kept as an event and on the audit trail, and survives a restart.
+- **Anti-Passback Status.** The person form shows, for each area with the rule on, where the rule believes the person is (Inside, Outside or Unknown), since when, and at which reader. Someone with the status right can change it when a person is in the wrong state, for example after following a colleague out without swiping. "Unknown" accepts their next swipe either way. Each change is kept as an event and on the audit trail, and survives a restart.
 - **Reports** (Reports screen, with CSV, PDF and scheduled email like the others):
   - *Anti-passback violations*: time, name, employee number, department, area, reader, double entry or double exit, and the previous swipe. Filters: period, person, reader, area, type, department, company, branch.
   - *Anti-passback violations by person*: how many, split into double entries and double exits, and the latest.
   - *Anti-passback status*: everyone the rule currently places inside or outside an area.
-- Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), setting the status for many people at once, automatic suspension after a breach, the "left out" tick in the CSV import.
+- **Who may do what.** Leaving people out of the rule and changing the status are two special rights on user types (Admins screen). Full admins have both; nobody else does until a user type gives it to them.
+- **Bulk status.** People screen > "Anti-passback: set status in bulk" (shown to those with the status right). Choose the area, who (everyone, or only those shown as inside, outside or unknown), optionally a department and a person type, and the status to set. It first says how many people it will change and asks for confirmation. Only active people are changed; anyone already in that state is left alone. One audit entry records the change.
+- Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), a scheduled automatic reset, automatic suspension after a breach, the "left out" tick in the CSV import.
 
-## Custom roles (per-screen permissions)
+## User types and rights
 
-Admins > Custom roles. Besides the three built-in roles (viewer, operator, admin), an admin can define roles such as "Reception" or "HR".
+Admins > "User types and their rights". Besides the three built-in types (viewer, operator, admin), an admin can create types such as "Reception", "HR" or "Supervisor".
 
-- A custom role is based on **View only** or **Can make changes**, and then sets each screen to **Hidden**, **View only** or **Full**: Dashboard, Devices, People, Events, Sync, Access, Reports, Visitors, Time & Attendance.
-- "Full" means what an operator may do on that screen. A custom role can only narrow, never widen: admins and roles, settings, sites, audit, email alerts, scheduled reports, the people details report, and deleting terminals stay with full admins.
-- The rule is enforced by the server on every request, not only by hiding menus. A refused action says why, for example "Your role (Reception) can view People but not change it."
+- **Rights per screen.** For each screen, tick what the type may do: **View, Add, Edit, Delete**. A screen with no tick is hidden. Add, Edit and Delete need View.
+
+  | Screen | Rights on offer |
+  |---|---|
+  | People | View, Add, Edit, Delete |
+  | Visitors | View, Add (book a visit), Edit (check in, check out, cancel) |
+  | Devices | View, Edit (open a door, check users) |
+  | Sync | View, Edit (Sync now) |
+  | Dashboard, Events, Access, Reports, Time & Attendance | View |
+
+  Giving a person a card, PIN or photo, suspending them and changing their groups are Edit on People.
+- **Special rights**, ticked per type:
+  - *Leave people out of anti-passback (and put them back).* Without it the tick on the person form is greyed out and the server refuses the change.
+  - *Change a person's Anti-Passback Status, one at a time or in bulk.*
+
+  Full admins have both. The built-in operator and viewer have neither: create a user type to give them out.
+- **Admin-only, never part of a user type:** admins and user types, settings, sites, audit, email alerts, scheduled reports, the people details report, adding or deleting terminals, access groups and schedules, shifts and time & attendance rules.
+- Enforced by the server on every request, not only by hiding menus and buttons. A refused action says why, for example "Your role (Reception) can view People but not change it."
 - A time & attendance report on the Reports screen needs both Reports and Time & Attendance.
-- Changing a role, or giving an account another role (the Role list next to each account), takes effect on that account's next click. No need to sign in again.
-- A role that is still given to an account cannot be deleted. Nobody can change their own role.
-- Hidden screens do not hide names: every signed-in account can still read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a role without the People screen.
-- On a view-only screen the buttons are still shown; pressing one gives the message above. Hiding them is not built yet.
-- Not built: custom roles with admin functions.
+- Changing a type, or giving an account another type, takes effect on that account's next click.
+- A type still given to an account cannot be deleted. Nobody can change their own type.
+- Hidden screens do not hide names: every signed-in account can read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a type without People, and for a type that has nothing but View rights.
+- The People screen hides the add row and the Delete button without those rights. Elsewhere a button may still show and give the message above when pressed.
+- User types saved by earlier versions (hidden / view only / full) carry over: "full" became every right that screen has.
 
 ### Limiting a role to sites or areas
 

@@ -254,7 +254,8 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
     }
     columns = [...COLUMNS[key]];
   } else if (key === 'apbstatus') {
-    rows = store.listPeople(tenant).filter(x => (!keep || keep(x)) && (!has('userId') || x.id === p.userId) && x.status === 'active').flatMap(x => ctx.areas!.statusOf(tenant, x.id, now)
+    const who = store.listPeople(tenant).filter(x => (!keep || keep(x)) && (!has('userId') || x.id === p.userId) && x.status === 'active'), st = ctx.areas!.statusOfMany(tenant, who.map(x => x.id), now);
+    rows = who.flatMap(x => (st.get(x.id) ?? [])
       .filter(s => (s.status !== 'unknown' || has('userId'))).map(s => ({ name: `${x.firstName} ${x.lastName}`.trim(), employeeNo: x.employeeNo ?? '', department: x.department ?? '', area: s.areaId, status: s.status, since: s.since ?? '', reader: s.reader ?? '', exempt: !!x.apbExempt })))
       .sort((a, b) => a.area.localeCompare(b.area) || a.status.localeCompare(b.status) || a.name.localeCompare(b.name));
     columns = [...COLUMNS.apbstatus];

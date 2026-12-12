@@ -56,7 +56,9 @@
 </div>
 <script>
 let token = '', role = 'viewer', tab = 'dashboard', timer;
-let access = null, roleName = '', scope = null; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
+let access = null, roleName = '', scope = null, can = {}; // can: special rights (leave people out of anti-passback, change the status)
+// May this account do v(iew), a(dd), e(dit) or d(elete) on a screen? Built-in roles: viewers view, operators and admins do all.
+const has = (area, right) => access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
 const $ = id => document.getElementById(id);
 function h(tag, attrs, ...kids) {
@@ -289,16 +291,16 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
-      const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt;
+      const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt; apx.disabled = !can.apbExempt; if (!can.apbExempt) apx.title = 'Your role may not change this. An admin can give a role that right under Admins.';
       // Anti-passback status: where the rule believes this person is, per area, and a way for an admin to put it right
       const apbBox = h('div', { id: 'ed-apb' });
       const loadApb = async () => { if (isNew) return; let rows; try { rows = await api('GET', `people/${p.id}/apb`); } catch { return; }
         if (!rows.length) return apbBox.replaceChildren();
         const WORD = { inside: 'Inside', outside: 'Outside', unknown: 'Unknown' };
-        apbBox.replaceChildren(h('h3', { style: 'margin-top:14px' }, 'Anti-Passback Status'), table(['Area', 'Status', 'Since', 'Last reader', role === 'admin' ? 'Change to' : ''], rows.map(r => {
+        apbBox.replaceChildren(h('h3', { style: 'margin-top:14px' }, 'Anti-Passback Status'), table(['Area', 'Status', 'Since', 'Last reader', can.apbStatus ? 'Change to' : ''], rows.map(r => {
           const pick = h('select', { id: 'ed-apb-' + r.areaId }, Object.entries(WORD).map(([k, v]) => h('option', { value: k }, v))); pick.value = r.status;
           return [r.areaId, h('strong', { id: 'ed-apbnow-' + r.areaId }, WORD[r.status]), r.since ? fmt(r.since) : '', r.reader || '',
-            role === 'admin' ? h('span', { class: 'acts' }, pick, h('button', { id: 'ed-apbset-' + r.areaId, onclick: async () => { try { await api('POST', `people/${p.id}/apb`, { areaId: r.areaId, status: pick.value }); loadApb(); } catch (e) { warn(e); } } }, 'Set')) : ''];
+            can.apbStatus ? h('span', { class: 'acts' }, pick, h('button', { id: 'ed-apbset-' + r.areaId, onclick: async () => { try { await api('POST', `people/${p.id}/apb`, { areaId: r.areaId, status: pick.value }); loadApb(); } catch (e) { warn(e); } } }, 'Set')) : ''];
         })), h('p', { class: 'mute' }, 'If someone is in the wrong state (they followed a colleague out without swiping, say), set it here. "Unknown" means their next swipe is accepted either way.')); };
       loadApb();
       const err = h('p', { class: 'bad', id: 'ed-error' });
@@ -418,7 +420,7 @@ const views = {
         `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status, [...new Set(p.accessGroupIds.map(g => gname[g] || (scope ? 'other areas' : g)))].join(', '),
         [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
         h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
-          h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
+          has('people', 'd') ? h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : '')])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
     };
     find.oninput = () => { peopleFilter = find.value; draw(); };
     const imp = h('div', { class: 'card', hidden: '', id: 'imp' });
@@ -454,12 +456,33 @@ const views = {
     };
     const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count, role === 'admin' ? h('button', { id: 'imp-open', onclick: openImport }, 'Import from CSV') : ''), holder);
     draw();
-    return [h('div', { class: 'card' }, h('div', { class: 'row' }, f, l, c, gsel,
+    // Anti-passback: set many people's status at once (for whoever has that right)
+    let bulk = '';
+    if (can.apbStatus) { const zones = await api('GET', 'apb/areas').catch(() => []); if (zones.length) {
+      const ar = h('select', { id: 'bk-area' }, zones.map(z => h('option', { value: z.areaId }, z.areaId)));
+      const fr = h('select', { id: 'bk-from' }, [['any', 'Everyone'], ['inside', 'Those shown as Inside'], ['outside', 'Those shown as Outside'], ['unknown', 'Those shown as Unknown']].map(([k, v]) => h('option', { value: k }, v)));
+      const deps = [...new Set(list.map(p => (p.department || '').trim()).filter(Boolean))].sort();
+      const dp = h('select', { id: 'bk-dep' }, [h('option', { value: '' }, 'Any department'), ...deps.map(d => h('option', { value: d }, d))]);
+      const kd = h('select', { id: 'bk-kind' }, [['', 'Any type'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']].map(([k, v]) => h('option', { value: k }, v)));
+      const to = h('select', { id: 'bk-to' }, [['outside', 'Outside'], ['inside', 'Inside'], ['unknown', 'Unknown']].map(([k, v]) => h('option', { value: k }, v)));
+      const msg = h('span', { id: 'bk-msg', class: 'mute' }), lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+      bulk = h('div', { class: 'card', id: 'bk-card' }, h('h3', {}, 'Anti-passback: set status in bulk'),
+        h('p', { class: 'mute' }, 'After a fire drill, a power cut or a gate left open, put everyone back in a known state in one go. Only active people are changed, and anyone already in that state is left alone.'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Area', ar), lab('Who', fr), lab('Department', dp), lab('Type', kd), lab('Set status to', to),
+          h('button', { id: 'bk-go', onclick: async () => { const body = { areaId: ar.value, from: fr.value, department: dp.value, personKind: kd.value, status: to.value };
+            try { const n = (await api('POST', 'apb/bulk', { ...body, dryRun: true })).count;
+              if (!n) { msg.textContent = 'Nobody matches, or they are all in that state already.'; msg.className = 'mute'; return; }
+              if (!confirm(`Set ${n} ${n === 1 ? 'person' : 'people'} to ${to.selectedOptions[0].textContent} in ${ar.value}?`)) return;
+              const r = await api('POST', 'apb/bulk', body); msg.textContent = `Done: ${r.count} ${r.count === 1 ? 'person' : 'people'} set to ${to.selectedOptions[0].textContent} in ${ar.value}.`; msg.className = 'ok'; }
+            catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Set status')), h('p', { style: 'margin:6px 0 0' }, msg));
+    } }
+    const addRow = has('people', 'a');
+    return [h('div', { class: 'card', ...(addRow ? {} : { hidden: '' }) }, h('div', { class: 'row' }, f, l, c, gsel,
         h('button', { class: 'primary', onclick: async () => { try {
           const p = await api('POST', 'people', { firstName: f.value, lastName: l.value, accessGroupIds: [...gsel.selectedOptions].map(o => o.value) });
           if (c.value) await api('POST', `people/${p.id}/credentials`, { type: 'card', value: c.value });
           render(); } catch (e) { warn(e); } } }, 'Add person'), h('button', { id: 'new-full', onclick: () => edit(null), title: 'Open the full form with all details' }, 'Add with full details')), note), cam, ed, imp,
-      peopleCard];
+      peopleCard, bulk];
   },
   async events() {
     const [list, people] = await Promise.all([api('GET', 'events?limit=100'), api('GET', 'people')]);
@@ -675,29 +698,35 @@ const views = {
     const BUILT = [['viewer', 'Viewer (view everything, change nothing)'], ['operator', 'Operator (day-to-day changes)'], ['admin', 'Admin (everything)']];
     const roleSelect = (id, value) => { const el = h('select', { id }, [...BUILT.map(([k, v]) => h('option', { value: k }, v)), ...rr.roles.map(r => h('option', { value: r.id }, r.name + ' (custom)'))]); if (value) el.value = value; return el; };
     const u = h('input', { id: 'ad-user', placeholder: 'Username' }), p = h('input', { id: 'ad-pass', type: 'password', placeholder: 'Password (12+ chars)', autocomplete: 'new-password' }), r = roleSelect('ad-role');
-    const LV = { none: 'Hidden', view: 'View only', edit: 'Full' }, box = h('div', { id: 'ro-form' });
-    const sum = ro => Object.entries(rr.areas).filter(([k]) => ro.access[k] !== 'none').map(([k, v]) => v + (ro.access[k] === 'view' && ro.base !== 'viewer' ? ' (view)' : '')).join(', ');
+    const box = h('div', { id: 'ro-form' }), W = rr.rightWords;
+    const sum = ro => Object.entries(rr.areas).filter(([k]) => ro.access[k]).map(([k, v]) => v + (ro.access[k] === rr.rightsFor[k] ? '' : ' (' + [...ro.access[k]].map(c => W[c].toLowerCase()).join(', ') + ')')).join('; ');
     const form = ro => {
       const nm = h('input', { id: 'ro-name', value: ro ? ro.name : '', placeholder: 'e.g. Reception', style: 'min-width:220px' });
-      const base = h('select', { id: 'ro-base' }, [['operator', 'Can make changes'], ['viewer', 'View only']].map(([k, v]) => h('option', { value: k }, v))); base.value = ro ? ro.base : 'operator';
-      const sel = Object.fromEntries(Object.keys(rr.areas).map(k => { const el = h('select', { id: 'ro-' + k }, Object.entries(LV).map(([v, t]) => h('option', { value: v }, t))); el.value = ro ? ro.access[k] : 'none'; return [k, el]; }));
-      const fix = () => { for (const el of Object.values(sel)) { el.options[2].disabled = base.value === 'viewer'; if (base.value === 'viewer' && el.value === 'edit') el.value = 'view'; } };
-      base.onchange = fix; fix();
+      // one row per screen, one tick per right that screen has; add, edit and delete need view
+      const boxes = {};
+      const grid = table(['Screen', ...Object.values(W)], Object.entries(rr.areas).map(([k, v]) => { boxes[k] = {};
+        return [v, ...Object.keys(W).map(c => { if (!rr.rightsFor[k].includes(c)) return h('span', { class: 'mute', title: 'Only an admin can do this on this screen' }, '–');
+          const el = h('input', { type: 'checkbox', id: `ro-${k}-${c}` }); el.checked = !!(ro && (ro.access[k] || '').includes(c)); boxes[k][c] = el;
+          el.onchange = () => { if (c !== 'v' && el.checked) boxes[k].v.checked = true; if (c === 'v' && !el.checked) for (const o of Object.values(boxes[k])) o.checked = false; };
+          return el; })]; }));
+      const ex = Object.entries(rr.extras).map(([k, v]) => { const el = h('input', { type: 'checkbox', id: 'ro-x-' + k }); el.checked = !!(ro && (ro.extras || []).includes(k)); el.dataset.v = k; return h('label', { style: 'display:block;font-size:13px;margin:4px 0' }, el, ' ' + v); });
       const ticks = (kind, list, on) => list.map(v => { const c = h('input', { type: 'checkbox', id: `ro-${kind}-${v}` }); c.checked = on.includes(v); c.dataset.v = v; return h('label', { style: 'font-size:13px;margin-right:14px' }, c, ' ' + v); });
       const st = ticks('site', rr.scopeSites, (ro && ro.sites) || []), ar = ticks('area', rr.scopeAreas, (ro && ro.areas) || []);
       const ticked = els => els.map(l => l.querySelector('input')).filter(c => c.checked).map(c => c.dataset.v);
       const msg = h('span', { id: 'ro-msg', class: 'mute' }), lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
-      box.replaceChildren(h('h3', { style: 'margin-top:16px' }, ro ? 'Edit role' : 'New role'),
-        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Name', nm), lab('This role', base)),
-        h('p', { class: 'mute' }, 'Choose what the role sees. "Full" means whatever an operator may do on that screen. Admin-only functions (admins and roles, settings, sites, audit, email, deleting terminals and people) are never part of a custom role.'),
-        h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(rr.areas).map(([k, v]) => lab(v, sel[k]))),
+      const all = h('button', { id: 'ro-all', onclick: () => { for (const r of Object.values(boxes)) for (const el of Object.values(r)) el.checked = true; } }, 'Tick all'), none = h('button', { onclick: () => { for (const r of Object.values(boxes)) for (const el of Object.values(r)) el.checked = false; } }, 'Clear');
+      box.replaceChildren(h('h3', { style: 'margin-top:16px' }, ro ? 'Edit user type' : 'New user type'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Name', nm), all, none),
+        h('p', { class: 'mute' }, 'Tick what this type of user may do on each screen. A screen with no tick is hidden. A dash means only an admin can do that there: admins and user types, settings, sites, audit, email, terminals and access groups stay with admins.'),
+        h('div', { style: 'max-width:640px' }, grid),
+        h('h3', { style: 'margin-top:14px' }, 'Special rights'), ...ex,
         h('h3', { style: 'margin-top:14px' }, 'Limit to sites or areas'),
         h('p', { class: 'mute' }, 'Tick nothing and the role covers everything. Tick sites or areas and the role only sees the terminals there, what happens at them, and the people whose access groups cover those areas. Such a role can only give out access groups that stay inside its areas.'),
         rr.scopeSites.length ? h('div', { style: 'margin:6px 0' }, h('span', { class: 'mute', style: 'margin-right:10px' }, 'Sites:'), st) : '',
         rr.scopeAreas.length ? h('div', { style: 'margin:6px 0' }, h('span', { class: 'mute', style: 'margin-right:10px' }, 'Areas:'), ar) : h('p', { class: 'mute' }, 'No terminal has an area yet. Set areas under Devices > Edit.'),
         h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'ro-save', onclick: async () => {
-          try { await api('POST', 'roles', { id: ro ? ro.id : undefined, name: nm.value, base: base.value, access: Object.fromEntries(Object.entries(sel).map(([k, el]) => [k, el.value])), sites: ticked(st), areas: ticked(ar) }); render(); }
-          catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save role'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
+          try { await api('POST', 'roles', { id: ro ? ro.id : undefined, name: nm.value, access: Object.fromEntries(Object.entries(boxes).map(([k, r]) => [k, Object.entries(r).filter(([, el]) => el.checked).map(([c]) => c).join('')])), extras: ticked(ex), sites: ticked(st), areas: ticked(ar) }); render(); }
+          catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save user type'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
       nm.focus();
     };
     return [h('div', { class: 'card' }, h('h3', {}, 'Accounts'), h('div', { class: 'row' }, u, p, r,
@@ -706,11 +735,11 @@ const views = {
         pick.onchange = async () => { try { await api('POST', `admins/${encodeURIComponent(a.username)}/role`, { role: pick.value }); render(); } catch (e) { warn(e); render(); } };
         return [a.username, pick, a.totpEnabled ? 'on' : 'off',
           h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove')]; }))),
-      h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'Custom roles'),
-        h('p', { class: 'mute' }, 'A custom role hides screens or makes them view-only, for example a receptionist who only works with visitors. A change to a role applies at once to everyone who has it.'),
-        rr.roles.length ? table(['Role', 'Based on', 'Screens', 'Limited to', 'Used by', ''], rr.roles.map(ro => [ro.name, ro.base === 'viewer' ? 'View only' : 'Can make changes', h('span', { style: 'white-space:normal' }, sum(ro)), h('span', { style: 'white-space:normal' }, [...(ro.sites || []).map(x => 'site ' + x), ...(ro.areas || []).map(x => 'area ' + x)].join(', ') || 'everything'), String(list.filter(a => a.roleId === ro.id).length),
-          h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No custom roles yet.'),
-        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New role')), box)];
+      h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'User types and their rights'),
+        h('p', { class: 'mute' }, 'A user type sets what its accounts may view, add, edit and delete on each screen, for example a receptionist who only works with visitors. A change applies at once to everyone who has it. Viewer, Operator and Admin are built in and cannot be changed.'),
+        rr.roles.length ? table(['User type', 'Rights', 'Special rights', 'Limited to', 'Used by', ''], rr.roles.map(ro => [ro.name, h('span', { style: 'white-space:normal' }, sum(ro)), h('span', { style: 'white-space:normal' }, (ro.extras || []).map(x => rr.extras[x]).join('; ') || 'none'), h('span', { style: 'white-space:normal' }, [...(ro.sites || []).map(x => 'site ' + x), ...(ro.areas || []).map(x => 'area ' + x)].join(', ') || 'everything'), String(list.filter(a => a.roleId === ro.id).length),
+          h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No user types of your own yet.'),
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New user type')), box)];
   },
   async account() {
     const me = await api('GET', 'me');
@@ -894,7 +923,7 @@ const views = {
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
-  const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && access[k] === 'none'); // a custom role has nothing to do on Settings
+  const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
@@ -905,7 +934,7 @@ async function render() {
   catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
   finally { rendering--; }
 }
-function signOut() { shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -930,7 +959,7 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }

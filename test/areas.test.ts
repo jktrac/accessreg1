@@ -179,9 +179,56 @@ test('anti-passback reports and the status API', async t => {
   assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'inside' })).json.status, 'inside');
   assert.equal((await call(boss, 'GET', `people/${ann.id}/apb`)).json[0].reader, '(set by admin)');
   assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'gone' })).status, 400); assert.equal((await call(boss, 'GET', 'people/nobody/apb')).status, 404);
-  assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: true })).json.apbExempt, true); assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: 'yes' })).status, 400);
+  // leaving someone out of the rule is a right of its own: admins have it, the built-in operator does not
+  const no = await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: true }); assert.equal(no.status, 403); assert.match(no.json.error, /may not do this: leave people out of anti-passback/);
+  assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: false, phone: '0821234567' })).status, 200, 'saving the form without changing the tick is fine');
+  assert.equal((await call(oper, 'POST', 'people', { firstName: 'X', lastName: 'Y', apbExempt: true })).status, 403);
+  assert.equal((await call(boss, 'PATCH', `people/${ann.id}`, { apbExempt: true })).json.apbExempt, true); assert.equal((await call(boss, 'PATCH', `people/${ann.id}`, { apbExempt: 'yes' })).status, 400);
+  assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: false })).status, 403, 'nor may an operator put her back under the rule');
+  assert.deepEqual([(await call(boss, 'GET', 'me')).json.can, (await call(oper, 'GET', 'me')).json.can], [{ apbExempt: true, apbStatus: true }, { apbExempt: false, apbStatus: false }]);
   assert.equal((await call(boss, 'PATCH', 'devices/in2', { excludeFromApb: true })).json.excludeFromApb, true);
   assert.equal((await call(boss, 'GET', 'devices')).json.find((d: any) => d.id === 'in2').excludeFromApb, true);
   const rep = await call(oper, 'GET', `reports/apb?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}`); assert.equal(rep.json.rows.length, 3);
   assert.ok((await call(oper, 'GET', 'reports/options')).json.reports.apbstatus);
+});
+
+test('anti-passback: status set in bulk, with a count first, for whoever holds that right', async t => {
+  const { svc, store, reports, areas, swipe, settle, clock } = setup();
+  const mk = (first: string, extra: any = {}) => svc.savePerson(T, { firstName: first, lastName: 'Test', ...extra });
+  const a = mk('A', { department: 'Stores' }), b = mk('B', { department: 'Stores' }), c = mk('C', { department: 'Office' }), d = mk('D', { department: 'Office', kind: 'contractor' }), gone = mk('Gone', { status: 'suspended' });
+  areas.setRule(T, 'yard', { antiPassback: true, forgetHours: 168 }); settle();
+  swipe(a, 'in1'); swipe(b, 'in1'); swipe(c, 'in1'); swipe(c, 'out1'); settle();          // A and B inside, C outside, D unknown
+  const ids = [a.id, b.id, c.id, d.id], st = () => ids.map(id => areas.statusOf(T, id, clock() + 5000)[0].status);
+  assert.deepEqual(st(), ['inside', 'inside', 'outside', 'unknown']);
+  assert.deepEqual(areas.setStatusBulk(T, 'yard', 'outside', ids, 'any', true, 'adm', clock() + 1000), { count: 3, changed: false }, 'a count first: C is outside already');
+  assert.deepEqual(st(), ['inside', 'inside', 'outside', 'unknown'], 'the count changes nothing');
+  assert.deepEqual(areas.setStatusBulk(T, 'yard', 'outside', ids, 'inside', false, 'adm', clock() + 1000), { count: 2, changed: true });
+  assert.deepEqual(st(), ['outside', 'outside', 'outside', 'unknown']);
+  swipe(a, 'in1', 120); assert.equal(settle(), 0, 'after the reset her entry is accepted');
+  assert.deepEqual(areas.setStatusBulk(T, 'yard', 'unknown', ids, 'any', false, 'adm', clock() + 1000).count, 3);
+  assert.deepEqual(new AreaMonitor(svc, reports).statusOfMany(T, ids, clock() + 5000).get(b.id)![0].status, 'unknown', 'kept across a restart');
+  assert.throws(() => areas.setStatusBulk(T, 'lab', 'outside', ids), /not switched on/); assert.throws(() => areas.setStatusBulk(T, 'yard', 'away' as any, ids), /inside, outside or unknown/);
+  assert.ok(store.auditLog(T).some((x: any) => x.action === 'apb.status.bulk'));
+
+  const { AuthService } = await import('../src/auth.ts'), { RoleService, AREAS } = await import('../src/roles.ts');
+  const auth = new AuthService(store), PW = 'Correct-Horse-Battery-9', none = Object.fromEntries(Object.keys(AREAS).map(k => [k, '']));
+  const sup = new RoleService(store).save(T, { name: 'Supervisor', access: { ...none, people: 'v' }, extras: ['apbStatus'] });
+  await auth.createAdmin(T, 'boss', PW, 'admin'); await auth.createAdmin(T, 'oper', PW, 'operator'); await auth.createAdmin(T, 'sup', PW, sup.id);
+  const server = createApi(svc, { auth, reports, areas }); await new Promise<void>(r => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
+  const login = async (u: string) => ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: T, username: u, password: PW }) })).json()) as any).token as string;
+  const call = async (tok: string, m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
+  const boss = await login('boss'), oper = await login('oper'), s = await login('sup');
+  assert.equal((await call(oper, 'POST', 'apb/bulk', { areaId: 'yard', status: 'outside' })).status, 403);
+  assert.deepEqual((await call(s, 'GET', 'apb/areas')).json.map((x: any) => x.areaId), ['yard']);
+  // the supervisor may only view People, yet holds the status right: single and bulk changes both work, the "left out" tick does not
+  assert.deepEqual((await call(s, 'POST', 'apb/bulk', { areaId: 'yard', status: 'inside', department: 'stores', dryRun: true })).json, { count: 2, changed: false });
+  assert.deepEqual((await call(s, 'POST', 'apb/bulk', { areaId: 'yard', status: 'inside', department: 'stores' })).json, { count: 2, changed: true });
+  assert.deepEqual((await call(s, 'POST', 'apb/bulk', { areaId: 'yard', status: 'inside', personKind: 'contractor' })).json.count, 1);
+  assert.equal((await call(s, 'POST', `people/${c.id}/apb`, { areaId: 'yard', status: 'outside' })).json.status, 'outside');
+  assert.deepEqual((await Promise.all(ids.map(async id => (await call(s, 'GET', `people/${id}/apb`)).json[0].status))), ['inside', 'inside', 'outside', 'inside']);
+  assert.equal((await call(s, 'PATCH', `people/${a.id}`, { apbExempt: true })).status, 403); assert.equal((await call(s, 'PATCH', `people/${a.id}`, { phone: '0820000000' })).status, 403, 'view only on People');
+  assert.equal((await call(boss, 'POST', 'apb/bulk', { areaId: 'yard', status: 'outside', from: 'sideways' })).status, 400); assert.equal((await call(boss, 'POST', 'apb/bulk', { areaId: 'lab', status: 'outside' })).status, 400);
+  assert.equal((await call(boss, 'POST', 'apb/bulk', { areaId: 'yard', status: 'outside' })).json.count, 3, 'suspended people are not touched'); void gone;
 });
