@@ -12,7 +12,7 @@ import { HttpError } from './service.ts';
 export const FEATURES: Record<string, string> = {
   visitors: 'Visitors and contractors', tna: 'Time & attendance', alerts: 'Email alerts', pdf: 'PDF reports', schedules: 'Reports emailed on a schedule',
   branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback and occupancy limits',
-  agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)',
+  agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)', whatsapp: 'WhatsApp notices to hosts',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */

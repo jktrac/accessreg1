@@ -322,6 +322,7 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
+      const wao = h('input', { type: 'checkbox', id: 'ed-waopt' }); wao.checked = !!p.whatsappOptIn;
       // messaging and social media: one row per app, as many as the person has
       const msgBox = h('div', { id: 'ed-msgs' }), msgRows = [];
       const msgRow = m => { const app = h('select', { class: 'ed-msgapp' }, Object.entries(MSG_APPS).map(([k, v]) => h('option', { value: k }, v))); app.value = (m && m.app) || 'whatsapp';
@@ -417,6 +418,7 @@ const views = {
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('ID number', idn, 'idNumber'), fld('Passport no.', pas), fld('Nationality', nat, 'nationality'), fld('Gender', gen, 'gender'), fld('Date of birth', dob, 'dateOfBirth')),
         sect('Contact'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mobile number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
+        h('label', { style: 'display:block;margin-top:8px;font-size:13px' }, wao, ' Has agreed to receive WhatsApp notices on their mobile number (used for hosts, where WhatsApp notices are switched on)'),
         h('div', { style: 'margin-top:10px;font-size:13px' }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
@@ -442,7 +444,7 @@ const views = {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, messaging: messaging(), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, whatsappOptIn: wao.checked, messaging: messaging(), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';
@@ -1039,6 +1041,34 @@ const views = {
         h('p', { style: 'margin-top:10px' }, 'Example: ', ex),
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'fn-save', onclick: async () => { try { const r = await api('POST', 'file-naming', cur()); ex.textContent = r.example; msg.textContent = 'Saved.'; msg.className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg)));
     } }
+    if (admin) { const w = await api('GET', 'settings/whatsapp').catch(() => null); if (w) {
+      // WhatsApp notices to hosts: the switch, a test, and the sender (Meta's phone number ID and token)
+      const msg = h('span', { id: 'wa-msg', class: 'mute' }), say = (t, bad) => { msg.textContent = t; msg.className = bad ? 'bad' : 'ok'; };
+      const on = h('input', { type: 'checkbox', id: 'wa-on' }); on.checked = w.settings.enabled; const drs = h('input', { type: 'checkbox', id: 'wa-doors' }); drs.checked = w.settings.doors;
+      on.disabled = drs.disabled = readOnly || !w.licensed;
+      const saveSw = async () => { try { await api('POST', 'settings/whatsapp', { enabled: on.checked, doors: drs.checked }); await render(); } catch (e) { say(e.message, true); on.checked = w.settings.enabled; drs.checked = w.settings.doors; } }; on.onchange = drs.onchange = saveSw;
+      const to = h('input', { id: 'wa-to', placeholder: 'Mobile number', style: 'width:180px' });
+      const sd = w.sender || {}, pid = h('input', { id: 'wa-pid', value: sd.phoneNumberId || '', placeholder: 'e.g. 106540352242922', style: 'min-width:200px', autocomplete: 'off' });
+      const tk = h('input', { id: 'wa-token', type: 'password', autocomplete: 'new-password', placeholder: sd.hasToken ? 'Saved. Leave empty to keep' : 'Access token from Meta', style: 'min-width:260px' });
+      const lang = h('input', { id: 'wa-lang', value: sd.language || 'en', style: 'width:90px' }), cc = h('input', { id: 'wa-cc', value: sd.countryCode || '27', style: 'width:70px' }), ver = h('input', { id: 'wa-ver', value: sd.apiVersion || 'v25.0', style: 'width:90px' });
+      const state = w.via === 'own' ? (w.isSupplier ? 'Messages go out through this sender. It also serves every client that has not set up a sender of its own.' : 'Messages go out through your own WhatsApp sender.')
+        : w.via === 'supplier' ? 'Messages go out through your supplier\'s WhatsApp sender. Nothing to set up here.' : 'No WhatsApp sender is set up yet.';
+      cards.push(h('div', { class: 'card', id: 'wa-card' }, h('h3', {}, 'WhatsApp notices to hosts'),
+        h('p', { class: 'mute' }, 'A host can be told on WhatsApp, beside the email, when their visitor checks in or out. Only hosts whose record has the tick "Has agreed to receive WhatsApp notices" get them. Each message is charged by Meta to whoever owns the sender.'),
+        !w.licensed ? h('p', { class: 'bad', id: 'wa-nolic' }, 'Your licence does not include WhatsApp notices.') : '',
+        h('p', { id: 'wa-state' }, state),
+        h('label', { style: 'display:block;font-size:13px' }, on, ' Send WhatsApp notices when a visitor checks in, checks out, or has not checked out in time'),
+        h('label', { style: 'display:block;font-size:13px;margin-top:4px' }, drs, ' Also at every door the visitor enters or leaves by (many more messages, each one charged)'),
+        w.via && w.licensed && !readOnly ? h('div', { class: 'row', style: 'margin-top:10px' }, to, h('button', { id: 'wa-test', onclick: async () => { try { const r = await api('POST', 'settings/whatsapp/test', { to: to.value }); say('Test message ' + r.result + '. It appears in the list below within a few seconds.'); } catch (e) { say(e.message, true); } } }, 'Send a test message')) : '', h('p', {}, msg),
+        readOnly || !w.licensed ? '' : h('details', { id: 'wa-sender', ...(w.isSupplier || w.sender ? { open: '' } : {}) }, h('summary', { style: 'cursor:pointer;font-weight:600' }, w.isSupplier ? 'The sender (your Meta WhatsApp Business account)' : 'Use our own WhatsApp Business account instead'),
+          h('p', { class: 'mute' }, 'From Meta: WhatsApp Manager > API Setup gives the phone number ID; create a system user token that does not expire, with permission to send WhatsApp messages. The token is stored encrypted and never shown again.'),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Phone number ID', pid), fld('Access token', tk), fld('Template language', lang), fld('Country code', cc), fld('API version', ver)),
+          h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'wa-save', onclick: async () => { try { await api('POST', 'settings/whatsapp/sender', { phoneNumberId: pid.value, token: tk.value, language: lang.value, countryCode: cc.value, apiVersion: ver.value }); await render(); } catch (e) { say(e.message, true); } } }, 'Save sender'),
+            w.sender ? h('button', { id: 'wa-remove', onclick: async () => { if (!confirm('Remove this WhatsApp sender?' + (w.isSupplier ? ' Every client that relies on it stops sending WhatsApp notices.' : ''))) return; try { await api('DELETE', 'settings/whatsapp/sender'); await render(); } catch (e) { say(e.message, true); } } }, 'Remove sender') : ''),
+          h('h3', { style: 'margin-top:14px;font-size:14px' }, 'Message templates to create in WhatsApp Manager'), h('p', { class: 'mute' }, 'Create each of these once, with category Utility and the language above, exactly as worded, and wait for Meta to approve them. Nothing can be sent until they are approved.'),
+          table(['Template name', 'Body text', 'The changing parts'], Object.values(w.templates).map(x => [h('code', {}, x.name), h('span', { style: 'white-space:normal' }, x.text), x.parts.map((q, i) => `{{${i + 1}}} ${q}`).join(', ')]))),
+        w.log.length ? [h('h3', { style: 'margin-top:14px;font-size:14px' }, 'Recent messages'), table(['Queued', 'To', 'Message', 'Result'], w.log.map(x => [fmt(x.queuedAt), x.to, h('span', { style: 'white-space:normal' }, x.text), x.sentAt ? h('span', { class: 'ok' }, 'sent') : x.givenUp ? h('span', { class: 'bad', style: 'white-space:normal' }, 'not sent: ' + x.error) : h('span', { class: 'mute', style: 'white-space:normal' }, x.error ? 'will retry: ' + x.error : 'waiting')]))] : ''));
+    } }
     if (admin) { const bk = await api('GET', 'backup').catch(() => null); if (bk) cards.push(h('div', { class: 'card', id: 'bk-status' }, h('h3', {}, 'Database backup'),
       !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
       : bk.error ? h('p', { class: 'bad' }, 'The last backup failed: ' + bk.error)
@@ -1145,8 +1175,8 @@ const views = {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'lv-save', onclick: async () => { try { await api('POST', 'platform/levels', Object.fromEntries(Object.entries(grid).map(([k, r]) => [k, Object.entries(r).filter(([, el]) => el.checked).map(([f]) => f)]))); await render(); $('pl-flash').textContent = 'Level table saved.'; } catch (e) { lvMsg.textContent = 'Not saved: ' + e.message; lvMsg.className = 'bad'; } } }, 'Save level table'), lvMsg));
     const mayEdit = d.myPlatformType !== 'tech', mayLevels = d.myPlatformType === 'owner';
     if (!mayLevels) { for (const r of Object.values(grid)) for (const el of Object.values(r)) el.disabled = true; $$hide(levelCard.querySelector('#lv-save')); }
-    const techCard = h('div', { class: 'card', id: 'pl-tech' }, h('h3', {}, 'Client status'), h('p', { class: 'mute' }, 'For support: how each client is set up and when their terminals last reported. Nothing personal is shown here.'),
-      d.tenants.length ? table(['Client', 'Account owner', 'User accounts', 'Mail server', 'AI connection', 'Last event from a terminal'], d.tenants.map(t => [t.tenant, t.tech.owner || '', String(t.tech.accounts), t.tech.mailServer ? 'set up' : 'not set up', t.tech.aiSwitchedOn ? 'switched on' : 'off', t.tech.lastEventAt ? fmt(t.tech.lastEventAt) : 'none yet'])) : h('p', { class: 'mute' }, 'No clients yet.'));
+    const techCard = h('div', { class: 'card', id: 'pl-tech' }, h('h3', {}, 'Client status'), h('p', { class: 'mute' }, 'For support and billing: how each client is set up, how many WhatsApp messages went out through your sender this month, and when their terminals last reported. Nothing personal is shown here.'),
+      d.tenants.length ? table(['Client', 'Account owner', 'User accounts', 'Mail server', 'AI connection', 'WhatsApp this month', 'Last event from a terminal'], d.tenants.map(t => [t.tenant, t.tech.owner || '', String(t.tech.accounts), t.tech.mailServer ? 'set up' : 'not set up', t.tech.aiSwitchedOn ? 'switched on' : 'off', String(t.tech.whatsappThisMonth || 0), t.tech.lastEventAt ? fmt(t.tech.lastEventAt) : 'none yet'])) : h('p', { class: 'mute' }, 'No clients yet.'));
     return [h('div', { class: 'card', id: 'pl-card' }, h('h3', {}, 'Clients and licences'), flash, d.myPlatformType === 'owner' ? '' : h('p', { class: 'mute', id: 'pl-mine' }, d.myPlatformType === 'tech' ? 'You are signed in as a platform technician: you can see everything here and change nothing.' : 'You are signed in as a platform administrator: you manage clients and licences. The level table belongs to the platform owner.'),
       d.tenants.length ? h('div', { style: 'overflow-x:auto' }, table(['Client', 'Level', 'Active people', 'Terminals', 'Billed', 'Valid to', 'Status', 'AI', ''], d.tenants.map(t => [h('strong', {}, t.tenant), t.levelName, used(t.people, t.maxPeople), used(t.devices, t.maxDevices), t.term || '', t.validTo || (t.licence ? 'no end date' : ''),
         h('span', { class: 'pill ' + (t.status === 'active' ? 'ok' : t.status === 'unlicensed' || t.status === 'expiring' ? 'mute' : 'bad') }, STATUS[t.status] || t.status), t.licence && t.licence.ai ? (t.ai ? 'allowed' : 'ticked, but not in the level') : 'no',

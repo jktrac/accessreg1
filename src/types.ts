@@ -50,6 +50,8 @@ export interface Person {
   skills?: string[];
   payRate?: number;
   mealCode?: string;
+  /** Has agreed to be sent WhatsApp notices on their mobile number (WhatsApp requires the person's consent). */
+  whatsappOptIn?: boolean;
   /** Messaging and social media contacts: WhatsApp, Telegram, KakaoTalk and so on (messaging.ts). */
   messaging?: { app: string; name?: string; handle: string }[];
   // ---- hosting visitors (employees and contractors only)

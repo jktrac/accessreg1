@@ -499,6 +499,37 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## WhatsApp notices to hosts
+A host can be told on WhatsApp, beside the email, when their visitor checks in, checks out, or has not checked out in time; and, if the account ticks it, at every door. It uses Meta's WhatsApp Business Platform (Cloud API) directly, with no other provider in between.
+
+**Who sends.** One WhatsApp sender on the supplier's account serves every client: the supplier pays Meta and can bill clients from the "WhatsApp this month" count on Clients & licences > Client status. A client can instead set up its own WhatsApp Business account under the same Settings card; its messages then go out through that and are not counted to the supplier. On a single-company installation the company sets up its own.
+
+**Setting up the sender (once, by the supplier)**
+1. In Meta Business: add a phone number to the WhatsApp Business account, and create a system user access token that does not expire, with permission to send WhatsApp messages.
+2. In WhatsApp Manager, create the five message templates listed on the Settings card (category Utility), worded exactly as shown, and wait for Meta to approve them:
+
+| Template name | Body |
+|---|---|
+| `visitor_arrived` | Access Register: your visitor {{1}} has arrived and checked in at {{2}}. Please meet them at reception. |
+| `visitor_left` | Access Register: your visitor {{1}} checked out at {{2}}. No reply is needed. |
+| `visitor_overstay` | Access Register: your visitor {{1}} has not checked out by the end of the booked visit. Please check with reception. |
+| `visitor_door` | Access Register: movement by your visitor {{1}}. They {{2}} at {{3}}. No reply is needed. |
+| `access_register_test` | Access Register: this is a test message for the account {{1}}. WhatsApp notices are working. |
+
+3. Signed in to the supplier's account: Settings > "WhatsApp notices to hosts" > enter the phone number ID and the token, Save sender, then "Send a test message" to your own phone.
+
+**What a client does**
+- Settings > "WhatsApp notices to hosts": tick the first box. Door movements are a second tick, off by default because every message is charged.
+- On each host's record (People): tick "Has agreed to receive WhatsApp notices". WhatsApp requires the person's consent, and nothing is sent without that tick. The number used is the WhatsApp contact on the record if it is a number, otherwise the mobile number; a number written the local way (082…) gets the sender's country code (27).
+
+**Rules and limits**
+- A licensed module ("WhatsApp notices to hosts"), in Enterprise by default. An existing saved level table does not gain it by itself: tick it on Clients & licences.
+- The existing "Notices to hosts" switches still decide which events produce a notice at all; WhatsApp is a second channel for the same notices.
+- At most 200 messages an hour per account. Messages wait in a queue: a failure to reach Meta is retried after 1, 5, 15 and 60 minutes; a refusal that a retry cannot change (template not approved, wrong number) is given up on at once and Meta's reason is shown.
+- The access token is stored encrypted and never shown or logged. Each message, its result and Meta's reason for a refusal are listed on the Settings card, and on Visitors > "Notices to hosts".
+- **Not tested against Meta.** The request is built from Meta's published format and tested with a stand-in. The first real test message, once the sender and templates exist, is the proof.
+- Not built: delivery and read receipts (needs a public address for Meta to call back), replies from hosts, WhatsApp for alerts or scheduled reports, messages to visitors, Telegram, a per-client price or cap.
+
 ## Messaging and social media contacts
 - Every person's record (People > Edit, under Contact) has a list of messaging and social media contacts: WhatsApp, Telegram, KakaoTalk, Messenger, Signal, WeChat, LINE, Viber, Microsoft Teams, Instagram, Facebook, LinkedIn, X, TikTok, or "Other" with the app's name typed in. Each is a number, username or link. Up to 10 per person.
 - They appear in the people details report as one column ("Messaging and social media"), and in its CSV and Excel downloads.

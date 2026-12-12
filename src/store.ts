@@ -46,6 +46,7 @@ export class Store {
       create index if not exists oauth_grant_access on oauth_grant(access);
       create index if not exists oauth_grant_refresh on oauth_grant(refresh);
       create table if not exists email(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
+      create table if not exists wa_out(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
       create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
       create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
       create table if not exists shift(id text, tenant text, json text, primary key(tenant,id));
@@ -184,6 +185,20 @@ export class Store {
     return (this.db.prepare('select id,json,attempts,next_at,sent_at,error from email where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => { const m = JSON.parse(r.json);
       return { id: r.id, to: m.to, subject: m.subject, rule: m.rule, files: m.files, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
   }
+  // ---- WhatsApp messages waiting to go out, and what became of them (same shape as the email queue)
+  queueWa(tenant: string, m: unknown, now = Date.now()) { this.db.prepare('insert into wa_out(tenant,json,next_at) values(?,?,?)').run(tenant, JSON.stringify(m), now); }
+  dueWa(now = Date.now(), limit = 20): { id: number; tenant: string; attempts: number; msg: any }[] {
+    return (this.db.prepare('select id,tenant,attempts,json from wa_out where sent_at is null and attempts<5 and next_at<=? order by id limit ?').all(now, limit) as any[]).map(r => ({ id: r.id, tenant: r.tenant, attempts: r.attempts, msg: JSON.parse(r.json) }));
+  }
+  waSent(id: number, waId: string, now = Date.now()) { const r = this.db.prepare('select json from wa_out where id=?').get(id) as any; this.db.prepare('update wa_out set sent_at=?, error=null, json=? where id=?').run(now, JSON.stringify({ ...JSON.parse(r.json), waId }), id); }
+  /** `giveUp`: the answer was a refusal that trying again cannot change. */
+  waFailed(id: number, error: string, nextAt: number, giveUp = false) { this.db.prepare(`update wa_out set attempts=${giveUp ? '5' : 'attempts+1'}, error=?, next_at=? where id=?`).run(error.slice(0, 300), nextAt, id); }
+  waLog(tenant: string, limit = 30) {
+    return (this.db.prepare('select id,json,attempts,sent_at,error from wa_out where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => { const m = JSON.parse(r.json);
+      return { id: r.id, to: m.toShown, kind: m.kind, text: m.preview, via: m.via, queuedAt: m.at, attempts: r.attempts, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, error: r.error ?? undefined, givenUp: !r.sent_at && r.attempts >= 5 }; });
+  }
+  /** How many WhatsApp messages an account queued since a moment, by whose sender they go out: for the hourly limit and for billing. */
+  waSince(tenant: string, sinceIso: string, via?: string): number { return (this.db.prepare('select json from wa_out where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)).filter(m => m.at >= sinceIso && (!via || m.via === via)).length; }
   emailsSince(tenant: string, sinceIso: string): number { return (this.db.prepare('select json from email where tenant=?').all(tenant) as any[]).filter(r => JSON.parse(r.json).at >= sinceIso).length; }
   purgeEmails(beforeMs: number) { this.db.prepare('delete from email where (sent_at is not null and sent_at<?) or (sent_at is null and attempts>=5 and next_at<?)').run(beforeMs, beforeMs); }
   getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }

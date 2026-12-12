@@ -44,6 +44,8 @@ export class VisitService {
     // door events of checked-in visitors go to their host; one listener per service, however many of these are made
     if (!listening.has(svc)) { listening.add(svc); svc.subscribe((tenant, e) => { try { this.onDoor(tenant, e); } catch (err) { console.error('host notice error', err); } }); }
   }
+  /** Set at start-up when WhatsApp notices are available: queues one for the host and says what happened, or returns undefined when WhatsApp is not in use. */
+  whatsapp?: (tenant: string, host: Person, kind: 'arrived' | 'left' | 'overstay' | 'door', params: string[], now: number) => string | undefined;
   /** Set at start-up: whether the account has a mail server. Without one, notices are recorded but cannot be sent. */
   mailReady?: (tenant: string) => boolean;
 
@@ -66,12 +68,14 @@ export class VisitService {
   }
   private when(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.svc.store, tenant) * 60_000).toISOString().slice(11, 16); }
   /** Email the host of a visit, and keep a record of it whether or not it could be sent. Returns true when an email was queued. */
-  private tellHost(tenant: string, v: Visit, kind: string, message: string, now: number): boolean {
+  private tellHost(tenant: string, v: Visit, kind: string, message: string, now: number, wa?: string[]): boolean {
     const host = this.svc.store.getPerson(tenant, v.hostPersonId);
     const hourAgo = new Date(now - 3_600_000).toISOString();
     const why = !host ? 'the host is no longer on file' : !host.email ? 'the host has no email address' : this.mailReady && !this.mailReady(tenant) ? 'no mail server is set up (Settings)'
       : this.svc.store.emailsSince(tenant, hourAgo) >= MAX_PER_HOUR ? 'the hourly email limit was reached' : undefined;
-    this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId: v.id, toPersonId: host?.id, toEmail: host?.email, message, status: why ? `not sent: ${why}` : 'emailed' });
+    // WhatsApp beside the email, where the account uses it and the host agreed
+    let viaWa: string | undefined; try { viaWa = host && wa ? this.whatsapp?.(tenant, host, kind as any, wa, now) : undefined; } catch (err) { console.error('whatsapp notice error', err); }
+    this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId: v.id, toPersonId: host?.id, toEmail: host?.email, message, status: (why ? `not sent: ${why}` : 'emailed') + (viaWa ? `; WhatsApp ${viaWa}` : '') });
     if (why) return false;
     this.svc.store.queueEmail(tenant, { to: [host!.email!], subject: message, text: `${message}\n\nVisit: ${v.visitorName}${v.company ? ` (${v.company})` : ''}, ${v.purpose}.\n\n--\nYou receive this because you are the host of this visit in Access Register.`, rule: 'Host notice', at: new Date(now).toISOString() }, now);
     return true;
@@ -86,7 +90,7 @@ export class VisitService {
     const dev = this.svc.store.listDevices(tenant).find(d => d.id === e.deviceId), did = e.direction === 'in' ? 'entered at' : e.direction === 'out' ? 'left by' : 'passed';
     v.notices = (v.notices ?? 0) + 1; this.svc.store.saveVisit(tenant, v);
     this.tellHost(tenant, v, 'door', `Your visitor ${v.visitorName} ${did} ${dev?.name ?? e.deviceId}${e.areaId ? ` (${e.areaId})` : ''} at ${this.when(tenant, e.time)}`
-      + (v.notices === MAX_DOOR_NOTICES ? '. This is the last door notice for this visit' : ''), now);
+      + (v.notices === MAX_DOOR_NOTICES ? '. This is the last door notice for this visit' : ''), now, [v.visitorName, `${did} ${dev?.name ?? e.deviceId}${e.areaId ? ` (${e.areaId})` : ''}`, this.when(tenant, e.time)]);
   }
 
   private mac(domain: string, data: string) { return createHmac('sha256', this.key).update(domain + ':' + data).digest(); }
@@ -144,11 +148,11 @@ export class VisitService {
   }
 
   // ---- notifications (recorded now; delivery by email/SMS is a later integration)
-  private notify(tenant: string, kind: string, to: Person | undefined, message: string, visitId: string, now = Date.now()) {
+  private notify(tenant: string, kind: string, to: Person | undefined, message: string, visitId: string, now = Date.now(), wa?: string[]) {
     // what happens at reception goes straight to the host, unless the account switched that off
     let direct = false;
     const v = kind === 'invite' ? undefined : this.svc.store.getVisit(tenant, visitId) as Visit | undefined;
-    try { if (v && this.hostNotices(tenant).reception) { this.tellHost(tenant, v, kind, message, now); direct = true; } } catch (err) { console.error('host notice error', err); }
+    try { if (v && this.hostNotices(tenant).reception) { this.tellHost(tenant, v, kind, message, now, wa); direct = true; } } catch (err) { console.error('host notice error', err); }
     if (!direct) this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId, toPersonId: to?.id, toEmail: to?.email, message, status: kind === 'invite' ? 'recorded' : 'not sent: host notices are switched off' });
     // alert rules (Settings) can copy others in; the host is not emailed a second time by them
     try { this.onNotify?.(tenant, { kind, toEmail: direct ? undefined : to?.email, message }); } catch { /* an alert problem must never stop a check-in */ }
@@ -233,7 +237,7 @@ export class VisitService {
     v.status = 'checked_in'; v.checkedInAt = new Date(now).toISOString();
     this.svc.store.saveVisit(tenant, v);
     this.svc.store.audit(tenant, actor, 'visit.checkin', { id: v.id });
-    this.notify(tenant, 'arrived', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} has arrived and checked in at ${this.when(tenant, v.checkedInAt!)}`, v.id, now);
+    this.notify(tenant, 'arrived', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} has arrived and checked in at ${this.when(tenant, v.checkedInAt!)}`, v.id, now, [v.visitorName, this.when(tenant, v.checkedInAt!)]);
     return v;
   }
 
@@ -244,7 +248,7 @@ export class VisitService {
     v.checkedOutAt = new Date(now).toISOString();
     this.setStatus(tenant, v, 'checked_out');
     this.svc.store.audit(tenant, actor, 'visit.checkout', { id: v.id });
-    this.notify(tenant, 'left', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} checked out at ${this.when(tenant, v.checkedOutAt!)}`, v.id, now);
+    this.notify(tenant, 'left', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} checked out at ${this.when(tenant, v.checkedOutAt!)}`, v.id, now, [v.visitorName, this.when(tenant, v.checkedOutAt!)]);
     return v;
   }
 
@@ -263,7 +267,7 @@ export class VisitService {
     for (const v of this.svc.store.listVisits(tenant) as Visit[]) {
       if (Date.parse(v.expectedTo) >= now) continue;
       if (v.status === 'invited') { this.setStatus(tenant, v, 'expired'); n++; }
-      else if (v.status === 'checked_in') { v.overstay = true; this.setStatus(tenant, v, 'expired'); n++; this.notify(tenant, 'overstay', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} did not check out by the end of the visit`, v.id, now); }
+      else if (v.status === 'checked_in') { v.overstay = true; this.setStatus(tenant, v, 'expired'); n++; this.notify(tenant, 'overstay', this.svc.store.getPerson(tenant, v.hostPersonId), `Your visitor ${v.visitorName} did not check out by the end of the visit`, v.id, now, [v.visitorName]); }
     }
     return n;
   }

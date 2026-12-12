@@ -45,7 +45,7 @@ export function personFields(body: any): Record<string, unknown> {
   if (body.messaging !== undefined) out.messaging = messagingList(body.messaging);
   text('hostGroupId', 64);
   if (body.hostPin !== undefined) { if (body.hostPin === null || body.hostPin === '') out.hostPin = undefined; else if (!/^\d{4}$/.test(String(body.hostPin))) throw new HttpError(400, 'the host ID must be exactly 4 digits'); else out.hostPin = String(body.hostPin); }
-  for (const k of ['antiPassback', 'tna', 'apbExempt', 'canHost']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
+  for (const k of ['antiPassback', 'tna', 'apbExempt', 'canHost', 'whatsappOptIn']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
   if (body.accessGroupIds !== undefined) { if (!Array.isArray(body.accessGroupIds) || !body.accessGroupIds.every((g: unknown) => typeof g === 'string')) throw new HttpError(400, 'accessGroupIds must be a list'); out.accessGroupIds = body.accessGroupIds; }
   if (body.permits !== undefined) {
     if (!Array.isArray(body.permits) || !body.permits.every((x: any) => x && typeof x.type === 'string' && typeof x.expiresAt === 'string' && Number.isFinite(Date.parse(x.expiresAt)))) throw new HttpError(400, 'permits must be a list of { type, expiresAt }');

@@ -21,6 +21,7 @@ import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING }
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
+import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
@@ -49,6 +50,8 @@ export interface ApiOptions {
   licence?: LicenceService;
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
+  /** WhatsApp notices to hosts. */
+  whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
@@ -225,7 +228,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'reports' && b?.startsWith('tna.') ? 'tna'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
           : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
-          : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
+          : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
           : (a === 'areas' && m !== 'GET') || a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
       }
@@ -257,7 +260,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (m !== 'GET' && b === 'levels' && platform !== 'owner') throw new HttpError(403, 'only a platform owner changes what each level contains');
         if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
           // with each client, what a technician needs to see to help: nothing personal
-          tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time } })) });
+          tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time, whatsappThisMonth: opts.whatsapp?.billedThisMonth(t.tenant) ?? 0 } })) });
         if (b === 'tenants' && !c && m === 'POST') {                  // a new client: its name, its first admin, its licence
           const name = String(body.tenant ?? '').trim().toLowerCase();
           if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(name)) throw new HttpError(400, 'the client name must be 2 to 31 characters: small letters, digits and hyphens');
@@ -281,6 +284,16 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'keys' && !c && m === 'POST') return send(201, ai.createKey(tenant, body, actor));
         if (b === 'keys' && c && m === 'DELETE') { ai.revokeKey(tenant, c, actor); return send(200, { ok: true }); }
         if (b === 'connections' && c && m === 'DELETE' && opts.oauth) { opts.oauth.disconnect(tenant, c, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'settings' && b === 'whatsapp' && opts.whatsapp) {     // WhatsApp notices to hosts: the account's switch, and the sender they go out through
+        need('admin'); const wa = opts.whatsapp;
+        const view = () => ({ licensed: !lic || lic.has(tenant, 'whatsapp'), settings: wa.settings(tenant), sender: wa.shown(tenant) ?? null, via: wa.senderFor(tenant)?.via ?? null, isSupplier: !!lic?.isPlatform(tenant), notReady: wa.notReady(tenant) ?? null,
+          templates: Object.fromEntries(Object.entries(WA_TEMPLATES).map(([k, t]) => [k, { name: t.name, text: t.text, parts: t.params }])), log: wa.log(tenant), billedThisMonth: wa.billedThisMonth(tenant) });
+        if (!c && m === 'GET') return send(200, view());
+        if (!c && m === 'POST') { wa.setSettings(tenant, body, actor); return send(200, view()); }
+        if (c === 'sender' && m === 'POST') { wa.setSender(tenant, body, actor); return send(200, view()); }
+        if (c === 'sender' && m === 'DELETE') { wa.removeSender(tenant, actor); if (!wa.senderFor(tenant) && wa.settings(tenant).enabled) wa.setSettings(tenant, { enabled: false, doors: wa.settings(tenant).doors }, actor); return send(200, view()); }
+        if (c === 'test' && m === 'POST') return send(200, { result: wa.test(tenant, body.to, actor) });
       }
       if (a === 'file-naming' && !b) {                                 // how produced files are named: an admin sets it
         need('admin');

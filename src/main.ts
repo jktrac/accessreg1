@@ -17,6 +17,7 @@ import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
 import { LicenceService } from './licence.ts';
 import { AiService } from './ai.ts';
+import { WhatsAppService } from './whatsapp.ts';
 import { OAuthService, checkPublicUrl } from './oauth.ts';
 import { dirname, join } from 'node:path';
 
@@ -71,13 +72,16 @@ const visits = new VisitService(svc, secret);
 // network addresses, so a customer's settings cannot be used to probe the hosting network.
 const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PUBLIC_ONLY === '1', allowLoopback: process.env.ACCESSCTL_SMTP_ALLOW_LOOPBACK === '1' });
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
-visits.mailReady = t => !!alerts.mailSettings(t);   // hosts are emailed about their visitors
+visits.mailReady = t => !!alerts.mailSettings(t);
+// WhatsApp notices to hosts: through the account's own sender, or the supplier's
+const whatsapp = new WhatsAppService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM });
+visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
 const reports = new ReportService(store), tna = new TnaService(svc);
 const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM);
 const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
-if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); }
+if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); }
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
@@ -88,7 +92,7 @@ let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
 const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -122,6 +126,7 @@ setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)
 setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error', e)); }, 12 * 3600_000).unref(); // terminals with a zone set
 
 setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }, 10_000).unref();
+setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
