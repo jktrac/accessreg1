@@ -16,6 +16,7 @@ import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } fr
 import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
 import type { BackupJob } from '../backup.ts';
+import { getBranding, setBranding } from '../branding.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -184,6 +185,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor); return send(201, { ok: true }); }
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
+      }
+      if (a === 'branding' && !b) {                                    // the customer's name and logo: everyone signed in sees them, an admin sets them
+        const out = (x: ReturnType<typeof getBranding>) => ({ name: x.name ?? '', logo: x.logo ? { width: x.logo.width, height: x.logo.height, dataUrl: `data:image/${x.logo.type};base64,${x.logo.base64}` } : null });
+        if (m === 'GET') return send(200, out(getBranding(svc.store, tenant)));
+        if (m === 'POST') { need('admin'); return send(200, out(setBranding(svc.store, tenant, { name: body.name, logo: body.logo }, actor))); }
       }
       if (a === 'backup' && !b && m === 'GET') { need('admin'); return send(200, opts.backup?.status() ?? { enabled: false }); } // when the last backup was made; never where it is or what is in it
       if (a === 'roles') {

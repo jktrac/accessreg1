@@ -1,6 +1,7 @@
 // A small PDF writer for table reports: A4 landscape, built-in Helvetica, wrapped cells, repeated header, page numbers.
 // No dependencies. Text is limited to the Western (Windows-1252) character set; other characters print as "?".
 import { deflateSync } from 'node:zlib';
+import type { PdfImage } from './branding.ts';
 
 export interface PdfTable {
   title: string;
@@ -10,6 +11,10 @@ export interface PdfTable {
   rows: string[][];
   /** Left side of the footer on every page. */
   footer?: string;
+  /** Printed at the top right of the first page. */
+  logo?: PdfImage;
+  /** The customer's name, printed above the title. */
+  org?: string;
 }
 
 // Helvetica advance widths for characters 32..126 (units of 1/1000 of the font size)
@@ -84,9 +89,16 @@ export function tablePdf(t: PdfTable): Buffer {
   const newPage = (first: boolean) => {
     ops = []; pages.push(ops); y = PH - M;
     if (first) {
+      const top = y;
+      if (t.logo) {                                                     // top right, at most 150 x 36 points, keeping its shape
+        const k = Math.min(150 / t.logo.width, 36 / t.logo.height), w = t.logo.width * k, hh = t.logo.height * k;
+        ops.push(`q ${w.toFixed(2)} 0 0 ${hh.toFixed(2)} ${(PW - M - w).toFixed(2)} ${(top - hh).toFixed(2)} cm /Im1 Do Q`);
+      }
+      if (t.org) { text(bytes(t.org).slice(0, 80), M, y - 9, 9, false, 0.35); y -= 13; }
       text(bytes(t.title).slice(0, 110), M, y - 14, 14, true); y -= 20;
       for (const line of t.subtitle ?? []) for (const l of wrap(line, avail, 8, false, 3)) { text(l, M, y - 8, 8, false, 0.35); y -= 11; }
       y -= 6;
+      if (t.logo) y = Math.min(y, top - 36 - 8);                        // never let the table run into the logo
     }
     drawHeader();
   };
@@ -114,10 +126,17 @@ export function tablePdf(t: PdfTable): Buffer {
   const font = (name: string) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`);
   add(''); add('');                                                 // 1 catalog, 2 page tree (filled in below)
   const f1 = font('Helvetica'), f2 = font('Helvetica-Bold'), kids: number[] = [];
+  const stream = (dict: string, data: Buffer) => add(Buffer.concat([Buffer.from(`<< ${dict} /Length ${data.length} >>\nstream\n`, 'latin1'), data, Buffer.from('\nendstream', 'latin1')]));
+  let xobj = '';
+  if (t.logo) {
+    const l = t.logo, mask = l.alpha ? stream(`/Type /XObject /Subtype /Image /Width ${l.width} /Height ${l.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`, l.alpha) : 0;
+    const im = stream(`/Type /XObject /Subtype /Image /Width ${l.width} /Height ${l.height} /ColorSpace /${l.colors === 1 ? 'DeviceGray' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /${l.filter}${mask ? ` /SMask ${mask} 0 R` : ''}`, l.data);
+    xobj = ` /XObject << /Im1 ${im} 0 R >>`;
+  }
   for (const p of pages) {
     const z = deflateSync(Buffer.from(p.join('\n'), 'latin1'));
     const c = add(Buffer.concat([Buffer.from(`<< /Length ${z.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'), z, Buffer.from('\nendstream', 'latin1')]));
-    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${c} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${xobj} >> /Contents ${c} 0 R >>`));
   }
   objs[0] = Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'latin1');
   objs[1] = Buffer.from(`<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`, 'latin1');

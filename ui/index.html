@@ -51,7 +51,7 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1>Access Control <span id="ver" class="mute" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <header><h1><img id="brandlogo" alt="" hidden style="height:30px;max-width:160px;vertical-align:middle;margin-right:10px;object-fit:contain"><span id="brandname"></span>Access Control <span id="ver" class="mute" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
   <main id="view"></main>
 </div>
 <script>
@@ -856,6 +856,19 @@ const views = {
       h('h3', { style: 'margin-top:18px' }, 'Default values for a new employee'),
       h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(DEF).map(([k, label]) => fld(label, def[k]))),
       admin ? h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'primary', id: 'ps-save', onclick: save }, 'Save settings'), msg) : '')];
+    if (admin) { const br = await api('GET', 'branding').catch(() => null); if (br) {
+      const nm = h('input', { id: 'br-name', value: br.name, placeholder: 'Your company name', style: 'min-width:260px', maxlength: '80' });
+      const file = h('input', { id: 'br-file', type: 'file', accept: 'image/png,image/jpeg' }), msg = h('span', { id: 'br-msg', class: 'mute' });
+      const prev = h('img', { id: 'br-prev', alt: 'Current logo', style: 'max-height:48px;max-width:240px;border:1px solid #d7dbe2;border-radius:6px;padding:4px;background:#fff' }); if (br.logo) prev.src = br.logo.dataUrl; else prev.hidden = true;
+      let picked;                                                    // base64 of a newly chosen file; undefined = leave the logo as it is
+      file.onchange = () => { const f = file.files[0]; if (!f) return; if (f.size > 300000) { msg.textContent = `That file is ${Math.round(f.size / 1024)} KB. 300 KB at most.`; msg.className = 'bad'; file.value = ''; return; }
+        const rd = new FileReader(); rd.onload = () => { picked = String(rd.result).split(',')[1]; prev.src = rd.result; prev.hidden = false; msg.textContent = 'Not saved yet.'; msg.className = 'mute'; }; rd.readAsDataURL(f); };
+      const save = async body => { try { const r = await api('POST', 'branding', body); applyBrand(r); picked = undefined; file.value = ''; if (r.logo) { prev.src = r.logo.dataUrl; prev.hidden = false; } else prev.hidden = true; msg.textContent = 'Saved. It shows at the top of the page and on PDF reports.'; msg.className = 'ok'; } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
+      cards.push(h('div', { class: 'card', id: 'br-card' }, h('h3', {}, 'Company name and logo'),
+        h('p', { class: 'mute' }, 'Shown at the top of every page and printed on PDF reports, including the ones sent by email. Logo: PNG or JPEG, up to 300 KB. A wide logo on a white or transparent background prints best.'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company name', nm), fld('Logo file', file), prev),
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'br-save', onclick: () => save({ name: nm.value, logo: picked }) }, 'Save'), h('button', { id: 'br-remove', onclick: () => { if (confirm('Remove the logo?')) save({ name: nm.value, logo: null }); } }, 'Remove logo'), msg)));
+    } }
     if (admin) { const bk = await api('GET', 'backup').catch(() => null); if (bk) cards.push(h('div', { class: 'card', id: 'bk-status' }, h('h3', {}, 'Database backup'),
       !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
       : bk.error ? h('p', { class: 'bad' }, 'The last backup failed: ' + bk.error)
@@ -941,7 +954,9 @@ async function render() {
   catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
   finally { rendering--; }
 }
-function signOut() { shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+// The customer's own name and logo in the page header.
+function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name + '  ·  ' : ''; }
+function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -967,6 +982,7 @@ $('loginForm').onsubmit = async ev => {
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
     try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+    applyBrand(await api('GET', 'branding').catch(() => null));
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }

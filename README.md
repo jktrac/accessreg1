@@ -273,7 +273,7 @@ The Reports screen lists the access reports and the time & attendance reports to
 - The people details (masterfile) report cannot be scheduled, because it holds ID numbers and email is not encrypted.
 - Attachments over about 7 MB are not sent: the smaller of the two files goes alone, or the run reports that the report is too large.
 - Emailed CSV files use site time and open directly in Excel. The "Download CSV" button still gives times in UTC (ISO format), as before.
-- Not built: logo or company name on the PDF, Excel (.xlsx) output, daylight-saving time zones for schedules (fixed offset).
+- Not built: Excel (.xlsx) output, daylight-saving time zones for schedules (fixed offset).
 
 ## Email alerts
 
@@ -300,6 +300,15 @@ Events can send emails. Settings (admins) has three parts.
 - The mail server may not be this computer or a link-local address. Set `ACCESSCTL_SMTP_ALLOW_LOOPBACK=1` to allow a relay on the same machine, and `ACCESSCTL_SMTP_PUBLIC_ONLY=1` (recommended for SaaS) to refuse private network addresses.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
 - Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
+
+## Company name and logo
+
+Settings > "Company name and logo" (admins). Each tenant sets its own.
+
+- The name and logo show at the top of every page, for everyone signed in to that tenant.
+- PDF reports print the company name above the title and the logo at the top right of the first page. This includes reports sent by email on a schedule. The footer carries the company name.
+- Logo file: PNG or JPEG, up to 300 KB, 16 to 2000 pixels a side. Transparent PNGs keep their transparency. A file that could not be printed (16-bit or interlaced PNG, CMYK JPEG, SVG) is refused when it is uploaded, with the reason.
+- Not on the sign-in page (the tenant is not known until someone signs in), not in the text of alert emails, and no choice of colours.
 
 ## Backups
 
