@@ -146,7 +146,7 @@ test('dashboard: one call gives on-site counts, areas, movement, refusals and sy
   ev(undefined, 'in', 5, 'access_denied', { credentialType: 'card', reason: 'unknown card', cardNumber: '3207779226' });
   const d = await get('a');
   assert.deepEqual(d.onSite, { total: 2, employee: 1, contractor: 1, visitor: 0, stale: 1 });
-  assert.deepEqual(d.areas, [{ area: 'yard', employee: 1, contractor: 1, visitor: 0, total: 2 }]);
+  assert.deepEqual(d.areas, [{ area: 'yard', employee: 1, contractor: 1, visitor: 0, total: 2, limit: null }]);
   assert.deepEqual(d.people.map((p: any) => [p.name, p.stale]).sort(), [['Ann A', false], ['Con C', false], ['Stale S', true]]);
   assert.deepEqual(d.movements.map((m: any) => [m.person, m.direction, m.device]).slice(0, 2), [['Left L', 'out', 'Gate out'], ['Con C', 'in', 'Gate in']]);
   assert.deepEqual([d.refusals.length, d.refusals[0].reason, d.last24.denied, d.last24.granted], [1, 'unknown card (card ending 9226)', 1, 5]);

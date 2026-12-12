@@ -82,7 +82,7 @@ test('a role limited to a site or area sees only its terminals, their events and
   const evC = (await call(c, 'GET', 'events')).json; assert.deepEqual([...new Set(evC.map((e: any) => e.deviceId))].sort(), ['cptIn']); assert.equal(evC.length, 2);
   const dashC = (await call(c, 'GET', 'dashboard')).json, dashD = (await call(d, 'GET', 'dashboard')).json, dashB = (await call(boss, 'GET', 'dashboard')).json;
   assert.deepEqual([dashC.onSite.total, dashD.onSite.total, dashB.onSite.total], [1, 2, 3]);
-  assert.deepEqual([names(dashC.people), dashC.devices.total, dashC.last24, dashC.refusals.length], [['Cara Test'], 2, { granted: 1, denied: 1 }, 1]);
+  assert.deepEqual([names(dashC.people), dashC.devices.total, dashC.last24, dashC.refusals.length], [['Cara Test'], 2, { granted: 1, denied: 1, passback: 0 }, 1]);
   assert.deepEqual(dashC.areas.map((x: any) => x.area), ['cpt']); assert.ok(!JSON.stringify(dashC).includes('Dan') && !JSON.stringify(dashC).includes('DBN'));
 
   // reports, including time & attendance, and a filter that names something outside
