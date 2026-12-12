@@ -212,7 +212,7 @@ test('report API: filters, PDF download, options for the screen; schedules are f
   const j: any = await (await get(`reports/transactions?${q}&department=Office`)).json();
   assert.deepEqual([j.rows.length, j.filters, j.columns[0]], [2, ['Department: Office'], ['time', 'Time']]);
   const pdf = await get(`reports/tna.late?${q}&format=pdf`);
-  assert.deepEqual([pdf.status, pdf.headers.get('content-type'), pdf.headers.get('content-disposition'), pdf.headers.get('cache-control')], [200, 'application/pdf', 'attachment; filename="tna-late.pdf"', 'no-store']);
+  assert.deepEqual([pdf.status, pdf.headers.get('content-type'), pdf.headers.get('content-disposition'), pdf.headers.get('cache-control')], [200, 'application/pdf', `attachment; filename="tna-late.pdf"; filename*=UTF-8''tna-late.pdf`, 'no-store']);
   const buf = Buffer.from(await pdf.arrayBuffer()); assert.ok(xrefOk(buf) && pdfText(buf)[0].includes('Ben Test'));
   const csv = await (await get(`reports/tna.late?${q}&format=csv&personKind=employee`)).text();
   assert.equal(csv, 'Date,Name,Employee no.,Shift,First in,Late (min)\r\n2026-12-10,Ben Test,,Day,2026-12-10T06:40:00.000Z,40\r\n');

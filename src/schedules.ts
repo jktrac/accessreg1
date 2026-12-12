@@ -1,6 +1,7 @@
 // Reports emailed on a schedule: daily, weekly or monthly at a set time of day (site time), as PDF and/or CSV.
 import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
+import { getNaming, fileBase } from './filenames.ts';
 import { HttpError } from './service.ts';
 import { EMAIL } from './mail.ts';
 import { REPORT_DEFS, runReport, reportPdf, reportXlsx, reportCsvLocal, reportSubtitle, siteOffset, type ReportContext, type ReportParams } from './reports.ts';
@@ -95,7 +96,9 @@ export class ReportScheduler {
     const off = siteOffset(this.store, tenant), range = s.period ? periodRange(s.period, now, off) : {};
     const r = runReport(this.ctx, tenant, s.report, { ...s.params, ...range }, now);
     if (!r.rows.length && s.skipEmpty) return 'Nothing to report, so no email was sent.';
-    const stamp = new Date(now + off * 60_000).toISOString().slice(0, 10), base = `${s.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'report'} ${stamp}`;
+    const stamp = new Date(now + off * 60_000).toISOString().slice(0, 10);
+    // the account's naming convention if it has one (produced by "system"); otherwise the schedule's own name and the date, as before
+    const base = fileBase(getNaming(this.store, tenant), { plain: `${s.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'report'} ${stamp}`, label: r.label, by: 'system', now, offset: off });
     let files: { filename: string; contentType: string; base64: string }[] = [];
     if (s.format === 'xlsx') files.push({ filename: base + '.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: reportXlsx(this.store, tenant, r, now).toString('base64') });
     else if (s.format !== 'csv') files.push({ filename: base + '.pdf', contentType: 'application/pdf', base64: reportPdf(this.store, tenant, r, now).toString('base64') });

@@ -17,6 +17,7 @@ import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
 import type { BackupJob } from '../backup.ts';
 import { getBranding, setBranding } from '../branding.ts';
+import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING } from '../filenames.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
@@ -182,6 +183,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
 
       const me = principalFor(req, opts);
       const tenant = me.tenant, actor = me.username;
+      /** What a file produced now, by this person, is called (without its extension). */
+      const named = (plain: string, label: string) => fileBase(getNaming(svc.store, tenant), { plain, label, by: actor, now: Date.now(), offset: siteOffset(svc.store, tenant) });
       const need = (role: Role) => { if (!roleAtLeast(me.role, role)) throw new HttpError(403, 'forbidden'); };
       need('viewer');
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
@@ -255,6 +258,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'keys' && !c && m === 'POST') return send(201, ai.createKey(tenant, body, actor));
         if (b === 'keys' && c && m === 'DELETE') { ai.revokeKey(tenant, c, actor); return send(200, { ok: true }); }
         if (b === 'connections' && c && m === 'DELETE' && opts.oauth) { opts.oauth.disconnect(tenant, c, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'file-naming' && !b) {                                 // how produced files are named: an admin sets it
+        need('admin');
+        const example = (n: ReturnType<typeof previewNaming>) => fileBase(n, { plain: 'transactions', label: REPORT_DEFS.transactions.label, by: actor, now: Date.now(), offset: siteOffset(svc.store, tenant) }) + '.pdf';
+        if (m === 'GET') { const n = getNaming(svc.store, tenant) ?? NO_NAMING; return send(200, { naming: n, example: example(n) }); }
+        if (m === 'POST') { const n = body.preview === true ? previewNaming(body) : setNaming(svc.store, tenant, body, actor); return send(200, { naming: n, example: example(n) }); }
       }
       if (a === 'branding' && !b) {                                    // the customer's name and logo: everyone signed in sees them, an admin sets them
         const out = (x: ReturnType<typeof getBranding>) => ({ name: x.name ?? '', logo: x.logo ? { width: x.logo.width, height: x.logo.height, dataUrl: `data:image/${x.logo.type};base64,${x.logo.base64}` } : null });
@@ -396,7 +405,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="tna-${b}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b}`, REPORT_DEFS['tna.' + b]?.label ?? `Time and attendance ${b}`) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(rows, Object.keys(rows[0] ?? { info: '' }).map(k => ({ key: k, label: k })) as any));
         };
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
@@ -449,20 +458,20 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
           type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }, Date.now(), limit));
-        const fmt = q('format'), file = b.replace('.', '-');
+        const fmt = q('format'), file = named(b.replace('.', '-'), r.label);
         if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
           if (fmt === 'xlsx') {
             const x = reportXlsx(svc.store, tenant, r);
-            res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-length': x.length, 'content-disposition': `attachment; filename="${file}.xlsx"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+            res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-length': x.length, 'content-disposition': disposition(file + '.xlsx'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
             return res.end(x);
           }
           if (fmt === 'pdf') {
             const pdf = reportPdf(svc.store, tenant, r);
-            res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'content-disposition': `attachment; filename="${file}.pdf"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+            res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length, 'content-disposition': disposition(file + '.pdf'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
             return res.end(pdf);
           }
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${file}.csv"`, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(file + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(r.rows, r.columns.map(([key, label]) => ({ key, label })) as any));
         }
         return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters }); // columns: [key, heading] pairs, in display order
@@ -551,7 +560,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (q('format') === 'csv') {
           const all = svc.store.findAudit(tenant, f, 50_000, 0);
           svc.store.audit(tenant, actor, 'audit.export', { rows: all.rows.length, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="audit-trail.csv"', 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named('audit-trail', 'Audit trail') + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           return res.end(toCsv(all.rows as any[], [{ key: 'at', label: 'When (UTC)' }, { key: 'actor', label: 'Who' }, { key: 'action', label: 'What' }, { key: 'detail', label: 'Details' }] as any));
         }
         const lim = Math.min(Math.max(Math.floor(Number(q('limit') ?? 100)) || 100, 1), 500), off = Math.max(Math.floor(Number(q('offset') ?? 0)) || 0, 0);

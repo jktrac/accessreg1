@@ -60,8 +60,11 @@ export function buildMessage(s: MailSettings, m: MailMessage, now = new Date()):
   const bound = 'part-' + randomBytes(12).toString('hex');
   const out = [...head, `Content-Type: multipart/mixed; boundary="${bound}"`, '', `--${bound}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', ...lines(b64(m.text))];
   for (const f of files) {
-    const name = clean(f.filename).replace(/[^A-Za-z0-9 ._-]/g, '_').slice(0, 80) || 'report';
-    out.push(`--${bound}`, `Content-Type: ${f.contentType}; name="${name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${name}"`, '', ...lines(f.base64));
+    // Keep the extension when a long name is cut. Plain letters for old mail programs, and the exact name (accents included) for the rest (RFC 2231).
+    const full = clean(f.filename).replace(/[\\/:*?"<>|]/g, '_'), dot = full.lastIndexOf('.'), ext = dot > 0 && full.length - dot <= 6 ? full.slice(dot) : '';
+    const exact = (full.slice(0, full.length - ext.length).slice(0, 160) + ext) || 'report', name = exact.replace(/[^A-Za-z0-9 ._-]/g, '_');
+    const star = name === exact ? '' : `; filename*=UTF-8''${encodeURIComponent(exact).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`;
+    out.push(`--${bound}`, `Content-Type: ${f.contentType}; name="${name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${name}"${star}`, '', ...lines(f.base64));
   }
   out.push(`--${bound}--`);
   return out.join('\r\n');

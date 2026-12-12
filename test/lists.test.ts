@@ -98,7 +98,7 @@ test('events and audit: filters and pages are worked out on the server; a limite
 
   // Excel
   const r = await fetch(url + `reports/transactions?format=xlsx&from=${at(0)}&to=${at(9)}`, { headers: { authorization: 'Bearer ' + boss } }), body = Buffer.from(await r.arrayBuffer());
-  assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition')], [200, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'attachment; filename="transactions.xlsx"']);
+  assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition')], [200, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `attachment; filename="transactions.xlsx"; filename*=UTF-8''transactions.xlsx`]);
   const sheet = unzip(body)['xl/worksheets/sheet1.xml'];
   assert.ok(sheet.includes('10 row(s). Times are') && sheet.includes('Ann Able') && sheet.includes('2026-12-01 08:00') && !sheet.includes('2026-12-01T06:00'), 'times in site time');
   assert.equal((await au('action=report.export')).rows.some((a: any) => a.detail.includes('"format":"xlsx"')), true);

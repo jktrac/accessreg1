@@ -106,6 +106,12 @@ function drawJpeg(source, w, hgt) {
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
+/** Save a downloaded file under the name the server gave it (Settings, "File names"), or `fallback` if it gave none. */
+async function saveResponse(r, fallback) {
+  const cd = r.headers.get('content-disposition') || '', star = /filename\*=UTF-8''([^;]+)/i.exec(cd), plain = /filename="([^"]+)"/i.exec(cd);
+  let name = fallback; try { name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : fallback; } catch { /* keep the fallback */ }
+  const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name }); document.body.append(a); a.click(); a.remove();
+}
 let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
 const EVENT_KINDS = [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['door_alarm', 'Door alarm'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached'], ['apb_reset', 'Anti-passback status set by an admin'], ['device_offline', 'Terminal offline'], ['device_online', 'Terminal back online']];
 let holdRefresh = false; // true while a panel with unsaved choices is open, so the 4-second refresh does not wipe it
@@ -641,7 +647,7 @@ const views = {
     const download = async kind2 => { try {
       const r = await fetch('/api/' + query(kind2), { headers: { authorization: 'Bearer ' + token } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value.replace('.', '-') + '.' + kind2 }); document.body.append(a); a.click(); a.remove();
+      await saveResponse(r, kind.value.replace('.', '-') + '.' + kind2);
     } catch (e) { warn(e); } };
     const cards = [h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Report', kind), ...Object.values(boxes)),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), h('button', { id: 'rp-xlsx', onclick: () => download('xlsx') }, 'Download Excel'), licensed('pdf') ? h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF') : '',
@@ -812,7 +818,7 @@ const views = {
       const k = k0 || kind.value;
       const r = await fetch('/api/' + path(k, true), { headers: { authorization: 'Bearer ' + token } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: 'tna-' + k + '.csv' }); document.body.append(a); a.click(); a.remove();
+      await saveResponse(r, 'tna-' + k + '.csv');
     } catch (e) { warn(e); } };
     const cards = [h('div', { class: 'card' }, h('div', { class: 'row' }, kind, h('label', {}, 'From ', from), h('label', {}, 'To ', to),
       h('button', { class: 'primary', onclick: run }, 'Run'), h('button', { onclick: dl(null) }, 'Download CSV'),
@@ -947,6 +953,24 @@ const views = {
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company name', nm), fld('Logo file', file), prev),
         h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'br-save', onclick: () => save({ name: nm.value, logo: picked }) }, 'Save'), h('button', { id: 'br-remove', onclick: () => { if (confirm('Remove the logo?')) save({ name: nm.value, logo: null }); } }, 'Remove logo'), msg)));
     } }
+    if (admin) { const fn = await api('GET', 'file-naming').catch(() => null); if (fn) {
+      // How downloads and emailed reports are named. Every part is optional: a part left blank or unticked is left out.
+      const n = fn.naming, hd = h('input', { id: 'fn-heading', value: n.heading, maxlength: '60', placeholder: 'e.g. your company or site', style: 'min-width:220px' });
+      const rn = h('input', { id: 'fn-report', type: 'checkbox' }); rn.checked = n.reportName; const by = h('input', { id: 'fn-by', type: 'checkbox' }); by.checked = n.by;
+      const dt = h('select', { id: 'fn-date' }, [['', 'No date'], ['date', 'Date (2026-12-12)'], ['datetime', 'Date and time (2026-12-12 14h30)']].map(([v, t]) => h('option', { value: v }, t))); dt.value = n.date;
+      const sp = h('select', { id: 'fn-sep' }, [['-', 'Dash:  A - B'], ['_', 'Underscore:  A_B'], [' ', 'Space:  A B']].map(([v, t]) => h('option', { value: v }, t))); sp.value = n.sep;
+      const ex = h('code', { id: 'fn-example' }, fn.example), msg = h('span', { id: 'fn-msg', class: 'mute' });
+      const cur = () => ({ heading: hd.value, reportName: rn.checked, date: dt.value, by: by.checked, sep: sp.value });
+      let seq = 0; const preview = async () => { const mine = ++seq; try { const r = await api('POST', 'file-naming', { ...cur(), preview: true }); if (mine === seq) ex.textContent = r.example; } catch (e) { if (mine === seq) ex.textContent = e.message; } };
+      for (const el of [hd, rn, by, dt, sp]) el.oninput = preview;
+      const tick = (el, text) => h('label', { style: 'display:flex;align-items:center;gap:6px' }, el, text);
+      cards.push(h('div', { class: 'card', id: 'fn-card' }, h('h3', {}, 'File names'),
+        h('p', { class: 'mute' }, 'How the files this system produces are named: report downloads (PDF, Excel, CSV), reports sent by email, the audit trail and time & attendance exports. Each part is optional. A part you leave blank or unticked is left out. With nothing chosen, files keep their short built-in names.'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('1. Heading', hd), fld('3. Date', dt), fld('Between the parts', sp)),
+        h('div', { class: 'row', style: 'margin-top:8px' }, tick(rn, '2. Report name, as shown on the Reports screen'), tick(by, '4. Generated by: the username, or "system" for a scheduled email')),
+        h('p', { style: 'margin-top:10px' }, 'Example: ', ex),
+        h('div', { class: 'row' }, h('button', { class: 'primary', id: 'fn-save', onclick: async () => { try { const r = await api('POST', 'file-naming', cur()); ex.textContent = r.example; msg.textContent = 'Saved.'; msg.className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg)));
+    } }
     if (admin) { const bk = await api('GET', 'backup').catch(() => null); if (bk) cards.push(h('div', { class: 'card', id: 'bk-status' }, h('h3', {}, 'Database backup'),
       !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
       : bk.error ? h('p', { class: 'bad' }, 'The last backup failed: ' + bk.error)
@@ -1070,7 +1094,7 @@ const views = {
     const csv = async () => { try {
       const p = q(); p.set('format', 'csv'); const r = await fetch('/api/audit?' + p, { headers: { authorization: 'Bearer ' + token } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      const a = h('a', { href: URL.createObjectURL(await r.blob()), download: 'audit-trail.csv' }); document.body.append(a); a.click(); a.remove();
+      await saveResponse(r, 'audit-trail.csv');
     } catch (e) { warn(e); } };
     const bar = h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' },
       flab('From', inp('au-from', 'from', 'datetime-local')), flab('To', inp('au-to', 'to', 'datetime-local')), flab('Who', inp('au-actor', 'actor', 'search', { placeholder: 'Username' })), flab('What', act),
