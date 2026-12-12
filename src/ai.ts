@@ -63,7 +63,8 @@ export class AiService {
    * Who is calling? Checks the key, both switches, the user type behind the key and the call rate.
    * The same answer is given for a missing key and a wrong one, so a caller learns nothing by guessing.
    */
-  authenticate(presented: string | undefined, now = Date.now()): AiPrincipal {
+  authenticate(presented: string | undefined, now = Date.now(), resource?: string): AiPrincipal {
+    if (presented?.startsWith('aro_')) return this.signedIn(presented, now, resource);
     const hit = presented && /^ark_[A-Za-z0-9_-]{20,}$/.test(presented) ? this.store.aiKeyByHash(hashOf(presented)) : undefined;
     if (!hit) throw new HttpError(401, 'A valid key is required.');
     const { tenant, rec } = hit as { tenant: string; rec: AiKey };
@@ -74,8 +75,27 @@ export class AiService {
     calls.push(now); this.recent.set(rec.id, calls);
     return { tenant, key: rec, ...role };
   }
+  /**
+   * An assistant that signed in (oauth.ts) instead of holding a key. Same switches, same user types, same rate.
+   * The token must be unexpired, issued for this server's own address, and the administrator who allowed it must still be one.
+   */
+  private signedIn(token: string, now: number, resource?: string): AiPrincipal {
+    const hit = /^aro_[A-Za-z0-9_-]{20,}$/.test(token) ? this.store.oauthGrantBy('access', hashOf(token)) : undefined, g = hit?.rec;
+    if (!hit || g.accessExp < now || (resource !== undefined && g.resource !== resource) || this.store.getAdmin(hit.tenant, g.createdBy)?.role !== 'admin') throw new HttpError(401, 'The token is not valid or has expired.');
+    if (!this.live(hit.tenant, now)) throw new HttpError(403, 'The AI connection is switched off for this account.');
+    const role = this.roleOf(hit.tenant, g.role); if (!role) throw new HttpError(403, 'The user type this assistant was given no longer exists. Disconnect it and connect it again.');
+    const calls = (this.recent.get(g.id) ?? []).filter(t => now - t < 60_000);
+    if (calls.length >= PER_MINUTE) throw new HttpError(429, 'Too many requests. Try again in a minute.');
+    calls.push(now); this.recent.set(g.id, calls);
+    return { tenant: hit.tenant, key: { id: g.id, name: g.clientName, provider: 'signin', role: g.role, hint: '', createdAt: g.createdAt, createdBy: g.createdBy, lastUsedAt: g.lastUsedAt, calls: g.calls }, ...role };
+  }
   /** Note that a key was used, and what for. */
   used(presented: string, p: AiPrincipal, tool: string, detail: Record<string, unknown>, now = Date.now()) {
+    if (p.key.provider === 'signin') {
+      const g = this.store.oauthGrantBy('id', p.key.id);                // read again: the tokens may have been renewed meanwhile
+      if (g) this.store.updateOauthGrant(p.key.id, { ...g.rec, lastUsedAt: new Date(now).toISOString(), calls: (g.rec.calls ?? 0) + 1 });
+      this.store.audit(p.tenant, `AI sign-in: ${p.key.name}`, 'ai.call', { tool, ...detail }); return;
+    }
     const rec = { ...p.key, lastUsedAt: new Date(now).toISOString(), calls: p.key.calls + 1 };
     this.store.updateAiKey(hashOf(presented), rec);
     this.store.audit(p.tenant, `AI key: ${p.key.name}`, 'ai.call', { tool, ...detail });

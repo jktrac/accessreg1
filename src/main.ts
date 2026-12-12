@@ -17,6 +17,7 @@ import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
 import { LicenceService } from './licence.ts';
 import { AiService } from './ai.ts';
+import { OAuthService, checkPublicUrl } from './oauth.ts';
 import { dirname, join } from 'node:path';
 
 // Configuration comes from the environment. No default token outside demo mode.
@@ -80,8 +81,13 @@ if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), 
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
 
+const ai = new AiService(store, licence);
+// Assistants that sign in rather than hold a key. ACCESSCTL_OAUTH=off removes it; ACCESSCTL_PUBLIC_URL is the address the world reaches this server at.
+let publicUrl: string | undefined;
+try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
+const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai: new AiService(store, licence), mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

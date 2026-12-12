@@ -41,6 +41,10 @@ export class Store {
       create table if not exists visit(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists blacklist(id text, tenant text, hash text, json text, primary key(tenant,id));
       create table if not exists ai_key(hash text primary key, tenant text, id text, json text);
+      create table if not exists oauth_client(id text primary key, json text, created integer);
+      create table if not exists oauth_grant(id text primary key, tenant text, access text, refresh text, prev_refresh text, json text);
+      create index if not exists oauth_grant_access on oauth_grant(access);
+      create index if not exists oauth_grant_refresh on oauth_grant(refresh);
       create table if not exists email(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
       create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
       create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
@@ -189,6 +193,17 @@ export class Store {
   listAiKeys(tenant: string): any[] { return (this.db.prepare('select json from ai_key where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
   updateAiKey(hash: string, rec: unknown) { this.db.prepare('update ai_key set json=? where hash=?').run(JSON.stringify(rec), hash); }
   deleteAiKey(tenant: string, id: string): boolean { return Number(this.db.prepare('delete from ai_key where tenant=? and id=?').run(tenant, id).changes) > 0; }
+  // ---- assistants that signed in (OAuth). Only hashes of tokens are kept; a client registration holds nothing secret.
+  putOauthClient(id: string, rec: unknown, now = Date.now()) { this.db.prepare('insert or replace into oauth_client(id,json,created) values(?,?,?)').run(id, JSON.stringify(rec), now); }
+  getOauthClient(id: string): any | undefined { const r = this.db.prepare('select json from oauth_client where id=?').get(id) as any; return r && JSON.parse(r.json); }
+  countOauthClients(): number { return Number((this.db.prepare('select count(*) as n from oauth_client').get() as any).n); }
+  /** Forget registrations older than `before` that no connection uses. */
+  pruneOauthClients(before: number): number { return Number(this.db.prepare("delete from oauth_client where created<? and id not in (select json_extract(json,'$.clientId') from oauth_grant)").run(before).changes); }
+  putOauthGrant(tenant: string, id: string, access: string, refresh: string, prev: string | null, rec: unknown) { this.db.prepare('insert or replace into oauth_grant(id,tenant,access,refresh,prev_refresh,json) values(?,?,?,?,?,?)').run(id, tenant, access, refresh, prev, JSON.stringify(rec)); }
+  oauthGrantBy(col: 'access' | 'refresh' | 'prev_refresh' | 'id', v: string): { tenant: string; rec: any } | undefined { const r = this.db.prepare(`select tenant, json from oauth_grant where ${col}=?`).get(v) as any; return r ? { tenant: r.tenant, rec: JSON.parse(r.json) } : undefined; }
+  listOauthGrants(tenant: string): any[] { return (this.db.prepare('select json from oauth_grant where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
+  updateOauthGrant(id: string, rec: unknown) { this.db.prepare('update oauth_grant set json=? where id=?').run(JSON.stringify(rec), id); }
+  deleteOauthGrant(id: string): boolean { return Number(this.db.prepare('delete from oauth_grant where id=?').run(id).changes) > 0; }
   deleteSetting(tenant: string, k: string) { this.db.prepare('delete from setting where tenant=? and k=?').run(tenant, k); }
   setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
   /** Every tenant that has anything at all, including ones with only an admin account so far. */

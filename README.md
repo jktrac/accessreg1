@@ -336,7 +336,7 @@ An assistant cannot change anything: no adding or suspending people, no opening 
 **Connecting**
 
 - Address: `https://<your server>/mcp`. Header: `Authorization: Bearer <key>` (an `x-api-key` header also works).
-- Claude: add it as a custom connector with that header, or in Claude Code: `claude mcp add --transport http access-register https://<your server>/mcp --header "Authorization: Bearer <key>"`.
+- Claude: the simplest route is signing in, with no key (next section). With a key: add it as a custom connector with that header, or in Claude Code: `claude mcp add --transport http access-register https://<your server>/mcp --header "Authorization: Bearer <key>"`.
 - Other assistants: anything that speaks MCP over HTTP and can send a header. The key form has a provider list so more can be added; the connection itself is the open standard.
 - The server must be reachable by the assistant over HTTPS. Put it behind a reverse proxy with a certificate; the app itself serves plain HTTP.
 
@@ -344,7 +344,47 @@ An assistant cannot change anything: no adding or suspending people, no opening 
 
 - Speaks the current MCP revision (2026-07-28: stateless, `server/discover`, the required `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers) and also the older `initialize` handshake (2025-03-26 to 2025-11-25), on the same address.
 - Tested with the official MCP client libraries (`@modelcontextprotocol/sdk` 1.32 and `@modelcontextprotocol/client` 2.5), which both connected with the handshake, listed the tools and called them. The stateless revision is implemented from the specification and covered by this project's own tests; it has not yet been exercised by another vendor's client. Not yet tested from Claude itself.
-- Not built: OAuth sign-in (some hosted assistants require it instead of a header key), actions that change data, per-key choice of individual tools, a usage report per key.
+- Not built: actions that change data, per-key choice of individual tools, a usage report per key.
+
+## AI connection: signing in instead of a key (OAuth)
+
+Hosted assistants such as Claude do not take a pasted key. They send the person to a sign-in page on this server. This is built in beside the keys, and the double knock applies to it in the same way.
+
+**What the client's administrator does**
+
+1. In Claude: add a custom connector with the address `https://<your server>/mcp`, then choose Connect.
+2. Claude opens the Access Register sign-in page. Sign in as an administrator of the account (2FA code if used).
+3. The next page says which app is asking and where you will be sent afterwards. Pick the user type the assistant acts as, then Allow.
+4. The assistant is listed under Settings > "AI connection" > "Assistants that signed in", with who allowed it, when it was last used and a Disconnect button.
+
+**Rules**
+
+- Only an administrator can allow a connection, and only while both switches are on. A wrong password counts toward the same lockout as the normal sign-in.
+- The assistant acts as the chosen user type, read-only, exactly like a key: same tools, same sites and areas, same 120 requests a minute, every question on the audit trail (as "AI sign-in: <name>"). Connecting and disconnecting are on the audit trail too.
+- The assistant holds a token for one hour and renews it by itself. A connection not used for 60 days ends. Up to 20 connections per account.
+- Switching the AI connection off stops every connection at once; switching it on again resumes them without a new sign-in.
+- A connection ends for good when: an administrator disconnects it, the assistant disconnects, the administrator who allowed it is removed or is no longer an administrator, or a token that was already replaced or a sign-in code that was already used turns up again (a sign that a copy was taken).
+
+**Setting it up on the server**
+
+- Set `ACCESSCTL_PUBLIC_URL=https://<your server>` (on the Mac: a `PUBLIC_URL=` line in settings.txt). This is the address assistants are told to use. Without it the address is taken from each request, which is right only if the proxy in front passes `X-Forwarded-Proto: https`.
+- The server must be reachable from the internet over HTTPS, as for keys. Claude's servers call from Anthropic's published address range.
+- `ACCESSCTL_OAUTH=off` removes sign-in and leaves keys only. `ACCESSCTL_OAUTH_CIMD=off` makes assistants register themselves instead of being looked up by address (see below): try this first if a connection from Claude fails at the first step.
+
+**How it works (for whoever maintains it)**
+
+- Access Register is both the protected resource (`/mcp`) and the authorization server (`/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`). A request to `/mcp` without a valid token gets `401` with `WWW-Authenticate: Bearer resource_metadata="…"`; discovery is at `/.well-known/oauth-protected-resource/mcp` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414).
+- Follows the MCP authorization rules (2025-06-18, 2025-11-25 and 2026-07-28): authorization code with PKCE S256 only, public clients only, tokens bound to this server's `/mcp` address (RFC 8707) and checked on every call, the `iss` value on the way back (RFC 9207), refresh tokens replaced at every use.
+- Who is asking is established in one of two ways. **Client ID Metadata Document**: the assistant's id is an https address where it publishes its name and return addresses; this server fetches it. **Dynamic registration** (RFC 7591, now deprecated in the MCP rules but still what many assistants use): the assistant registers a name and return addresses. Claude uses the first when the server offers it and otherwise the second.
+- Fetching a document from an address a stranger supplies is guarded: https only, public addresses only (never this server, the local network or cloud metadata addresses), the checked address is the one connected to, no redirects followed, 64 KB and 5 seconds at most, results remembered so it cannot be made to fetch in a loop.
+- Return addresses must be https, or on the computer itself (`localhost`, any port, for apps such as Claude Code), or an installed app's own scheme. They are matched exactly. The consent page always shows where the person will be sent.
+- Tokens are random and stored only as hashes. The sign-in and consent pages contain no script, cannot be framed, and may only post to this server and on to the one checked return address.
+
+**Tested, and not**
+
+- The official MCP client library (`@modelcontextprotocol/sdk` 1.32) ran the whole flow against a running server: discovery from the 401, registration, the sign-in and consent pages driven in a real Chrome browser, the code exchange, tool calls, and renewing a stale token by itself.
+- Not yet tested from Claude itself: that needs this server on a public HTTPS address. The Client ID Metadata Document path is tested with stand-in documents and a local https server, not against Claude's real document.
+- Not built: sign-in for the admin screens through an identity provider (Microsoft, Google), connections that can change data, organisation-wide sign-in without the consent page (Enterprise Managed Auth), signed (JWT) tokens.
 
 ## Licensing: levels, limits and terms
 

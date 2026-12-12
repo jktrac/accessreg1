@@ -23,7 +23,7 @@ const META = 'io.modelcontextprotocol/';
 const E = { parse: -32700, invalid: -32600, method: -32601, params: -32602, headerMismatch: -32020, version: -32022 };
 const MAX_BODY = 256_000;
 
-export interface McpDeps { svc: AccessService; ai: AiService; reports: ReportService; tna?: TnaService; areas?: AreaMonitor; licence?: LicenceService; version: string; /** Browser origins allowed to call the endpoint. Server-to-server calls send no Origin and need none. */ origins?: string[] }
+export interface McpDeps { svc: AccessService; ai: AiService; reports: ReportService; tna?: TnaService; areas?: AreaMonitor; licence?: LicenceService; version: string; /** Browser origins allowed to call the endpoint. Server-to-server calls send no Origin and need none. */ origins?: string[]; /** With sign-in (oauth.ts) on: this server's own /mcp address, which a token must have been issued for, and where an assistant reads how to sign in. */ resource?: string; resourceMetadata?: string }
 class RpcError extends Error { code: number; http: number; data?: unknown; constructor(code: number, message: string, http = 200, data?: unknown) { super(message); this.code = code; this.http = http; this.data = data; } }
 
 interface Ctx { p: AiPrincipal; deps: McpDeps; scope?: Scope; now: number }
@@ -143,8 +143,13 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, deps:
   if (origin && !(deps.origins ?? []).includes(origin) && (() => { try { return new URL(origin).host !== header(req, 'host'); } catch { return true; } })()) return send(403, { error: 'This origin is not allowed.' });
   const auth = header(req, 'authorization'), presented = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : header(req, 'x-api-key');
   let p: AiPrincipal;
-  try { p = deps.ai.authenticate(presented); }
-  catch (e: any) { const st = e instanceof HttpError ? e.status : 500; return send(st, { error: st === 500 ? 'internal error' : e.message }, st === 401 ? { 'www-authenticate': 'Bearer realm="Access Register"' } : {}); }
+  try { p = deps.ai.authenticate(presented, Date.now(), deps.resource); }
+  catch (e: any) {
+    const st = e instanceof HttpError ? e.status : 500;
+    // A 401 tells an assistant that can sign in where to find out how. One with a bad or expired token is told so, and renews it.
+    const challenge = deps.resourceMetadata ? `Bearer resource_metadata="${deps.resourceMetadata}", scope="read"` + (presented ? ', error="invalid_token"' : '') : 'Bearer realm="Access Register"';
+    return send(st, { error: st === 500 ? 'internal error' : e.message }, st === 401 ? { 'www-authenticate': challenge } : {});
+  }
 
   if (Number(header(req, 'content-length') ?? 0) > MAX_BODY) { req.resume(); return send(413, { error: 'request too large' }); } // said up front: answer without reading it
   let msg: any;

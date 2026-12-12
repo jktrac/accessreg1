@@ -20,6 +20,7 @@ import { getBranding, setBranding } from '../branding.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
+import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 
@@ -46,6 +47,8 @@ export interface ApiOptions {
   licence?: LicenceService;
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
+  /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
+  oauth?: OAuthService;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
   mcpOrigins?: string[];
   loginsPerMinute?: number;
@@ -115,7 +118,7 @@ const VERSION: string = (() => { try { return String(JSON.parse(readFileSync(new
 /** The product's own images, by the address they are served at. A fixed list: nothing else under ui/ can be fetched. */
 const BRAND_FILES = new Map([['/brand/logo.png', '/brand/logo.png'], ['/brand/mark.png', '/brand/mark.png'], ['/favicon.png', '/brand/favicon.png'], ['/favicon.ico', '/brand/favicon.png']]);
 export function createApi(svc: AccessService, opts: ApiOptions): Server {
-  const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10);
+  const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10), limitOpen = makeLoginLimiter(30);
   const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
 
   return createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -140,9 +143,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return res.end(img);
       }
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
+      if (opts.oauth && (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-'))
+        && await handleOAuth(req, res, url, { oauth: opts.oauth, limit: limitLogin, limitOpen })) return;
       if (url.pathname === '/mcp') {                                    // a client's AI assistant: its own keys and its own rules, see mcp.ts
         if (!opts.ai || !opts.reports) return send(404, { error: 'not found' });
-        return await handleMcp(req, res, { svc, ai: opts.ai, reports: opts.reports, tna: opts.tna, areas: opts.areas, licence: opts.licence, version: VERSION, origins: opts.mcpOrigins });
+        return await handleMcp(req, res, { svc, ai: opts.ai, reports: opts.reports, tna: opts.tna, areas: opts.areas, licence: opts.licence, version: VERSION, origins: opts.mcpOrigins,
+          ...(opts.oauth ? { resource: OAuthService.resource(opts.oauth.base(req)), resourceMetadata: opts.oauth.base(req) + '/.well-known/oauth-protected-resource/mcp' } : {}) });
       }
       if (url.pathname.startsWith('/agent/') && opts.hub) {
         const hub = opts.hub;
@@ -243,11 +249,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'ai' && opts.ai) {
         // The client's half of the double knock: switch the AI connection on, and hand out keys. Admins only.
         need('admin'); const ai = opts.ai;
-        if (!b && m === 'GET') return send(200, { allowedBySupplier: ai.allowedBySupplier(tenant), enabled: ai.enabledByClient(tenant), live: ai.live(tenant), keys: ai.keys(tenant), providers: PROVIDERS,
+        if (!b && m === 'GET') return send(200, { allowedBySupplier: ai.allowedBySupplier(tenant), enabled: ai.enabledByClient(tenant), live: ai.live(tenant), keys: ai.keys(tenant), providers: PROVIDERS, signIn: !!opts.oauth, connections: opts.oauth?.connections(tenant) ?? [],
           roles: [{ id: 'viewer', name: 'Viewer (sees every screen, ID numbers masked)' }, ...listRoles(svc.store, tenant).map(r => ({ id: r.id, name: r.name }))], path: '/mcp' });
         if (!b && m === 'POST') { ai.setEnabled(tenant, body.enabled === true, actor); return send(200, { enabled: ai.enabledByClient(tenant), live: ai.live(tenant) }); }
         if (b === 'keys' && !c && m === 'POST') return send(201, ai.createKey(tenant, body, actor));
         if (b === 'keys' && c && m === 'DELETE') { ai.revokeKey(tenant, c, actor); return send(200, { ok: true }); }
+        if (b === 'connections' && c && m === 'DELETE' && opts.oauth) { opts.oauth.disconnect(tenant, c, actor); return send(200, { ok: true }); }
       }
       if (a === 'branding' && !b) {                                    // the customer's name and logo: everyone signed in sees them, an admin sets them
         const out = (x: ReturnType<typeof getBranding>) => ({ name: x.name ?? '', logo: x.logo ? { width: x.logo.width, height: x.logo.height, dataUrl: `data:image/${x.logo.type};base64,${x.logo.base64}` } : null });
