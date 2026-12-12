@@ -82,6 +82,8 @@ export function enforceAccess(access: Access, roleName: string, method: string, 
   }
 }
 
+/** Names a client's own user type may not take: the fixed types of usertypes.ts, old and new spellings. */
+const RESERVED = ['viewer', 'operator', 'admin', 'owner', 'tenant', 'tenant (account owner)', 'account owner', 'system admin', 'system operator', 'receptionist', 'system user', 'system support', 'host', 'platform owner', 'platform administrator', 'platform technician'];
 export class RoleService {
   private store: Store;
   constructor(store: Store) { this.store = store; }
@@ -91,7 +93,7 @@ export class RoleService {
     if (input?.id && !old) throw new HttpError(404, 'role not found');
     const name = String(input?.name ?? '').trim().slice(0, 40);
     if (name.length < 2) throw new HttpError(400, 'give the role a name');
-    if (['viewer', 'operator', 'admin'].includes(name.toLowerCase())) throw new HttpError(400, 'that name is used by a built-in role');
+    if (RESERVED.includes(name.toLowerCase())) throw new HttpError(400, 'that name is used by a built-in user type');
     if (all.some(r => r.id !== old?.id && r.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'a role with that name already exists');
     if (input.base !== undefined && input.base !== 'viewer' && input.base !== 'operator') throw new HttpError(400, 'a role is view only or can make changes');
     const access: Access = {};

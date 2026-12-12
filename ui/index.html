@@ -71,11 +71,12 @@
 </div>
 <script>
 let token = '', role = 'viewer', tab = 'dashboard', timer;
+let platformType = null, readOnly = false, hostMode = null, isOwner = false, typeLabel = ''; // supplier-side standing; a look-only account; a host account (its person); the account owner; what the user type is called
 let access = null, roleName = '', scope = null, can = {}, licence = null, superAdmin = false; // licence: what this client has bought (null when licensing is off)
 // Is a module part of this client's licence? Always yes when licensing is off.
 const licensed = f => !licence || licence.features.includes(f); // can: special rights (leave people out of anti-passback, change the status)
 // May this account do v(iew), a(dd), e(dit) or d(elete) on a screen? Built-in roles: viewers view, operators and admins do all.
-const has = (area, right) => access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
+const has = (area, right) => readOnly ? right === 'v' : access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
 const $ = id => document.getElementById(id);
 function h(tag, attrs, ...kids) {
@@ -112,6 +113,9 @@ async function saveResponse(r, fallback) {
   let name = fallback; try { name = star ? decodeURIComponent(star[1]) : plain ? plain[1] : fallback; } catch { /* keep the fallback */ }
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name }); document.body.append(a); a.click(); a.remove();
 }
+const $$hide = el => { if (el) el.style.display = 'none'; };
+/** After something that changes what this account is (handing over ownership): read who we are again, then redraw. */
+async function signInAgain() { const m = await api('GET', 'me'); isOwner = !!m.owner; typeLabel = m.typeLabel || ''; await render(); }
 let visitFlash = null; // the visit just booked, shown once above the list
 let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
 const EVENT_KINDS = [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['door_alarm', 'Door alarm'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached'], ['apb_reset', 'Anti-passback status set by an admin'], ['device_offline', 'Terminal offline'], ['device_online', 'Terminal back online']];
@@ -325,7 +329,7 @@ const views = {
       const hostRow = h('div', { class: 'row', id: 'ed-hostrow', style: 'align-items:flex-end;margin-top:10px' }, fld('Host ID (4 digits)', hpin), fld('Their visitors get this access group', hgrp),
         h('span', { class: 'mute', style: 'font-size:13px;max-width:420px' }, 'The host is emailed when their visitor checks in, at each door the visitor enters or leaves by, and at check-out. That needs the email address above; the mobile number is kept for reception.'));
       const hostShow = () => { hostRow.style.display = hb.checked ? '' : 'none'; }; hb.onchange = hostShow; hostShow();
-      const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt; apx.disabled = !can.apbExempt; if (!can.apbExempt) apx.title = 'Your role may not change this. An admin can give a role that right under Admins.';
+      const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt; apx.disabled = !can.apbExempt; if (!can.apbExempt) apx.title = 'Your role may not change this. An admin can give a role that right under Users.';
       // Anti-passback status: where the rule believes this person is, per area, and a way for an admin to put it right
       const apbBox = h('div', { id: 'ed-apb' });
       const loadApb = async () => { if (isNew) return; let rows; try { rows = await api('GET', `people/${p.id}/apb`); } catch { return; }
@@ -707,6 +711,7 @@ const views = {
     return cards;
   },
   async visitors() {
+    if (hostMode) return views.myVisitors();
     const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
       api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60'), api('GET', 'settings/host-notices')]);
     const out = [];
@@ -761,11 +766,33 @@ const views = {
       table(['Time', 'Type', 'To', 'Message', 'Result'], notes.slice(0, 30).map(n => [fmt(n.at), KIND[n.kind] || n.kind, n.toEmail || '', h('span', { style: 'white-space:normal' }, n.message), h('span', { class: String(n.status).startsWith('not sent') ? 'bad' : 'mute' }, n.status || '')]))));
     return out;
   },
+  /** What a host account sees: its own visitors, and a form to book one for itself. */
+  async myVisitors() {
+    const [visits, mine] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts')]), me = mine[0];
+    const f = h('input', { id: 'mv-first', placeholder: 'First name' }), l = h('input', { id: 'mv-last', placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Their email' }), pur = h('input', { id: 'mv-purpose', placeholder: 'Purpose of the visit' });
+    const pad = n => String(n).padStart(2, '0'), local = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const from = h('input', { type: 'datetime-local', value: local(new Date()) }), to = h('input', { type: 'datetime-local', value: local(new Date(Date.now() + 4 * 3600e3)) }), shown = h('div', { class: 'mute' });
+    if (visitFlash) { shown.replaceChildren(h('strong', { id: 'mv-done' }, `Booked ${visitFlash.name}. Reception will check them in when they arrive. QR pass: `), h('code', { style: 'word-break:break-all' }, visitFlash.pass)); visitFlash = null; }
+    return [h('div', { class: 'card', id: 'mv-card' }, h('h3', {}, 'Book a visitor'), h('p', { class: 'mute' }, me ? `You are the host. Your visitors get the access group "${me.groupName}". You are emailed when they check in and as they move through the doors.` : 'Your host right has been taken away, so you cannot book visitors. Ask an administrator.'),
+        me ? [h('div', { class: 'row' }, f, l, co, em, pur), h('div', { class: 'row' }, h('label', {}, 'From ', from), h('label', {}, 'To ', to),
+          h('button', { class: 'primary', id: 'mv-book', onclick: async () => { try {
+            const r = await api('POST', 'visits', { firstName: f.value, lastName: l.value, company: co.value || undefined, email: em.value || undefined, purpose: pur.value, expectedFrom: new Date(from.value).toISOString(), expectedTo: new Date(to.value).toISOString() });
+            visitFlash = { name: r.visit.visitorName, host: r.visit.hostName, pass: r.pass }; render(); } catch (e) { warn(e); } } }, 'Book')), shown] : ''),
+      h('div', { class: 'card' }, h('h3', {}, 'My visitors'), visits.length ? table(['Visitor', 'Purpose', 'Window', 'Status', ''], visits.map(v => [v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
+        h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status.replace('_', ' ') + (v.overstay ? ' (did not check out)' : '')),
+        v.status === 'invited' ? h('button', { onclick: async () => { if (!confirm(`Cancel the visit of ${v.visitorName}?`)) return; try { await api('POST', `visits/${v.id}/cancel`); render(); } catch (e) { warn(e); } } }, 'Cancel') : ''])) : h('p', { class: 'mute' }, 'No visitors yet.'))];
+  },
   async admins() {
-    const [list, rr] = await Promise.all([api('GET', 'admins'), api('GET', 'roles')]);
-    const BUILT = [['viewer', 'Viewer (view everything, change nothing)'], ['operator', 'Operator (day-to-day changes)'], ['admin', 'Admin (everything)']];
-    const roleSelect = (id, value) => { const el = h('select', { id }, [...BUILT.map(([k, v]) => h('option', { value: k }, v)), ...rr.roles.map(r => h('option', { value: r.id }, r.name + ' (custom)'))]); if (value) el.value = value; return el; };
-    const u = h('input', { id: 'ad-user', placeholder: 'Username' }), p = h('input', { id: 'ad-pass', type: 'password', placeholder: 'Password (12+ chars)', autocomplete: 'new-password' }), r = roleSelect('ad-role');
+    const [list, rr, ty] = await Promise.all([api('GET', 'admins'), api('GET', 'roles'), api('GET', 'admins/types')]);
+    // every user type an account can have: the supplier's (on the supplier's own account), the fixed ones, and this account's own
+    const GROUPS = [['platform', 'Platform (supplier)'], ['fixed', 'Standard user types'], ['custom', 'Your own user types']];
+    const roleSelect = (id, value) => { const el = h('select', { id }, GROUPS.filter(([k]) => ty.types.some(t => t.kind === k)).map(([k, name]) => h('optgroup', { label: name }, ty.types.filter(t => t.kind === k).map(t => h('option', { value: t.id, title: t.about }, t.name)))));
+      if (value) { if (!ty.types.some(t => t.id === value)) el.append(h('option', { value }, value)); el.value = value; } return el; };
+    const needsPerson = id => (ty.types.find(t => t.id === id) || {}).needsPerson;
+    const hostSelect = id => h('select', { id }, [h('option', { value: '' }, ty.hosts.length ? 'Which host is this account for?' : 'Nobody may host visitors yet (People)'), ...ty.hosts.map(x => h('option', { value: x.id }, `${x.name} · host ID ${x.hostPin}`))]);
+    const u = h('input', { id: 'ad-user', placeholder: 'Username' }), p = h('input', { id: 'ad-pass', type: 'password', placeholder: 'Password (12+ chars)', autocomplete: 'new-password' }), r = roleSelect('ad-role', 'operator');
+    const rp = hostSelect('ad-person'), about = h('p', { id: 'ad-about', class: 'mute', style: 'margin:6px 0 0' });
+    const pickType = () => { rp.style.display = needsPerson(r.value) ? '' : 'none'; about.textContent = (ty.types.find(t => t.id === r.value) || {}).about || ''; }; r.onchange = pickType; pickType();
     const box = h('div', { id: 'ro-form' }), W = rr.rightWords;
     const sum = ro => Object.entries(rr.areas).filter(([k]) => ro.access[k]).map(([k, v]) => v + (ro.access[k] === rr.rightsFor[k] ? '' : ' (' + [...ro.access[k]].map(c => W[c].toLowerCase()).join(', ') + ')')).join('; ');
     const form = ro => {
@@ -797,17 +824,23 @@ const views = {
           catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save user type'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
       nm.focus();
     };
-    return [h('div', { class: 'card' }, h('h3', {}, 'Accounts'), h('div', { class: 'row' }, u, p, r,
-        h('button', { class: 'primary', id: 'ad-add', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value }); render(); } catch (e) { warn(e); } } }, 'Add account')),
-      table(['Username', 'Role', '2FA', ''], list.map(a => { const pick = roleSelect('ad-role-' + a.username, a.roleId || a.role);
-        pick.onchange = async () => { try { await api('POST', `admins/${encodeURIComponent(a.username)}/role`, { role: pick.value }); render(); } catch (e) { warn(e); render(); } };
-        return [a.username, pick, a.totpEnabled ? 'on' : 'off',
-          h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove')]; }))),
+    return [h('div', { class: 'card', id: 'ad-card' }, h('h3', {}, 'User accounts'), readOnly ? '' : h('div', { class: 'row' }, u, p, r, rp,
+        h('button', { class: 'primary', id: 'ad-add', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value, personId: needsPerson(r.value) ? rp.value : undefined }); render(); } catch (e) { warn(e); } } }, 'Add account')), readOnly ? '' : about,
+      table(['Username', 'User type', '2FA', ''], list.map(a => {
+        // the account owner is fixed here; a host account says whose it is
+        if (a.owner || readOnly) return [a.username, h('span', {}, a.typeLabel + (a.personName ? ` (${a.personName})` : ''), a.owner ? h('span', { class: 'pill ok', style: 'margin-left:8px', title: 'Other admins cannot remove or change this account' }, 'owner') : ''), a.totpEnabled ? 'on' : 'off', ''];
+        const pick = roleSelect('ad-role-' + a.username, a.type);
+        pick.onchange = async () => {
+          let personId; if (needsPerson(pick.value)) { const names = ty.hosts.map((x, i) => `${i + 1}. ${x.name} (host ID ${x.hostPin})`).join('\n'), n = Number(prompt(`Which host is the account ${a.username} for? Type the number.\n\n${names || 'Nobody may host visitors yet.'}`)); personId = (ty.hosts[n - 1] || {}).id; if (!personId) return render(); }
+          try { await api('POST', `admins/${encodeURIComponent(a.username)}/role`, { role: pick.value, personId }); render(); } catch (e) { warn(e); render(); } };
+        return [a.username, h('span', {}, pick, a.personName ? h('span', { class: 'mute', style: 'margin-left:8px' }, a.personName) : ''), a.totpEnabled ? 'on' : 'off',
+          h('span', { class: 'acts' }, ty.iAmOwner && a.type === 'admin' ? h('button', { class: 'ad-owner', title: 'Hand the account to this system admin. You stay on as a system admin.', onclick: async () => { if (!confirm(`Make ${a.username} the account owner? You stay on as a system admin, and only ${a.username} can hand it back.`)) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/owner`); await signInAgain(); } catch (e) { warn(e); } } }, 'Make account owner') : '',
+            h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove'))]; }))),
       h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'User types and their rights'),
-        h('p', { class: 'mute' }, 'A user type sets what its accounts may view, add, edit and delete on each screen, for example a receptionist who only works with visitors. A change applies at once to everyone who has it. Viewer, Operator and Admin are built in and cannot be changed.'),
+        h('p', { class: 'mute' }, 'A user type sets what its accounts may view, add, edit and delete on each screen, for example a receptionist who only works with visitors. A change applies at once to everyone who has it. The standard user types (System admin, System operator, Receptionist, System user, System support, Host) are built in and cannot be changed; make your own here when none of them fits.'),
         rr.roles.length ? table(['User type', 'Rights', 'Special rights', 'Limited to', 'Used by', ''], rr.roles.map(ro => [ro.name, h('span', { style: 'white-space:normal' }, sum(ro)), h('span', { style: 'white-space:normal' }, (ro.extras || []).map(x => rr.extras[x]).join('; ') || 'none'), h('span', { style: 'white-space:normal' }, [...(ro.sites || []).map(x => 'site ' + x), ...(ro.areas || []).map(x => 'area ' + x)].join(', ') || 'everything'), String(list.filter(a => a.roleId === ro.id).length),
-          h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No user types of your own yet.'),
-        licensed('roles') ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New user type')) : h('p', { class: 'mute' }, 'Your licence does not include user types of your own.'), box)];
+          readOnly ? '' : h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No user types of your own yet.'),
+        readOnly ? '' : licensed('roles') ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New user type')) : h('p', { class: 'mute' }, 'Your licence does not include user types of your own.'), box)];
   },
   async account() {
     const me = await api('GET', 'me');
@@ -815,7 +848,7 @@ const views = {
     const newp = h('input', { type: 'password', placeholder: 'New password', autocomplete: 'new-password' });
     const out = h('div', { class: 'mute' });
     const code = h('input', { placeholder: '6-digit code', inputmode: 'numeric' });
-    return [h('div', { class: 'card' }, h('p', {}, `Signed in as ${me.username} (${me.role}) on tenant ${me.tenant}`)),
+    return [h('div', { class: 'card' }, h('p', { id: 'ac-who' }, `Signed in as ${me.username} (${me.typeLabel || me.role}) on the account ${me.tenant}`), me.readOnly ? h('p', { class: 'mute' }, 'This user type can see everything, settings included, and cannot change anything.') : ''),
       h('div', { class: 'card' }, h('h3', {}, 'Change password'), h('div', { class: 'row' }, oldp, newp,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'me/password', { oldPassword: oldp.value, newPassword: newp.value }); alert('Password changed. Please sign in again.'); signOut(); } catch (e) { warn(e); } } }, 'Change'))),
       h('div', { class: 'card' }, h('h3', {}, 'Two-factor authentication'), h('p', { class: 'mute' }, 'Already on? Type a current code first, then press Set up or replace.'),
@@ -961,7 +994,7 @@ const views = {
                 h('p', { class: 'mute' }, pv.value === 'claude' ? 'In Claude: add a custom connector (or an MCP server in Claude Code or Claude Desktop), give it the server address above, and set the request header to "Authorization: Bearer" followed by the key. In Claude Code: claude mcp add --transport http access-register ' + url + ' --header "Authorization: Bearer <key>"' : 'In your assistant, add an MCP server over HTTP with the address above and send the key in an Authorization: Bearer header (or an x-api-key header).'),
                 h('button', { onclick: () => render() }, 'Done, I have copied it')));
             } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Create key')), shown,
-          h('p', { class: 'mute' }, 'Give each assistant its own key and its own user type (Admins screen), so it sees no more than it needs. The assistant must be able to reach this server over HTTPS. Every question it asks is on the Audit screen.')] : ''));
+          h('p', { class: 'mute' }, 'Give each assistant its own key and its own user type (Users screen), so it sees no more than it needs. The assistant must be able to reach this server over HTTPS. Every question it asks is on the Audit screen.')] : ''));
     } }
     if (admin && licensed('branding')) { const br = await api('GET', 'branding').catch(() => null); if (br) {
       const nm = h('input', { id: 'br-name', value: br.name, placeholder: 'Your company name', style: 'min-width:260px', maxlength: '80' });
@@ -1098,11 +1131,15 @@ const views = {
       h('p', { class: 'mute' }, 'People, terminals, events, access groups, the dashboard and on-screen and CSV reports are in every level. Tick the extra modules each level includes. A change applies to every client on that level at once. Global Flexible has no fixed content: its modules are ticked per client.'),
       h('div', { style: 'max-width:760px' }, table(['Module', ...Object.keys(d.levels).map(k => LN[k])], Object.entries(F).map(([f, name]) => [name, ...Object.keys(d.levels).map(k => { const el = h('input', { type: 'checkbox', id: `lv-${k}-${f}` }); el.checked = d.levels[k].includes(f); (grid[k] = grid[k] || {})[f] = el; return el; })]))),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'lv-save', onclick: async () => { try { await api('POST', 'platform/levels', Object.fromEntries(Object.entries(grid).map(([k, r]) => [k, Object.entries(r).filter(([, el]) => el.checked).map(([f]) => f)]))); await render(); $('pl-flash').textContent = 'Level table saved.'; } catch (e) { lvMsg.textContent = 'Not saved: ' + e.message; lvMsg.className = 'bad'; } } }, 'Save level table'), lvMsg));
-    return [h('div', { class: 'card', id: 'pl-card' }, h('h3', {}, 'Clients and licences'), flash,
+    const mayEdit = d.myPlatformType !== 'tech', mayLevels = d.myPlatformType === 'owner';
+    if (!mayLevels) { for (const r of Object.values(grid)) for (const el of Object.values(r)) el.disabled = true; $$hide(levelCard.querySelector('#lv-save')); }
+    const techCard = h('div', { class: 'card', id: 'pl-tech' }, h('h3', {}, 'Client status'), h('p', { class: 'mute' }, 'For support: how each client is set up and when their terminals last reported. Nothing personal is shown here.'),
+      d.tenants.length ? table(['Client', 'Account owner', 'User accounts', 'Mail server', 'AI connection', 'Last event from a terminal'], d.tenants.map(t => [t.tenant, t.tech.owner || '', String(t.tech.accounts), t.tech.mailServer ? 'set up' : 'not set up', t.tech.aiSwitchedOn ? 'switched on' : 'off', t.tech.lastEventAt ? fmt(t.tech.lastEventAt) : 'none yet'])) : h('p', { class: 'mute' }, 'No clients yet.'));
+    return [h('div', { class: 'card', id: 'pl-card' }, h('h3', {}, 'Clients and licences'), flash, d.myPlatformType === 'owner' ? '' : h('p', { class: 'mute', id: 'pl-mine' }, d.myPlatformType === 'tech' ? 'You are signed in as a platform technician: you can see everything here and change nothing.' : 'You are signed in as a platform administrator: you manage clients and licences. The level table belongs to the platform owner.'),
       d.tenants.length ? h('div', { style: 'overflow-x:auto' }, table(['Client', 'Level', 'Active people', 'Terminals', 'Billed', 'Valid to', 'Status', 'AI', ''], d.tenants.map(t => [h('strong', {}, t.tenant), t.levelName, used(t.people, t.maxPeople), used(t.devices, t.maxDevices), t.term || '', t.validTo || (t.licence ? 'no end date' : ''),
         h('span', { class: 'pill ' + (t.status === 'active' ? 'ok' : t.status === 'unlicensed' || t.status === 'expiring' ? 'mute' : 'bad') }, STATUS[t.status] || t.status), t.licence && t.licence.ai ? (t.ai ? 'allowed' : 'ticked, but not in the level') : 'no',
-        h('span', { class: 'acts' }, h('button', { onclick: () => form(t, false) }, t.licence ? 'Edit' : 'Set licence'), t.licence ? h('button', { title: 'Move the end date on by one ' + (t.term === 'annual' ? 'year' : 'month'), onclick: async () => { if (!confirm(`Renew ${t.tenant} for one more ${t.term === 'annual' ? 'year' : 'month'}?`)) return; try { const r = await api('POST', `platform/tenants/${encodeURIComponent(t.tenant)}/renew`, {}); await render(); $('pl-flash').textContent = `${t.tenant} renewed to ${r.validTo}.`; } catch (e) { warn(e); } } }, 'Renew') : '')]))) : h('p', { class: 'mute' }, 'No clients yet.'),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'pl-new', onclick: () => form(null, true) }, 'New client')), box), levelCard];
+        !mayEdit ? '' : h('span', { class: 'acts' }, h('button', { onclick: () => form(t, false) }, t.licence ? 'Edit' : 'Set licence'), t.licence ? h('button', { title: 'Move the end date on by one ' + (t.term === 'annual' ? 'year' : 'month'), onclick: async () => { if (!confirm(`Renew ${t.tenant} for one more ${t.term === 'annual' ? 'year' : 'month'}?`)) return; try { const r = await api('POST', `platform/tenants/${encodeURIComponent(t.tenant)}/renew`, {}); await render(); $('pl-flash').textContent = `${t.tenant} renewed to ${r.validTo}.`; } catch (e) { warn(e); } } }, 'Renew') : '')]))) : h('p', { class: 'mute' }, 'No clients yet.'),
+      mayEdit ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'pl-new', onclick: () => form(null, true) }, 'New client')) : '', box), techCard, levelCard];
   },
   async audit() {
     const PAGE = 100, q = () => { const p = new URLSearchParams(); for (const k of ['actor', 'action', 'q']) if (auF[k]) p.set(k, auF[k]); for (const k of ['from', 'to']) if (auF[k]) p.set(k, new Date(auF[k]).toISOString()); return p; };
@@ -1133,9 +1170,9 @@ const views = {
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
-  const allowed = k => k === 'platform' ? superAdmin : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'myVisitors' ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
-  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k[0].toUpperCase() + k.slice(1))));
+  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1))));
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
   if (shown !== tab) $('view').replaceChildren(h('p', { class: 'mute', id: 'loading' }, 'Loading…')); // a different screen: say so at once, so a click is seen to have worked
@@ -1148,7 +1185,7 @@ async function render() {
 function showLicence() { const el = $('licmsg'); const t = licence && licence.message; el.hidden = !t; el.textContent = t || ''; el.className = 'card ' + (licence && (licence.readOnly || licence.status === 'grace') ? 'bad' : ''); }
 // The customer's own name and logo in the page header.
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
-function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -1173,7 +1210,7 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+    try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
     applyBrand(await api('GET', 'branding').catch(() => null));
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);

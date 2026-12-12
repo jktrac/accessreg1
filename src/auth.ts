@@ -4,6 +4,7 @@ import { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { listRoles, NO_ACCESS, type Access } from './roles.ts';
 import type { RoleScope } from './scope.ts';
+import { TENANT_TYPES, PLATFORM_TYPES, fixedType } from './usertypes.ts';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -13,9 +14,16 @@ export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
+  /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
+  type?: string; /** A host account: the person on file it belongs to. */ personId?: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
-export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope }
+export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
+  /** The fixed user type, when the account has one beyond a plain rank. */ type?: string;
+  /** The account owner of this tenant. */ owner?: boolean;
+  /** May look at everything an admin can, and change nothing (platform technician). */ readOnly?: boolean;
+  /** Supplier-side standing, for accounts in the platform tenant. */ platform?: 'owner' | 'admin' | 'tech';
+  /** A host account: the one person whose visitors it may see and book. */ hostPersonId?: string }
 
 export interface AuthPolicy {
   minLength: number; maxFailures: number; lockoutMs: number; sessionMs: number; requireTotpForAdmins: boolean;
@@ -67,21 +75,55 @@ export class AuthService {
 
   private async hashPw(pw: string, salt: Buffer) { return (await scryptAsync(pw, salt, 64)).toString('hex'); }
 
-  /** A role given by name (viewer, operator, admin) or by the id of a custom role. */
-  private resolveRole(tenant: string, role: string): { role: Role; roleId?: string; label: string } {
-    if (RANK[role as Role]) return { role: role as Role, label: role };
+  /** Set where licensing is on: which tenant is the supplier's own. Platform user types exist only there. */
+  isPlatform: (tenant: string) => boolean = () => false;
+
+  /** A user type given by name (a fixed type) or by the id of one the client made. */
+  private resolveRole(tenant: string, role: string, personId?: unknown): { role: Role; roleId?: string; type?: string; personId?: string; label: string } {
+    const fixed = fixedType(role);
+    if (fixed) {
+      if (role === 'owner') throw new HttpError(400, 'an account has one owner: use "Make account owner" to hand it to another system admin');
+      if (fixed.platform && !this.isPlatform(tenant)) throw new HttpError(400, 'platform user types exist only on the supplier\'s own account');
+      const plain = role === 'admin' || role === 'operator' || role === 'viewer';
+      if (!fixed.host) return { role: fixed.rank, type: plain ? undefined : role, label: fixed.label };
+      // a host account belongs to one person on file who has the right to host
+      const p = typeof personId === 'string' && personId ? this.store.getPerson(tenant, personId) : undefined;
+      if (!p) throw new HttpError(400, 'choose the person this host account belongs to');
+      if (!p.canHost || p.kind === 'visitor') throw new HttpError(400, `${p.firstName} ${p.lastName} may not host visitors. Tick "May host visitors" on their record under People first.`);
+      return { role: fixed.rank, type: role, personId: p.id, label: `${fixed.label} (${p.firstName} ${p.lastName})` };
+    }
     const custom = listRoles(this.store, tenant).find(r => r.id === role);
-    if (!custom) throw new HttpError(400, 'invalid role');
+    if (!custom) throw new HttpError(400, 'unknown user type');
     return { role: custom.base, roleId: custom.id, label: custom.name };
   }
+  /** Who may hand out or take away a type. Platform types are the platform owner's alone. */
+  private mayAssign(by: Principal | undefined, type: string | undefined) {
+    if (by && PLATFORM_TYPES[type ?? ''] && by.platform !== 'owner') throw new HttpError(403, 'only a platform owner manages platform user accounts');
+  }
+  /** The account owner: the account marked so, or, where none is marked yet, the first system admin that was created. */
+  ownerOf(tenant: string): string | undefined {
+    if (this.isPlatform(tenant)) return undefined;                     // the supplier's account has platform owners instead
+    const all = this.store.listAdmins(tenant) as AdminRecord[];
+    return (all.find(a => a.type === 'owner') ?? all.filter(a => a.role === 'admin' && !a.roleId && !a.type).sort((a, b) => a.createdAt < b.createdAt ? -1 : 1)[0])?.username;
+  }
+  private platformOwners(tenant: string) { return (this.store.listAdmins(tenant) as AdminRecord[]).filter(a => a.role === 'admin' && !a.roleId && (!a.type || a.type === 'platform-owner')); }
+  /** Refuse a change to an account that the person asking has no say over. */
+  private guard(by: Principal, rec: AdminRecord, doing: string) {
+    if (this.ownerOf(by.tenant) === rec.username) throw new HttpError(403, `${rec.username} is the account owner: nobody else can ${doing} that account`);
+    this.mayAssign(by, rec.type);
+    if (this.isPlatform(by.tenant) && by.platform !== 'owner' && rec.role === 'admin' && !rec.roleId && !rec.type) throw new HttpError(403, 'only a platform owner manages platform user accounts');
+  }
 
-  async createAdmin(tenant: string, username: string, password: string, roleInput: string, actor = 'system') {
+  async createAdmin(tenant: string, username: string, password: string, roleInput: string, actor = 'system', opts: { by?: Principal; personId?: unknown; owner?: boolean } = {}) {
     if (!/^[A-Za-z0-9._@-]{3,64}$/.test(username)) throw new HttpError(400, 'username must be 3-64 chars: letters, digits . _ @ -');
-    const { role, roleId, label } = this.resolveRole(tenant, String(roleInput));
+    const { role, roleId, type, personId, label } = opts.owner ? { role: 'admin' as Role, roleId: undefined, type: 'owner', personId: undefined, label: TENANT_TYPES.owner.label } : this.resolveRole(tenant, String(roleInput), opts.personId);
+    this.mayAssign(opts.by, type);
+    if (opts.by && this.isPlatform(tenant) && opts.by.platform !== 'owner' && role === 'admin' && !roleId) throw new HttpError(403, 'only a platform owner manages platform user accounts');
+    if (personId && (this.store.listAdmins(tenant) as AdminRecord[]).some(a => a.personId === personId)) throw new HttpError(409, 'that person already has a host account');
     if (this.store.getAdmin(tenant, username)) throw new HttpError(409, 'username already exists');
     checkPasswordPolicy(password, username, this.policy);
     const salt = randomBytes(16);
-    const rec: AdminRecord = { username, role, roleId, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
+    const rec: AdminRecord = { username, role, roleId, type, personId, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
     this.store.putAdmin(tenant, username, rec);
     this.store.audit(tenant, actor, 'admin.create', { username, role: label });
   }
@@ -132,7 +174,22 @@ export class AuthService {
     return this.principal(s.tenant, rec);
   }
   private principal(tenant: string, rec: AdminRecord): Principal {
-    if (!rec.roleId) return { tenant, username: rec.username, role: rec.role };
+    const me = { tenant, username: rec.username }, fixed = rec.type ? fixedType(rec.type) : undefined;
+    if (fixed?.platform) {
+      // away from the supplier's own account a platform type means nothing more than its stored rank
+      if (!this.isPlatform(tenant)) return { ...me, role: rec.role, type: rec.type };
+      return fixed.platform === 'tech' ? { ...me, role: 'admin', type: rec.type, roleName: fixed.label, readOnly: true, platform: 'tech' } : { ...me, role: 'admin', type: rec.type, platform: fixed.platform };
+    }
+    if (fixed?.host) {
+      const p = rec.personId ? this.store.getPerson(tenant, rec.personId) : undefined, ok = !!p && !!p.canHost && p.status === 'active' && p.kind !== 'visitor';
+      // the person left, or lost the right to host: the account opens nothing
+      return { ...me, role: ok ? fixed.rank : 'viewer', type: rec.type, roleName: fixed.label, access: ok ? fixed.access : NO_ACCESS, extras: [], hostPersonId: ok ? p!.id : '-' };
+    }
+    if (fixed?.access) return { ...me, role: fixed.rank, type: rec.type, roleName: fixed.label, access: fixed.access, extras: [] };
+    if (!rec.roleId) {
+      if (rec.role === 'admin' && this.isPlatform(tenant)) return { ...me, role: 'admin', platform: 'owner' };   // the supplier's admins from before platform types existed
+      return { ...me, role: rec.role, type: rec.type, owner: rec.role === 'admin' && this.ownerOf(tenant) === rec.username ? true : undefined };
+    }
     const custom = listRoles(this.store, tenant).find(r => r.id === rec.roleId);
     // a role that has gone missing gives no screens at all, never more than was intended
     return custom ? { tenant, username: rec.username, role: custom.base, roleName: custom.name, access: custom.access, extras: custom.extras ?? [], scope: { sites: custom.sites ?? [], areas: custom.areas ?? [] } } : { tenant, username: rec.username, role: 'viewer', roleName: 'removed role', access: NO_ACCESS };
@@ -142,7 +199,31 @@ export class AuthService {
 
   listAdmins(tenant: string) {
     const names = new Map(listRoles(this.store, tenant).map(r => [r.id, r.name]));
-    return (this.store.listAdmins(tenant) as AdminRecord[]).map(a => ({ username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt }));
+    const owner = this.ownerOf(tenant), person = (id?: string) => { const p = id ? this.store.getPerson(tenant, id) : undefined; return p ? `${p.firstName} ${p.lastName}`.trim() : id ? 'person removed' : undefined; };
+    return (this.store.listAdmins(tenant) as AdminRecord[]).map(a => {
+      const isOwner = a.username === owner, plat = this.isPlatform(tenant) && a.role === 'admin' && !a.roleId && !a.type;
+      // `type` is what to select for this account in a list of user types; `typeLabel` is what to call it
+      const type = a.roleId ?? (isOwner ? 'owner' : plat ? 'platform-owner' : a.type ?? a.role);
+      return { username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, type, typeLabel: a.roleId ? names.get(a.roleId) ?? 'removed user type' : fixedType(type)?.label ?? type,
+        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
+    });
+  }
+  /** The user types an account here can be given, for the person asking. */
+  types(p: Principal, opts: { hosts?: boolean } = {}) {
+    const fixed = Object.entries(TENANT_TYPES).filter(([id, t]) => id !== 'owner' && (!t.host || opts.hosts !== false)).map(([id, t]) => ({ id, name: t.label, about: t.about, kind: 'fixed', needsPerson: !!t.host }));
+    const plat = this.isPlatform(p.tenant) && p.platform === 'owner' ? Object.entries(PLATFORM_TYPES).map(([id, t]) => ({ id, name: t.label, about: t.about, kind: 'platform', needsPerson: false })) : [];
+    return [...plat, ...fixed, ...listRoles(this.store, p.tenant).map(r => ({ id: r.id, name: r.name, about: 'A user type made in this account.', kind: 'custom', needsPerson: false }))];
+  }
+  /** Hand the account to another system admin. Only the owner can, and they stay on as a system admin. */
+  transferOwner(p: Principal, username: string) {
+    if (!p.owner) throw new HttpError(403, 'only the account owner can hand the account to someone else');
+    const to = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined, from = this.store.getAdmin(p.tenant, p.username) as AdminRecord;
+    if (!to) throw new HttpError(404, 'account not found');
+    if (to.username === p.username) throw new HttpError(409, 'you are already the account owner');
+    if (to.role !== 'admin' || to.roleId || to.type) throw new HttpError(400, 'the new owner must be a system admin first');
+    to.type = 'owner'; delete from.type;                               // the mark decides from now on, not who was created first
+    this.store.putAdmin(p.tenant, to.username, to); this.store.putAdmin(p.tenant, from.username, from);
+    this.store.audit(p.tenant, p.username, 'admin.owner', { from: p.username, to: username });
   }
 
   async changePassword(p: Principal, oldPw: string, newPw: string) {
@@ -158,13 +239,18 @@ export class AuthService {
   }
 
   /** Give an existing account another role. Takes effect on its next request; nobody can change their own role or remove the last full admin. */
-  setRole(p: Principal, username: string, roleInput: string) {
+  setRole(p: Principal, username: string, roleInput: string, personIdInput?: unknown) {
     if (username === p.username) throw new HttpError(409, 'you cannot change your own role');
     const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined;
     if (!rec) throw new HttpError(404, 'admin not found');
-    const { role, roleId, label } = this.resolveRole(p.tenant, String(roleInput));
+    this.guard(p, rec, 'change');
+    const { role, roleId, type, personId, label } = this.resolveRole(p.tenant, String(roleInput), personIdInput);
+    this.mayAssign(p, type);
+    if (this.isPlatform(p.tenant) && p.platform !== 'owner' && role === 'admin' && !roleId) throw new HttpError(403, 'only a platform owner manages platform user accounts');
+    if (personId && (this.store.listAdmins(p.tenant) as AdminRecord[]).some(a => a.personId === personId && a.username !== username)) throw new HttpError(409, 'that person already has a host account');
     if (rec.role === 'admin' && role !== 'admin' && !(this.store.listAdmins(p.tenant) as AdminRecord[]).some(a => a.role === 'admin' && a.username !== username)) throw new HttpError(409, 'this is the last full admin');
-    rec.role = role; rec.roleId = roleId;
+    if (this.isPlatform(p.tenant) && (type !== 'platform-owner' && !(role === 'admin' && !roleId && !type)) && !this.platformOwners(p.tenant).some(a => a.username !== username)) throw new HttpError(409, 'this is the last platform owner');
+    rec.role = role; rec.roleId = roleId; rec.type = type; rec.personId = personId;
     this.store.putAdmin(p.tenant, username, rec);
     this.store.audit(p.tenant, p.username, 'admin.role', { username, role: label });
   }
@@ -173,6 +259,8 @@ export class AuthService {
     if (username === p.username) throw new HttpError(409, 'you cannot delete your own account');
     const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined;
     if (!rec) throw new HttpError(404, 'admin not found');
+    this.guard(p, rec, 'delete');
+    if (this.isPlatform(p.tenant) && this.platformOwners(p.tenant).every(a => a.username === username)) throw new HttpError(409, 'this is the last platform owner');
     this.store.db.prepare('delete from admin where tenant=? and username=?').run(p.tenant, username);
     this.store.dropSessionsOf(p.tenant, username);
     this.store.audit(p.tenant, p.username, 'admin.delete', { username });

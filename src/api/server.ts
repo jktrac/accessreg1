@@ -21,6 +21,7 @@ import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING }
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
+import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
@@ -120,6 +121,7 @@ const VERSION: string = (() => { try { return String(JSON.parse(readFileSync(new
 const BRAND_FILES = new Map([['/brand/logo.png', '/brand/logo.png'], ['/brand/mark.png', '/brand/mark.png'], ['/favicon.png', '/brand/favicon.png'], ['/favicon.ico', '/brand/favicon.png']]);
 export function createApi(svc: AccessService, opts: ApiOptions): Server {
   const limitLogin = makeLoginLimiter(opts.loginsPerMinute ?? 10), limitOpen = makeLoginLimiter(30);
+  if (opts.auth && opts.licence?.enabled) { const l = opts.licence; opts.auth.isPlatform = t => l.isPlatform(t); }   // platform user types exist only on the supplier's own account
   const page = () => readFileSync(opts.uiPath ?? new URL('../../ui/index.html', import.meta.url), 'utf8');
 
   return createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -188,6 +190,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const need = (role: Role) => { if (!roleAtLeast(me.role, role)) throw new HttpError(403, 'forbidden'); };
       need('viewer');
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
+      // a platform technician looks at everything and changes nothing
+      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
+      // a host account: its own visitors and nothing else
+      const hostOnly = me.hostPersonId;
+      if (hostOnly) {
+        const ok = a === 'me' || a === 'logout' || (a === 'branding' && m === 'GET') || (a === 'settings' && b === 'visitor-group' && m === 'GET')
+          || (a === 'visits' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'hosts' && m === 'GET') || (b && c === 'cancel' && m === 'POST')));
+        if (!ok) throw new HttpError(403, 'A host account can only see and book its own visitors.');
+        if (a === 'visits' && b && b !== 'hosts' && (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b)?.hostPersonId !== hostOnly) throw new HttpError(404, 'visit not found');
+        if (a === 'visits' && !b && m === 'POST') { body.hostPersonId = hostOnly; delete body.hostPin; }   // always for themselves, whatever was sent
+      }
       if (me.access) enforceAccess(me.access, me.roleName ?? 'custom', m ?? 'GET', a, b, c); // a custom role: its screens narrow what the base role allows
       // A role limited to some sites or areas: anything naming a terminal or person outside them is "not found", wherever the name appears.
       const scope = isScoped(me.scope) ? new Scope(svc.store, tenant, me.scope) : undefined;
@@ -202,6 +215,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
       // The licence: an expired or suspended client can look but not change; a module outside its level is refused by name.
       const lic = opts.licence?.enabled ? opts.licence : undefined, superAdmin = !!lic && lic.isPlatform(tenant) && me.role === 'admin' && !me.access;
+      // supplier-side standing: a static token for the platform tenant counts as an owner, as it always has
+      const platform = superAdmin ? me.platform ?? 'owner' : undefined;
       if (lic) {
         if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '')) lic.requireWritable(tenant);
         const q = url.searchParams, feature =
@@ -217,31 +232,39 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
 
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
       const may = (right: string) => me.access ? !!me.extras?.includes(right) : me.role === 'admin';
-      const mustMay = (right: string) => { if (!may(right)) throw new HttpError(403, `Your role${me.roleName ? ` (${me.roleName})` : ''} may not do this: ${EXTRAS[right].toLowerCase()}. An admin can give a role that right under Admins.`); };
+      const mustMay = (right: string) => { if (!may(right)) throw new HttpError(403, `Your role${me.roleName ? ` (${me.roleName})` : ''} may not do this: ${EXTRAS[right].toLowerCase()}. An admin can give a role that right under Users.`); };
 
+      /** Changing a terminal's settings or clock: a full admin, or System support, whose job is the equipment. Removing a terminal stays with admins. */
+      const equipment = () => { if (me.type !== 'support') need('admin'); };
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, platform, type: me.type, typeLabel: platform ? PLATFORM_TYPES['platform-' + platform].label : me.owner ? TENANT_TYPES.owner.label : me.roleName ?? TENANT_TYPES[me.role]?.label ?? me.role, owner: me.owner, readOnly: me.readOnly, host: hostOnly ? { personId: hostOnly } : undefined, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
       if (a === 'admins' && opts.auth) {
         need('admin');
         if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
-        if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor); return send(201, { ok: true }); }
-        if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role); return send(200, { ok: true }); }
+        if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
+        if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId }); return send(201, { ok: true }); }
+        if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role, body.personId); return send(200, { ok: true }); }
+        if (b && c === 'owner' && m === 'POST') { opts.auth.transferOwner(me, b); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
       }
       if (a === 'platform' && lic) {
         // The supplier's own screens: every client, what they have bought, and what each level contains.
-        if (!superAdmin) throw new HttpError(403, 'forbidden');
-        if (b === 'tenants' && !c && m === 'GET') return send(200, { tenants: lic.overview(), levels: lic.levels(), levelNames: LEVELS, features: FEATURES });
+        if (!platform) throw new HttpError(403, 'forbidden');
+        // owner: everything. Administrator: clients and licences, not the level table. Technician: looks only (refused above for any change).
+        if (m !== 'GET' && b === 'levels' && platform !== 'owner') throw new HttpError(403, 'only a platform owner changes what each level contains');
+        if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
+          // with each client, what a technician needs to see to help: nothing personal
+          tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time } })) });
         if (b === 'tenants' && !c && m === 'POST') {                  // a new client: its name, its first admin, its licence
           const name = String(body.tenant ?? '').trim().toLowerCase();
           if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(name)) throw new HttpError(400, 'the client name must be 2 to 31 characters: small letters, digits and hyphens');
           if (svc.store.allTenants().includes(name)) throw new HttpError(409, 'a client with that name already exists');
           if (!opts.auth) throw new HttpError(404, 'not found');
           const first = lic.set(name, body.licence ?? {}, actor);       // validate the licence before the account exists, so a refused licence leaves nothing behind
-          try { await opts.auth.createAdmin(name, String(body.username ?? ''), String(body.password ?? ''), 'admin', `${actor} (supplier)`); }
+          try { await opts.auth.createAdmin(name, String(body.username ?? ''), String(body.password ?? ''), 'admin', `${actor} (supplier)`, { owner: true }); }   // the client's first account owns it
           catch (e) { svc.store.deleteSetting(name, 'licence'); throw e; }
           return send(201, { tenant: name, licence: first });
         }
@@ -289,7 +312,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const { options: _o, ...dev } = svc.addDevice(tenant, known, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }
-      if (a === 'devices' && b && c === 'clock' && m === 'POST') { need('admin'); return send(200, await svc.setDeviceClock(tenant, b, body.timeZone, actor)); }
+      if (a === 'devices' && b && c === 'clock' && m === 'POST') { equipment(); return send(200, await svc.setDeviceClock(tenant, b, body.timeZone, actor)); }
       if (a === 'devices' && b && c === 'scans' && m === 'GET') {
         need('operator');
         const after = url.searchParams.get('after');
@@ -486,8 +509,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (opts.visits) {
         const vs = opts.visits;
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
-        if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined).filter(v => !scope || scope.hasPerson(v.hostPersonId)));
-        if (a === 'visits' && b === 'hosts' && !c && m === 'GET') return send(200, vs.hosts(tenant).filter(x => !scope || scope.hasPerson(x.id)));   // who may be chosen as a host
+        if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined).filter(v => hostOnly ? v.hostPersonId === hostOnly : !scope || scope.hasPerson(v.hostPersonId)));
+        if (a === 'visits' && b === 'hosts' && !c && m === 'GET') return send(200, vs.hosts(tenant).filter(x => hostOnly ? x.id === hostOnly : !scope || scope.hasPerson(x.id)));   // who may be chosen as a host
         if (a === 'visits' && !b && m === 'POST') { const r = wrap(() => vs.invite(tenant, body, actor)); return send(201, r); }
         if (a === 'visits' && b === 'verify' && m === 'POST') {
           const r = vs.verifyPass(String(body.token ?? ''));
@@ -528,7 +551,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'groups' && !b && m === 'GET') return send(200, scope ? svc.store.listGroups(tenant).filter(g => scope.touches(g)).map(g => ({ ...g, assignable: scope.assignable(g) })) : svc.store.listGroups(tenant));
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
-      if (a === 'devices' && b && !c && m === 'PATCH') { need('admin'); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
+      if (a === 'devices' && b && !c && m === 'PATCH') { equipment(); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
       if (a === 'devices' && b && !c && m === 'DELETE') { need('admin'); return send(200, await svc.deleteDevice(tenant, b, { removePeople: url.searchParams.get('removePeople') === '1' }, actor)); }
       if (a === 'sync' && b === 'run' && m === 'POST') return send(200, { ...(await svc.engine.runOnce(Date.now(), tenant)), pending: svc.store.pending(tenant) });
       if (a === 'sync' && b === 'status' && m === 'GET') return send(200, (() => {

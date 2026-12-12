@@ -205,7 +205,7 @@ Access screen > "Areas: anti-passback and occupancy limit" (admins change, other
   - *Anti-passback violations*: time, name, employee number, department, area, reader, double entry or double exit, and the previous swipe. Filters: period, person, reader, area, type, department, company, branch.
   - *Anti-passback violations by person*: how many, split into double entries and double exits, and the latest.
   - *Anti-passback status*: everyone the rule currently places inside or outside an area.
-- **Who may do what.** Leaving people out of the rule and changing the status are two special rights on user types (Admins screen). Full admins have both; nobody else does until a user type gives it to them.
+- **Who may do what.** Leaving people out of the rule and changing the status are two special rights on user types (Users screen). Full admins have both; nobody else does until a user type gives it to them.
 - **Bulk status.** People screen > "Anti-passback: set status in bulk" (shown to those with the status right). Choose the area, who (everyone, or only those shown as inside, outside or unknown), optionally a department and a person type, and the status to set. It first says how many people it will change and asks for confirmation. Only active people are changed; anyone already in that state is left alone. One audit entry records the change.
 - Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), a scheduled automatic reset, automatic suspension after a breach, the "left out" tick in the CSV import.
 
@@ -237,6 +237,35 @@ Admins > "User types and their rights". Besides the three built-in types (viewer
 - Hidden screens do not hide names: every signed-in account can read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a type without People, and for a type that has nothing but View rights.
 - Buttons follow the rights: without Add there is no add row or invite form, without Edit no Suspend, photo, Check in, Open door or Sync now, without Delete no Delete. With View only, a person's details open read-only. Admin-only forms (add a terminal, visitor group) show for admins only. A few less-used buttons inside forms may still show and give the message above when pressed.
 - User types saved by earlier versions (hidden / view only / full) carry over: "full" became every right that screen has.
+
+### The standard user types
+Every account has these fixed user types, beside the ones a client makes for itself. The screen is called **Users**.
+
+| User type | What it may do |
+|---|---|
+| Tenant (account owner) | Everything in the account. One per account: the first account created (or the one the supplier created the client with). Other admins cannot remove or change it. The owner can hand the account to another system admin ("Make account owner") and stays on as a system admin. |
+| System admin | Everything in the account, except removing or changing the account owner. |
+| System operator | People, terminals, access, visitors, reports. No settings, no user accounts. |
+| Receptionist | Books visitors, checks them in and out, looks people up, sees the dashboard. Nothing else. |
+| System user | Sees every screen, runs and downloads reports (PDF, Excel, CSV). Changes nothing. Not the people details report, and no scheduled emails. |
+| System support | Terminals (settings and clock included), sync, events, access groups to look at. No people records, visitors or reports. Cannot remove a terminal. |
+| Host | A sign-in for a person who may host visitors (People > "May host visitors"). Sees and books only their own visitors, always with themselves as host; can cancel one that has not started. Cannot check anyone in or out, and sees nothing else. If the person loses the host right or is suspended, the account opens nothing. One host account per person. |
+
+A client's own user types (below) work beside these and cannot take their names.
+
+### Platform user types (the supplier's own account)
+With licensing on, accounts in the platform tenant can be platform staff. Only a platform owner creates, changes or removes these accounts.
+
+| User type | What it may do |
+|---|---|
+| Platform owner | Everything: clients, licences, the level table, platform user accounts. The supplier's admins from before these types existed are platform owners. |
+| Platform administrator | Creates clients, sets and renews licences. Not the level table. Manages ordinary accounts on the supplier's side, not platform ones. |
+| Platform technician | Sees everything on the platform side, settings included: the client list and licences, the level table, user accounts, the audit trail, and the supplier account's own screens. Changes nothing (their own password and 2FA excepted). |
+
+- "Clients & licences" has a **Client status** table for support: each client's account owner, number of user accounts, whether a mail server is set up, whether the AI connection is on, and when a terminal last reported. Nothing personal from a client is shown.
+- Platform staff cannot open a client's account or see a client's people. That would be a separate, audited support-access feature; it is not built.
+- A technician is stored as a view-only account, so anything that goes by the stored rank (approving an AI sign-in, for one) refuses them too.
+- Not built: resetting another user's password, more than one owner per client account, platform staff acting inside a client's account.
 
 ### Limiting a role to sites or areas
 
