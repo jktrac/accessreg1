@@ -107,3 +107,81 @@ test('area rules: email alerts, dashboard figures and the API', async t => {
   assert.deepEqual((await call('GET', 'reports/transactions?type=antipassback')).json.rows.map((r: any) => [r.person, r.device, r.event]), [['Ann Test', 'Side In', 'antipassback']]);
   void swipe; void settle; void clock;
 });
+
+test('anti-passback: some people and some readers are left out; an admin can correct a person\'s status', () => {
+  const { svc, store, areas, person, swipe, settle, breaches, clock } = setup(), ann = person('Ann'), vip = person('Vip'), ben = person('Ben');
+  areas.setRule(T, 'yard', { antiPassback: true }); settle();
+  // a person left out of the rule is never reported, whatever they do
+  svc.savePerson(T, { ...store.getPerson(T, vip.id)!, apbExempt: true });
+  swipe(vip, 'in1'); swipe(vip, 'in2'); swipe(vip, 'in1'); assert.equal(settle(), 0);
+  svc.savePerson(T, { ...store.getPerson(T, vip.id)!, apbExempt: false });
+  swipe(vip, 'in2'); assert.equal(settle(), 1, 'back under the rule: the next double entry counts');
+  // a reader left out of the rule: swipes there are not judged and do not move anyone
+  swipe(ann, 'in1'); svc.updateDevice(T, 'in2', { excludeFromApb: true }, 'adm');
+  swipe(ann, 'in2'); assert.equal(settle(), 0, 'a second entry at the excluded reader is not a breach');
+  swipe(ann, 'out1'); swipe(ann, 'in2'); swipe(ann, 'in1'); assert.equal(settle(), 0, 'the excluded reader did not mark her as inside, so the gate entry is fine');
+  swipe(ann, 'in1'); assert.equal(settle(), 1);
+  assert.throws(() => svc.updateDevice(T, 'in2', { excludeFromApb: 'yes' as any }), /true or false/);
+  svc.updateDevice(T, 'in2', { excludeFromApb: false }, 'adm'); swipe(ann, 'out1'); settle();
+  swipe(ann, 'in1'); swipe(ann, 'in2'); assert.equal(settle(), 1, 'put back: it counts again');
+
+  // Anti-Passback Status: Ben came in, then followed a colleague out without swiping
+  swipe(ben, 'in1'); settle();
+  let st = areas.statusOf(T, ben.id, clock())[0];
+  assert.deepEqual([st.areaId, st.status, st.reader], ['yard', 'inside', 'Gate In']);
+  assert.deepEqual(areas.statusOf(T, person('New').id, clock()), [{ areaId: 'yard', status: 'unknown' }]);
+  const n = breaches().length;
+  st = areas.setStatus(T, ben.id, 'yard', 'outside', 'adm', clock() + 1000)!; assert.deepEqual([st.status, st.reader], ['outside', '(set by admin)']);
+  swipe(ben, 'in1'); assert.equal(settle(), 0, 'corrected to outside: his entry is accepted'); assert.equal(areas.statusOf(T, ben.id, clock())[0].status, 'inside');
+  swipe(ben, 'in1'); assert.equal(settle(), 1); assert.equal(breaches().length, n + 1);
+  // "unknown" accepts the next swipe either way
+  areas.setStatus(T, ben.id, 'yard', 'unknown', 'adm', clock() + 1000); assert.equal(areas.statusOf(T, ben.id, clock() + 2000)[0].status, 'unknown');
+  swipe(ben, 'in1'); assert.equal(settle(), 0); swipe(ben, 'out1'); assert.equal(settle(), 0);
+  // set to inside while he is outside: his next entry is then a breach, and the detail says where the state came from
+  areas.setStatus(T, ben.id, 'yard', 'inside', 'adm', clock() + 1000); swipe(ben, 'in1'); assert.equal(settle(), 1);
+  assert.match(breaches().at(-1)!.reason!, /Previous entry: set by an admin at/);
+  // a status set by hand survives a restart, and is on the audit trail
+  areas.setStatus(T, ben.id, 'yard', 'outside', 'adm', clock() + 1000);
+  assert.equal(new AreaMonitor(svc, new ReportService(store)).statusOf(T, ben.id, clock() + 2000)[0].status, 'outside');
+  assert.ok(store.auditLog(T).some((a: any) => a.action === 'apb.status'));
+  assert.throws(() => areas.setStatus(T, ben.id, 'lab', 'inside'), /not switched on for that area/); assert.throws(() => areas.setStatus(T, ben.id, 'yard', 'upstairs' as any), /inside, outside or unknown/);
+  assert.throws(() => areas.setStatus(T, 'nobody', 'yard', 'inside'), (e: any) => e.status === 404);
+});
+
+test('anti-passback reports and the status API', async t => {
+  const { svc, store, reports, areas, person, swipe, settle, clock } = setup();
+  const ann = svc.savePerson(T, { firstName: 'Ann', lastName: 'Test', employeeNo: 'E1', department: 'Stores' }), ben = svc.savePerson(T, { firstName: 'Ben', lastName: 'Test', employeeNo: 'E2', department: 'Office', apbExempt: true });
+  void person;
+  areas.setRule(T, 'yard', { antiPassback: true, forgetHours: 168 }); settle();   // the test's swipes are dated in the past; the API below runs on the real clock
+  swipe(ann, 'in1'); swipe(ann, 'in2'); swipe(ann, 'in1'); swipe(ann, 'out1'); swipe(ann, 'out1'); swipe(ben, 'in1'); swipe(ben, 'in1'); assert.equal(settle(), 3);
+  const ctx = { store, reports, areas }, { runReport } = await import('../src/reports.ts');
+  const win = { from: new Date(clock() - 3600_000).toISOString(), to: new Date(clock() + 60_000).toISOString() }, run = (k: string, p: any = {}) => runReport(ctx, T, k, { ...win, ...p }, clock());
+  const v = run('apb');
+  assert.deepEqual(v.columns.map(c => c[1]), ['Time', 'Name', 'Employee no.', 'Department', 'Area', 'Reader', 'Breach', 'Detail']);
+  assert.deepEqual(v.rows.map(r => [r.name, r.employeeNo, r.department, r.area, r.device, r.breach]), [['Ann Test', 'E1', 'Stores', 'yard', 'Gate Out', 'Double exit'], ['Ann Test', 'E1', 'Stores', 'yard', 'Gate In', 'Double entry'], ['Ann Test', 'E1', 'Stores', 'yard', 'Side In', 'Double entry']]);
+  assert.match(v.rows[2].reason, /Entered yard again without leaving/);
+  assert.equal(run('apb', { deviceId: 'in2' }).rows.length, 1); assert.equal(run('apb', { department: 'Office' }).rows.length, 0); assert.equal(run('apb', { userId: ann.id, areaId: 'yard' }).rows.length, 3);
+  assert.equal(run('apb', { from: new Date(clock() + 1000).toISOString(), to: new Date(clock() + 2000).toISOString() }).rows.length, 0);
+  assert.deepEqual(run('apbcount').rows.map(r => [r.name, r.violations, r.entries, r.exits]), [['Ann Test', 3, 2, 1]]);
+  assert.deepEqual(run('apbstatus').rows.map(r => [r.name, r.area, r.status, r.reader, r.exempt]), [['Ben Test', 'yard', 'inside', 'Gate In', true], ['Ann Test', 'yard', 'outside', 'Gate Out', false]]);
+  assert.equal(run('masterfile').rows.find(r => r.firstName === 'Ben').apbExempt, 'yes');
+  assert.throws(() => runReport({ store, reports }, T, 'apbstatus', {}, clock()), (e: any) => e.status === 404);
+
+  const auth = new (await import('../src/auth.ts')).AuthService(store); await auth.createAdmin(T, 'boss', 'Correct-Horse-Battery-9', 'admin'); await auth.createAdmin(T, 'oper', 'Correct-Horse-Battery-9', 'operator');
+  const server = createApi(svc, { auth, reports, areas }); await new Promise<void>(r => server.listen(0, r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
+  const login = async (u: string) => ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: T, username: u, password: 'Correct-Horse-Battery-9' }) })).json()) as any).token as string;
+  const call = async (tok: string, m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
+  const boss = await login('boss'), oper = await login('oper');
+  assert.equal((await call(oper, 'GET', `people/${ann.id}/apb`)).json[0].status, 'outside');
+  assert.equal((await call(oper, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'inside' })).status, 403, 'only an admin changes the status');
+  assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'inside' })).json.status, 'inside');
+  assert.equal((await call(boss, 'GET', `people/${ann.id}/apb`)).json[0].reader, '(set by admin)');
+  assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'gone' })).status, 400); assert.equal((await call(boss, 'GET', 'people/nobody/apb')).status, 404);
+  assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: true })).json.apbExempt, true); assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: 'yes' })).status, 400);
+  assert.equal((await call(boss, 'PATCH', 'devices/in2', { excludeFromApb: true })).json.excludeFromApb, true);
+  assert.equal((await call(boss, 'GET', 'devices')).json.find((d: any) => d.id === 'in2').excludeFromApb, true);
+  const rep = await call(oper, 'GET', `reports/apb?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}`); assert.equal(rep.json.rows.length, 3);
+  assert.ok((await call(oper, 'GET', 'reports/options')).json.reports.apbstatus);
+});

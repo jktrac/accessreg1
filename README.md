@@ -198,7 +198,14 @@ Access screen > "Areas: anti-passback and occupancy limit" (admins change, other
 - Both rules need an entry reader and an exit reader in the area; the screen says so when one is missing.
 - A record that reaches the server late (a terminal that was offline) does not raise false breaches for swipes made after it, and backlog older than 15 minutes sends no email.
 - Terminal clocks matter: breaches are judged in time order, so keep terminal clocks set (Devices > clock).
-- Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), exemptions per person, automatic suspension after a breach.
+- **People left out.** On the person form: "Leave this person out of anti-passback". Their swipes are never reported. The people details report has a column for it.
+- **Readers left out.** Devices > Edit: "Leave this reader out of anti-passback". Swipes there are not checked and do not change where a person is. Use it for a reader inside an area that should not count as the way in or out.
+- **Anti-Passback Status.** The person form shows, for each area with the rule on, where the rule believes the person is (Inside, Outside or Unknown), since when, and at which reader. An admin can change it when someone is in the wrong state, for example after following a colleague out without swiping. "Unknown" accepts their next swipe either way. Each change is kept as an event and on the audit trail, and survives a restart.
+- **Reports** (Reports screen, with CSV, PDF and scheduled email like the others):
+  - *Anti-passback violations*: time, name, employee number, department, area, reader, double entry or double exit, and the previous swipe. Filters: period, person, reader, area, type, department, company, branch.
+  - *Anti-passback violations by person*: how many, split into double entries and double exits, and the latest.
+  - *Anti-passback status*: everyone the rule currently places inside or outside an area.
+- Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), setting the status for many people at once, automatic suspension after a breach, the "left out" tick in the CSV import.
 
 ## Custom roles (per-screen permissions)
 
@@ -276,6 +283,10 @@ Events can send emails. Settings (admins) has three parts.
 - The mail server may not be this computer or a link-local address. Set `ACCESSCTL_SMTP_ALLOW_LOOPBACK=1` to allow a relay on the same machine, and `ACCESSCTL_SMTP_PUBLIC_ONLY=1` (recommended for SaaS) to refuse private network addresses.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
 - Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
+
+## Terminals that do not answer
+
+Screens no longer wait for a terminal that is switched off or unreachable. The Dashboard and Devices screens show the last known state at once and check again in the background; a terminal that answers quickly is still shown fresh. The very first look at a terminal waits up to 1.5 seconds and then shows "checking…". Opening another screen shows "Loading…" immediately.
 
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),

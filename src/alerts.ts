@@ -170,7 +170,7 @@ export class AlertService {
    */
   async checkDevices(now = Date.now()): Promise<void> {
     for (const tenant of this.store.tenants()) {
-      let statuses; try { statuses = await this.svc.deviceStatuses(tenant); } catch { continue; }
+      let statuses; try { statuses = await this.svc.deviceStatuses(tenant, { fresh: true }); } catch { continue; } // a real answer, not the last known one
       for (const d of statuses) {
         const key = `${tenant}/${d.id}`, st = this.online.get(key);
         if (!st) { this.online.set(key, { up: d.online, misses: d.online ? 0 : 2 }); continue; } // first sight: a baseline, not news

@@ -16,6 +16,8 @@ export interface Person {
   expiresAt?: string; // ISO
   accessGroupIds: string[];
   antiPassback?: boolean;
+  /** This person is left out of anti-passback: their swipes are never reported as breaches. */
+  apbExempt?: boolean;
   email?: string;
   phone?: string;
   company?: string;
@@ -88,6 +90,8 @@ export interface Device {
   timeZone?: string;
   /** True for a reader that must not count as a clock for time & attendance (an internal door, for example). */
   excludeFromTna?: boolean;
+  /** This reader takes no part in anti-passback: swipes here are not judged and do not change anyone's position. */
+  excludeFromApb?: boolean;
   options?: Record<string, unknown>;
 }
 
@@ -125,7 +129,9 @@ export type EventType =
   | 'access_granted' | 'access_denied' | 'door_opened' | 'door_forced'
   | 'door_held_open' | 'tamper' | 'power_fail' | 'duress' | 'device_online' | 'device_offline'
   /** Recorded by the server, not by a terminal: an anti-passback breach, and an area reaching its occupancy limit. */
-  | 'antipassback' | 'area_full';
+  | 'antipassback' | 'area_full'
+  /** An admin set a person's anti-passback position by hand (direction in = inside, out = outside, none = unknown). */
+  | 'apb_reset';
 
 /** Normalised event: every driver translates its own log format into this. */
 export interface AccessEvent {

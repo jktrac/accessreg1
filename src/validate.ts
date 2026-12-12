@@ -41,7 +41,7 @@ export function personFields(body: any): Record<string, unknown> {
     if (typeof body[k] !== 'string' || !Number.isFinite(Date.parse(body[k]))) throw new HttpError(400, `${k} must be a date`);
     out[k] = new Date(body[k]).toISOString();
   }
-  for (const k of ['antiPassback', 'tna']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
+  for (const k of ['antiPassback', 'tna', 'apbExempt']) if (body[k] !== undefined) { if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); out[k] = body[k]; }
   if (body.accessGroupIds !== undefined) { if (!Array.isArray(body.accessGroupIds) || !body.accessGroupIds.every((g: unknown) => typeof g === 'string')) throw new HttpError(400, 'accessGroupIds must be a list'); out.accessGroupIds = body.accessGroupIds; }
   if (body.permits !== undefined) {
     if (!Array.isArray(body.permits) || !body.permits.every((x: any) => x && typeof x.type === 'string' && typeof x.expiresAt === 'string' && Number.isFinite(Date.parse(x.expiresAt)))) throw new HttpError(400, 'permits must be a list of { type, expiresAt }');

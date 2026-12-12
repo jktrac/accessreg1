@@ -193,7 +193,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         need('admin');
         for (const k of ['name', 'vendor', 'host']) if (typeof body[k] !== 'string' || !body[k]) throw new HttpError(400, `${k} required`);
         if (body.port !== undefined && !(Number.isInteger(body.port) && body.port > 0 && body.port < 65536)) throw new HttpError(400, 'port must be 1-65535');
-        const { options: _o, ...dev } = svc.addDevice(tenant, body, actor); // options hold the terminal password: never sent back
+        const known: any = {};                                         // only the fields a terminal has: anything else in the request is dropped, not stored
+        for (const k of ['id', 'name', 'vendor', 'model', 'host', 'port', 'siteId', 'areaId', 'direction', 'timeZone', 'options', 'excludeFromTna', 'excludeFromApb']) if (body[k] !== undefined && body[k] !== '') known[k] = body[k];
+        const { options: _o, ...dev } = svc.addDevice(tenant, known, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }
       if (a === 'devices' && b && c === 'clock' && m === 'POST') { need('admin'); return send(200, await svc.setDeviceClock(tenant, b, body.timeZone, actor)); }
@@ -258,6 +260,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         need('admin');
         if (typeof body.csv !== 'string' || !body.csv.trim()) throw new HttpError(400, 'csv required');
         return send(200, importPeople(svc, tenant, body.csv, { dryRun: body.dryRun !== false, updateExisting: body.updateExisting === true }, actor));
+      }
+      if (a === 'people' && b && c === 'apb' && opts.areas) {
+        if (!svc.store.getPerson(tenant, b)) throw new HttpError(404, 'person not found');
+        const mine = (rows: { areaId: string }[]) => rows.filter(x => !scope || scope.areaIds.has(x.areaId));
+        if (m === 'GET') return send(200, mine(opts.areas.statusOf(tenant, b)));
+        if (m === 'POST') { need('admin'); return send(200, opts.areas.setStatus(tenant, b, String(body.areaId ?? ''), body.status, actor)); }
       }
       if (a === 'people' && b && c === 'pin' && m === 'POST') return send(201, svc.newPin(tenant, b, actor));
       if (a === 'people' && b && c === 'pin' && m === 'DELETE') return send(200, svc.removePin(tenant, b, actor));
@@ -339,17 +347,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 14).map(show),
           refusals: recent.filter(e => e.type === 'access_denied').slice(0, 8).map(show),
           last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length, passback: last24.filter(e => e.type === 'antipassback').length },
-          devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online).length,
-            problems: devices.filter(d => !d.online || (d.issues ?? []).length).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
+          devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online && !d.checking).length, checking: devices.filter(d => d.checking).length,
+            problems: devices.filter(d => !d.checking && (!d.online || (d.issues ?? []).length)).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
           sync: { pending: scope ? 0 : svc.store.pending(tenant), notAccepted: svc.store.failing(tenant, 1000).filter(f => !scope || scope.hasDevice(f.deviceId)).length },
           visitors: { expectedToday: visits.filter(v => v.status === 'invited' && String(v.expectedFrom).slice(0, 10) <= today && String(v.expectedTo).slice(0, 10) >= today).length, checkedIn: visits.filter(v => v.status === 'checked_in').length, overstay: visits.filter(v => v.overstay && v.status === 'checked_in').length },
         });
       }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
-        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna };
+        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || opts.tna)));
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || opts.tna)).filter(([k]) => k !== 'apbstatus' || opts.areas));
           return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });

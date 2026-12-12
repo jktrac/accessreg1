@@ -68,7 +68,7 @@ const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PU
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 const reports = new ReportService(store), tna = new TnaService(svc);
 const areas = new AreaMonitor(svc, reports);
-const schedules = new ReportScheduler({ store, reports, tna }, t => !!alerts.mailSettings(t));
+const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
 
 const server = createApi(svc, {
   tokens, auth, hub, visits, reports, tna, alerts, schedules, areas,

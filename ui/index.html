@@ -147,15 +147,17 @@ const views = {
       const err = h('p', { class: 'bad', id: 'de-error' }), close = () => { dedit.hidden = true; dedit.replaceChildren(); holdRefresh = false; };
       const wipe = h('input', { type: 'checkbox', id: 'de-wipe' }); wipe.checked = true;
       const noTna = h('input', { type: 'checkbox', id: 'de-notna' }); noTna.checked = !!d.excludeFromTna;
+      const noApb = h('input', { type: 'checkbox', id: 'de-noapb' }); noApb.checked = !!d.excludeFromApb;
       const tz = h('input', { id: 'de-tz', value: d.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Johannesburg', title: 'Time zone name, e.g. Africa/Johannesburg', style: 'min-width:220px' }), clk = h('span', { id: 'de-clockmsg', class: 'mute' });
       dedit.replaceChildren(h('h3', {}, 'Edit ' + d.name),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), fld('New terminal password', pw)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Area', ar), fld('Site', si), fld('Direction', di)),
         h('label', { style: 'display:block;margin-top:10px' }, noTna, ' Do not count this reader for time & attendance (an internal door, for example)'),
+        h('label', { style: 'display:block;margin-top:6px' }, noApb, ' Leave this reader out of anti-passback (swipes here are not checked and do not change where a person is)'),
         h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
           err.textContent = '';
-          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked, excludeFromApb: noApb.checked }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
         ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),
@@ -220,7 +222,7 @@ const views = {
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Clock', 'Users', ''], list.map(d => [
         d.name, d.vendor,
         h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'),
-        h('div', {}, h('span', { class: 'pill ' + (d.online ? ((d.issues || []).length ? 'bad' : 'ok') : 'bad') }, d.online ? ((d.issues || []).length ? 'online, needs attention' : 'online') : 'offline'),
+        h('div', {}, h('span', { class: 'pill ' + (d.checking ? 'mute' : d.online ? ((d.issues || []).length ? 'bad' : 'ok') : 'bad') }, d.checking ? 'checking…' : d.online ? ((d.issues || []).length ? 'online, needs attention' : 'online') : 'offline'),
           (d.issues || []).length ? h('ul', { class: 'issues' }, d.issues.map(t => h('li', {}, t))) : ''),
         d.firmware || '',
         d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute' }, `UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}`) : '',
@@ -287,6 +289,18 @@ const views = {
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
       let hasPin = p.credentials.some(x => x.type === 'pin' && !x.revokedAt); const pinOut = h('span', { id: 'ed-pinout' });
+      const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt;
+      // Anti-passback status: where the rule believes this person is, per area, and a way for an admin to put it right
+      const apbBox = h('div', { id: 'ed-apb' });
+      const loadApb = async () => { if (isNew) return; let rows; try { rows = await api('GET', `people/${p.id}/apb`); } catch { return; }
+        if (!rows.length) return apbBox.replaceChildren();
+        const WORD = { inside: 'Inside', outside: 'Outside', unknown: 'Unknown' };
+        apbBox.replaceChildren(h('h3', { style: 'margin-top:14px' }, 'Anti-Passback Status'), table(['Area', 'Status', 'Since', 'Last reader', role === 'admin' ? 'Change to' : ''], rows.map(r => {
+          const pick = h('select', { id: 'ed-apb-' + r.areaId }, Object.entries(WORD).map(([k, v]) => h('option', { value: k }, v))); pick.value = r.status;
+          return [r.areaId, h('strong', { id: 'ed-apbnow-' + r.areaId }, WORD[r.status]), r.since ? fmt(r.since) : '', r.reader || '',
+            role === 'admin' ? h('span', { class: 'acts' }, pick, h('button', { id: 'ed-apbset-' + r.areaId, onclick: async () => { try { await api('POST', `people/${p.id}/apb`, { areaId: r.areaId, status: pick.value }); loadApb(); } catch (e) { warn(e); } } }, 'Set')) : ''];
+        })), h('p', { class: 'mute' }, 'If someone is in the wrong state (they followed a colleague out without swiping, say), set it here. "Unknown" means their next swipe is accepted either way.')); };
+      loadApb();
       const err = h('p', { class: 'bad', id: 'ed-error' });
       const close = () => { scanStop?.(); ed.hidden = true; ed.replaceChildren(); };
       // Enrol the face at the terminal: the terminal takes the photo itself, and that photo stays on that terminal.
@@ -369,12 +383,13 @@ const views = {
             catch (e) { pinOut.replaceChildren(h('span', { class: 'bad' }, 'No PIN set: ' + e.message)); } } }, hasPin ? 'New PIN' : 'Give a PIN'),
           hasPin ? h('button', { id: 'ed-nopin', onclick: async () => { if (!confirm(`Remove the PIN of ${p.firstName}?`)) return; try { await api('DELETE', `people/${p.id}/pin`); await render(); $('photoNote').textContent = `PIN removed for ${p.firstName} ${p.lastName}.`; } catch (e) { warn(e); } } }, 'Remove PIN') : ''),
         h('p', { style: 'margin:8px 0 0' }, pinOut)]),
+        h('label', { style: 'display:block;margin-top:10px;font-size:13px' }, apx, ' Leave this person out of anti-passback (their swipes are never reported as breaches)'), apbBox,
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';
@@ -876,7 +891,7 @@ const views = {
     return [h('div', { class: 'card' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, a.detail])))];
   },
 };
-let renderSeq = 0, rendering = 0;
+let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
   const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && access[k] === 'none'); // a custom role has nothing to do on Settings
@@ -884,11 +899,13 @@ async function render() {
   $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
-  try { const nodes = await views[tab](); if (mine === renderSeq) $('view').replaceChildren(...nodes); }
+  if (shown !== tab) $('view').replaceChildren(h('p', { class: 'mute', id: 'loading' }, 'Loading…')); // a different screen: say so at once, so a click is seen to have worked
+  const opening = tab;
+  try { const nodes = await views[opening](); if (mine === renderSeq) { $('view').replaceChildren(...nodes); shown = opening; } }
   catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
   finally { rendering--; }
 }
-function signOut() { token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {

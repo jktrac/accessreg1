@@ -13,6 +13,8 @@ import { SyncEngine } from './sync/engine.ts';
 export interface DeviceStatus {
   id: string; name: string; vendor: string; online: boolean;
   firmware?: string; userCount?: number; userCapacity?: number; error?: string;
+  /** True while the first answer from the terminal is still awaited: neither online nor offline yet. */
+  checking?: boolean;
   /** Plain-language problems with this terminal, worst first. Empty when all is well. */
   issues?: string[];
   [extra: string]: unknown;
@@ -110,7 +112,7 @@ export class AccessService {
   }
 
   /** Change a device's name or area. An area change re-evaluates who may be on every device. */
-  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string; excludeFromTna?: boolean }, actor = 'system'): Device {
+  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string; excludeFromTna?: boolean; excludeFromApb?: boolean }, actor = 'system'): Device {
     const d = this.store.listDevices(tenantId).find(x => x.id === id);
     if (!d) throw new HttpError(404, 'device not found');
     const next: Device = { ...d };
@@ -130,6 +132,7 @@ export class AccessService {
     }
     if (patch.siteId !== undefined) next.siteId = patch.siteId || undefined;
     if (patch.excludeFromTna !== undefined) { if (typeof patch.excludeFromTna !== 'boolean') throw new HttpError(400, 'excludeFromTna must be true or false'); next.excludeFromTna = patch.excludeFromTna || undefined; }
+    if (patch.excludeFromApb !== undefined) { if (typeof patch.excludeFromApb !== 'boolean') throw new HttpError(400, 'excludeFromApb must be true or false'); next.excludeFromApb = patch.excludeFromApb || undefined; }
     if (patch.password !== undefined && patch.password !== '') {
       if (typeof patch.password !== 'string' || patch.password.length > 128) throw new HttpError(400, 'password must be text of at most 128 characters');
       next.options = { ...(d.options ?? {}), password: patch.password };
@@ -138,6 +141,7 @@ export class AccessService {
     this.store.saveDevice(next);
     if (reconnect) { this.host.forget?.(d); this.logErrors.delete(`${tenantId}/${id}`); }
     // never write the password into the audit trail
+    this.statusCache.delete(`${tenantId}/${id}`);                     // its status is asked afresh
     this.store.audit(tenantId, actor, 'device.update', { id, name: next.name, host: next.host, port: next.port, areaId: next.areaId, siteId: next.siteId, passwordChanged: next.options !== d.options || undefined });
     this.engine.configChanged(tenantId);
     return next;
@@ -161,6 +165,7 @@ export class AccessService {
       }
     }
     this.store.deleteDevice(tenantId, id);
+    this.statusCache.delete(`${tenantId}/${id}`);
     this.host.forget?.(d); this.logErrors.delete(`${tenantId}/${id}`);
     this.engine.warnings = this.engine.warnings.filter(w => w.deviceId !== id);
     this.store.audit(tenantId, actor, 'device.delete', { id, name: d.name, peopleRemovedFromTerminal: opts.removePeople ? removed : 'not requested' });
@@ -201,9 +206,34 @@ export class AccessService {
     this.engine.configChanged(tenantId);
   }
 
-  async deviceStatuses(tenantId: string): Promise<DeviceStatus[]> {
-    const failing = this.store.failing(tenantId, 1000);
+  /** The last answer from each terminal, so a screen never waits on one that is not answering. */
+  private statusCache = new Map<string, { at: number; value?: DeviceStatus; busy?: Promise<DeviceStatus> }>();
+  /**
+   * The state of every terminal. Screens get the last known state at once while a fresh check runs in the background
+   * (a terminal that is switched off takes seconds to give up on). `fresh` waits for a new answer from every terminal.
+   */
+  async deviceStatuses(tenantId: string, opts: { fresh?: boolean; maxWaitMs?: number } = {}): Promise<DeviceStatus[]> {
+    const wait = opts.maxWaitMs ?? 1500;
     return Promise.all(this.store.listDevices(tenantId).map(async d => {
+      const key = `${tenantId}/${d.id}`, c = this.statusCache.get(key) ?? {} as { at: number; value?: DeviceStatus; busy?: Promise<DeviceStatus> };
+      this.statusCache.set(key, c);
+      if (!c.busy) c.busy = this.probeDevices(tenantId, d.id).then(v => { c.value = v; c.at = Date.now(); return v; }).finally(() => { c.busy = undefined; });
+      if (opts.fresh) return c.busy;
+      // details that can be edited come from the record as it is now, not from the last answer
+      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, excludeFromApb: d.excludeFromApb, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
+      c.busy.catch(() => { /* reported through whoever waits for it */ });
+      if (c.value && !c.value.online) return { ...c.value, ...base };  // it was not answering a moment ago: do not make the screen wait for it again
+      // otherwise give the terminal a moment to answer, and fall back on the last known state if it does not
+      const first = await Promise.race([c.busy.catch(() => undefined), new Promise<undefined>(res => setTimeout(() => res(undefined), wait).unref())]);
+      if (first) return first;
+      if (c.value) return { ...c.value, ...base };
+      return first ?? { ...base, online: false, checking: true, issues: [] };
+    }));
+  }
+  /** Ask one terminal (or all) how it is. Can take as long as the terminal's time-out. */
+  private async probeDevices(tenantId: string, onlyId: string): Promise<DeviceStatus> {
+    const failing = this.store.failing(tenantId, 1000);
+    const all = await Promise.all(this.store.listDevices(tenantId).filter(d => d.id === onlyId).map(async d => {
       // Everything an operator should know about this terminal in one place (shown in the Status column).
       const waiting = () => {
         const out: string[] = [], log = this.logErrors.get(`${tenantId}/${d.id}`), stuck = failing.filter(f => f.deviceId === d.id).length;
@@ -211,7 +241,7 @@ export class AccessService {
         if (stuck) out.push(`${stuck} change${stuck > 1 ? 's' : ''} not accepted by the terminal. See the Sync screen.`);
         return out;
       };
-      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
+      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, excludeFromApb: d.excludeFromApb, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       try {
         const drv = await this.host.driverFor(d);
         const info = await drv.info();
@@ -227,6 +257,8 @@ export class AccessService {
         return { ...base, online: false, error, issues: [error.charAt(0).toUpperCase() + error.slice(1), ...waiting()] };
       }
     }));
+    if (!all.length) throw new HttpError(404, 'device not found');
+    return all[0] as DeviceStatus;
   }
 
   async openDoor(tenantId: string, deviceId: string, actor: string) {
@@ -372,6 +404,7 @@ export class AccessService {
     if (!drv.setClock) throw new HttpError(409, `${d.name} does not let this system set its clock`);
     try { await drv.setClock(timeZone); } catch (e: any) { throw new HttpError(502, `${d.name} refused: ${String(e?.message ?? e).replace(/^uFace [^:]+: /, '')}`); }
     this.store.saveDevice({ ...d, timeZone });
+    this.statusCache.delete(`${tenantId}/${deviceId}`);
     this.store.audit(tenantId, actor, 'device.clock_set', { deviceId, timeZone });
     return { ok: true, timeZone, offsetMinutes: zoneOffsetMinutes(timeZone) };
   }

@@ -12,7 +12,10 @@ import type { AccessEvent } from './types.ts';
 export interface AreaRule { antiPassback: boolean; /** A person's last position is forgotten after this many hours. */ forgetHours: number; maxOccupancy?: number }
 const DEFAULT: AreaRule = { antiPassback: false, forgetHours: 12 };
 const HOUR = 3_600_000;
-type Move = { time: string; direction: 'in' | 'out'; deviceId: string };
+type Move = { time: string; /** none: set to "unknown" by an admin, so the next swipe is never a breach */ direction: 'in' | 'out' | 'none'; deviceId: string };
+export type ApbStatus = 'inside' | 'outside' | 'unknown';
+/** The reader name recorded against a position an admin set by hand. */
+export const MANUAL = '(set by admin)';
 
 export class AreaMonitor {
   private store: Store; private svc: AccessService; private reports: ReportService;
@@ -20,6 +23,8 @@ export class AreaMonitor {
   private last = new Map<string, Map<string, Move>>();
   /** Events that arrived before this row id have had one full round to be joined by stragglers from other terminals. */
   private seen = new Map<string, number>();
+  /** Readers left out of anti-passback, per tenant. Refreshed every round. */
+  private off = new Map<string, Set<string>>();
   constructor(svc: AccessService, reports: ReportService) { this.svc = svc; this.store = svc.store; this.reports = reports; }
 
   rules(tenant: string): Record<string, AreaRule> { const raw = this.store.getSetting(tenant, 'area.rules'); return raw ? JSON.parse(raw) : {}; }
@@ -59,16 +64,45 @@ export class AreaMonitor {
     if (!m) {                                                        // first look since start (or since a rule changed): read back as far as the longest memory
       m = new Map(); this.last.set(tenant, m);
       const longest = Math.max(1, ...Object.values(rules).filter(r => r.antiPassback).map(r => r.forgetHours));
-      for (const e of this.store.movesSince(tenant, new Date(now - longest * HOUR).toISOString(), upToRow)) this.note(m, e);
+      this.off.set(tenant, new Set(this.store.listDevices(tenant).filter(d => d.excludeFromApb).map(d => d.id)));
+      for (const e of this.store.movesSince(tenant, new Date(now - longest * HOUR).toISOString(), upToRow)) this.note(m, { ...e, tenantId: tenant });
     }
     return m;
   }
   private note(m: Map<string, Move>, e: AccessEvent): Move | undefined {
-    if (e.type !== 'access_granted' || !e.userId || !e.areaId || (e.direction !== 'in' && e.direction !== 'out')) return undefined;
+    const manual = e.type === 'apb_reset';
+    if ((!manual && e.type !== 'access_granted') || !e.userId || !e.areaId) return undefined;
+    if (!manual && (e.direction !== 'in' && e.direction !== 'out' || this.off.get(e.tenantId ?? '')?.has(e.deviceId))) return undefined; // not an entry or exit, or a reader left out of anti-passback
     const k = `${e.areaId}|${e.userId}`, prev = m.get(k);
     if (prev && prev.time > e.time) return prev;                     // an older record arriving late does not move anyone back
-    m.set(k, { time: e.time, direction: e.direction, deviceId: e.deviceId });
+    m.set(k, { time: e.time, direction: e.direction === 'in' || e.direction === 'out' ? e.direction : 'none', deviceId: e.deviceId });
     return prev;
+  }
+
+  /** Where anti-passback believes a person is, for every area with the rule on. */
+  statusOf(tenant: string, personId: string, now = Date.now()): { areaId: string; status: ApbStatus; since?: string; reader?: string }[] {
+    const rules = this.rules(tenant), cursor = Number(this.store.getSetting(tenant, 'area.cursor') ?? this.store.eventCursor(tenant));
+    // what has been judged so far, plus anything that has arrived since (on a copy, so judging is not disturbed)
+    const pos = new Map(this.positions(tenant, rules, cursor, now)), names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name]));
+    for (const e of this.store.eventsInRows(tenant, cursor, this.store.eventCursor(tenant)).sort((a, b) => a.time < b.time ? -1 : 1)) if (e.userId === personId) this.note(pos, { ...e, tenantId: tenant });
+    return Object.entries(rules).filter(([, r]) => r.antiPassback).sort(([a], [b]) => a.localeCompare(b)).map(([areaId, r]) => {
+      const m = pos.get(`${areaId}|${personId}`);
+      if (!m || m.direction === 'none' || now - Date.parse(m.time) > r.forgetHours * HOUR) return { areaId, status: 'unknown' as const };
+      return { areaId, status: m.direction === 'in' ? 'inside' as const : 'outside' as const, since: m.time, reader: m.deviceId === MANUAL ? MANUAL : names.get(m.deviceId) ?? m.deviceId };
+    });
+  }
+  /** An admin corrects a person's position (they tailgated out, say, and now cannot be told from a breach). Kept in the event log. */
+  setStatus(tenant: string, personId: string, areaId: string, status: ApbStatus, actor = 'system', now = Date.now()) {
+    const p = this.store.getPerson(tenant, personId); if (!p) throw new HttpError(404, 'person not found');
+    if (!this.rules(tenant)[areaId]?.antiPassback) throw new HttpError(400, 'anti-passback is not switched on for that area');
+    if (!['inside', 'outside', 'unknown'].includes(status)) throw new HttpError(400, 'status must be inside, outside or unknown');
+    const e: AccessEvent = { deviceId: MANUAL, deviceEventId: `apbset:${personId}:${areaId}:${now}`, time: new Date(now).toISOString(), type: 'apb_reset', userId: personId, areaId,
+      direction: status === 'inside' ? 'in' : status === 'outside' ? 'out' : undefined, reason: `Anti-passback status set to ${status} by ${actor}.` };
+    const pos = this.positions(tenant, this.rules(tenant), Number(this.store.getSetting(tenant, 'area.cursor') ?? this.store.eventCursor(tenant)), now);
+    this.svc.ingestEvent(tenant, e);
+    this.note(pos, { ...e, tenantId: tenant });                      // takes effect at once, not a round later
+    this.store.audit(tenant, actor, 'apb.status', { personId, name: `${p.firstName} ${p.lastName}`.trim(), areaId, status });
+    return this.statusOf(tenant, personId, now).find(s => s.areaId === areaId);
   }
 
   /** Look at what has arrived since the last round. Returns how many breaches and limit warnings were recorded. */
@@ -87,16 +121,20 @@ export class AreaMonitor {
     const cursor = Number(raw), upTo = this.seen.get(tenant) ?? cursor;  // judge only what was already here last round
     this.seen.set(tenant, top);
     if (upTo <= cursor) return 0;
-    const pos = this.positions(tenant, rules, cursor, now), names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name]));
+    const offNow = new Set(this.store.listDevices(tenant).filter(d => d.excludeFromApb).map(d => d.id)), offBefore = this.off.get(tenant);
+    if (offBefore && (offBefore.size !== offNow.size || [...offNow].some(x => !offBefore.has(x)))) this.last.delete(tenant); // a reader was taken out or put back: work positions out afresh
+    const pos = this.positions(tenant, rules, cursor, now), exempt = new Set(this.store.listPeople(tenant).filter(p => p.apbExempt).map(p => p.id)), names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name]));
     let n = 0; const off = siteOffset(this.store, tenant);
     for (const e of this.store.eventsInRows(tenant, cursor, upTo).sort((a, b) => a.time < b.time ? -1 : 1)) {
-      const rule = e.areaId ? rules[e.areaId] : undefined, k = `${e.areaId}|${e.userId}`, before = pos.get(k), prev = this.note(pos, e);
+      const rule = e.areaId ? rules[e.areaId] : undefined, k = `${e.areaId}|${e.userId}`, before = pos.get(k), prev = this.note(pos, { ...e, tenantId: tenant });
+      if (e.type !== 'access_granted' || (e.userId && exempt.has(e.userId))) continue;     // a position set by hand is not judged; neither is anyone left out of the rule
       if (!rule?.antiPassback || !prev || pos.get(k) === before) continue;     // not a move in a guarded area, nothing known before it, or it arrived out of order
       if (prev.direction !== e.direction || Date.parse(e.time) - Date.parse(prev.time) > rule.forgetHours * HOUR) continue;
-      const at = names.get(prev.deviceId) ?? prev.deviceId, when = new Date(Date.parse(prev.time) + off * 60_000).toISOString().slice(11, 16);
+      const at = prev.deviceId === MANUAL ? 'set by an admin' : names.get(prev.deviceId) ?? prev.deviceId, when = new Date(Date.parse(prev.time) + off * 60_000).toISOString().slice(11, 16);
       const reason = e.direction === 'in' ? `Entered ${e.areaId} again without leaving. Previous entry: ${at} at ${when}.` : `Left ${e.areaId} twice without entering in between. Previous exit: ${at} at ${when}.`;
       if (this.svc.ingestEvent(tenant, { deviceId: e.deviceId, deviceEventId: `apb:${e.deviceEventId}`, time: e.time, type: 'antipassback', userId: e.userId, areaId: e.areaId, direction: e.direction, credentialType: e.credentialType, reason })) n++;
     }
+    this.off.set(tenant, offNow);
     this.store.setSetting(tenant, 'area.cursor', String(upTo));
     return n;
   }

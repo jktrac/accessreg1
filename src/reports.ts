@@ -3,6 +3,7 @@ import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 import { hours, type TnaService } from './tna.ts';
 import { tablePdf } from './pdf.ts';
+import type { AreaMonitor } from './areas.ts';
 
 export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string>; devices?: Set<string> }
 type Keep = (p: Person) => boolean;
@@ -75,7 +76,7 @@ export class ReportService {
       userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
       idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
       phone: p.phone ?? '', email: p.email ?? '', address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
-      position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
+      apbExempt: p.apbExempt ? 'yes' : '', position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
       expiresAt: p.expiresAt ?? '', tna: p.tna ? 'yes' : '', credentials: [...new Set(this.store.credentialsOf(tenant, p.id).filter(c => !c.revokedAt).map(c => c.type))].join(', '),
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
   }
@@ -132,10 +133,13 @@ export const COLUMNS = {
   headcount: [['area', 'Area'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors'], ['total', 'Total']],
   muster: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['area', 'Area'], ['since', 'Since'], ['note', 'Note']],
   expiry: [['name', 'Name'], ['kind', 'Type'], ['expiresAt', 'Expires'], ['expired', 'Expired']],
+  apb: [['time', 'Time'], ['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['device', 'Reader'], ['breach', 'Breach'], ['reason', 'Detail']],
+  apbcount: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['violations', 'Violations'], ['entries', 'Double entries'], ['exits', 'Double exits'], ['last', 'Last violation']],
+  apbstatus: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['status', 'Anti-passback status'], ['since', 'Since'], ['reader', 'Last reader'], ['exempt', 'Left out of the rule']],
   inactivity: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['employeeNo', 'Employee no.']],
   masterfile: [['userNo', 'User no.'], ['employeeNo', 'Employee no.'], ['title', 'Title'], ['firstName', 'First name'], ['lastName', 'Last name'], ['knownAs', 'Known as'], ['kind', 'Type'], ['status', 'Status'],
     ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Contact number'], ['email', 'Email'], ['address', 'Address'],
-    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
+    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['apbExempt', 'Left out of anti-passback'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
 } as const;
@@ -159,6 +163,9 @@ export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: 
   devices: { label: 'Device success rates', needs: 'period', filters: [], group: 'Access' },
   expiry: { label: 'Upcoming expiry', needs: 'days', filters: PERSON, group: 'Access' },
   inactivity: { label: 'Inactive users', needs: 'days', filters: PERSON, group: 'Access' },
+  apb: { label: 'Anti-passback violations', needs: 'period', filters: ['userId', 'deviceId', 'areaId', ...PERSON], group: 'Access' },
+  apbcount: { label: 'Anti-passback violations by person', needs: 'period', filters: ['areaId', ...PERSON], group: 'Access' },
+  apbstatus: { label: 'Anti-passback status (who is inside, by the rule)', needs: 'now', filters: ['userId', ...PERSON], group: 'Access' },
   masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
   'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
   'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
@@ -184,7 +191,7 @@ const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind',
 const PDF_MAX_ROWS = 5000;
 
 export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[] }
-export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService }
+export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService; areas?: AreaMonitor }
 
 /** The site's clock offset from UTC in minutes (the time & attendance setting; South African time when not set). */
 export function siteOffset(store: Store, tenant: string): number {
@@ -197,7 +204,7 @@ const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase(
 
 /** `limit` narrows a report to the terminals and people a site- or area-limited role may see. */
 export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now(), limit?: { deviceIds: Set<string>; personIds: Set<string> }): ReportResult {
-  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna)) throw new HttpError(404, 'unknown report');
+  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas)) throw new HttpError(404, 'unknown report');
   const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
   const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
   // a filter on the person: build one test, and say in words what was applied
@@ -233,6 +240,24 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   } else if (key === 'transactions') {
     const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: idsOf(picked), devices: devs }, now);
     rows = r.rows; truncated = r.truncated; columns = [...COLUMNS.transactions];
+  } else if (key === 'apb' || key === 'apbcount') {
+    // breaches as recorded at the time, with the person's details as they are now
+    const people = new Map(store.listPeople(tenant).map(x => [x.id, x])), dn = new Map(store.listDevices(tenant).map(d => [d.id, d.name])), ids = idsOf(picked);
+    const hits = store.eventsBetween(tenant, from!, to!).filter(e => e.type === 'antipassback' && (!devs || devs.has(e.deviceId)) && (!ids || (!!e.userId && ids.has(e.userId)))
+      && (!has('userId') || e.userId === p.userId) && (!has('deviceId') || e.deviceId === p.deviceId) && (!has('areaId') || e.areaId === p.areaId));
+    const who = (id?: string) => { const x = id ? people.get(id) : undefined; return { name: x ? `${x.firstName} ${x.lastName}`.trim() : '(removed person)', employeeNo: x?.employeeNo ?? '', department: x?.department ?? '' }; };
+    if (key === 'apb') rows = hits.sort((a, b) => a.time < b.time ? 1 : -1).map(e => ({ time: e.time, ...who(e.userId), area: e.areaId ?? '', device: dn.get(e.deviceId) ?? e.deviceId, breach: e.direction === 'out' ? 'Double exit' : 'Double entry', reason: e.reason ?? '' }));
+    else {
+      const by = new Map<string, { violations: number; entries: number; exits: number; last: string }>();
+      for (const e of hits) { const x = by.get(e.userId ?? '') ?? { violations: 0, entries: 0, exits: 0, last: '' }; x.violations++; e.direction === 'out' ? x.exits++ : x.entries++; if (e.time > x.last) x.last = e.time; by.set(e.userId ?? '', x); }
+      rows = [...by].map(([id, x]) => ({ ...who(id || undefined), ...x })).sort((a, b) => b.violations - a.violations || a.name.localeCompare(b.name));
+    }
+    columns = [...COLUMNS[key]];
+  } else if (key === 'apbstatus') {
+    rows = store.listPeople(tenant).filter(x => (!keep || keep(x)) && (!has('userId') || x.id === p.userId) && x.status === 'active').flatMap(x => ctx.areas!.statusOf(tenant, x.id, now)
+      .filter(s => (s.status !== 'unknown' || has('userId'))).map(s => ({ name: `${x.firstName} ${x.lastName}`.trim(), employeeNo: x.employeeNo ?? '', department: x.department ?? '', area: s.areaId, status: s.status, since: s.since ?? '', reader: s.reader ?? '', exempt: !!x.apbExempt })))
+      .sort((a, b) => a.area.localeCompare(b.area) || a.status.localeCompare(b.status) || a.name.localeCompare(b.name));
+    columns = [...COLUMNS.apbstatus];
   } else if (key === 'onsite') { rows = rp.onSite(tenant, now, 16, picked, devs); columns = [...COLUMNS.onsite]; }
   else if (key === 'headcount') { rows = rp.headcount(tenant, now, picked, devs); columns = [...COLUMNS.headcount]; }
   else if (key === 'muster') { rows = rp.muster(tenant, now, picked, devs); columns = [...COLUMNS.muster]; }
@@ -243,7 +268,7 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   return { key, label: def.label, rows, columns, truncated, from, to, filters };
 }
 
-const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut)$/;
+const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut|last)$/;
 /** Cell text for paper and email: times in the site's own time, yes/blank for true/false. */
 function cells(r: ReportResult, cols: (readonly [string, string])[], off: number): string[][] {
   return r.rows.map(row => cols.map(([k]) => {
