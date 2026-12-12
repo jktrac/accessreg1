@@ -52,11 +52,14 @@
 </div>
 <div id="app" hidden>
   <header><h1><img id="brandlogo" alt="" hidden style="height:30px;max-width:160px;vertical-align:middle;margin-right:10px;object-fit:contain"><span id="brandname"></span>Access Control <span id="ver" class="mute" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <main id="view"></main>
 </div>
 <script>
 let token = '', role = 'viewer', tab = 'dashboard', timer;
-let access = null, roleName = '', scope = null, can = {}; // can: special rights (leave people out of anti-passback, change the status)
+let access = null, roleName = '', scope = null, can = {}, licence = null, superAdmin = false; // licence: what this client has bought (null when licensing is off)
+// Is a module part of this client's licence? Always yes when licensing is off.
+const licensed = f => !licence || licence.features.includes(f); // can: special rights (leave people out of anti-passback, change the status)
 // May this account do v(iew), a(dd), e(dit) or d(elete) on a screen? Built-in roles: viewers view, operators and admins do all.
 const has = (area, right) => access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
@@ -536,7 +539,7 @@ const views = {
     const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
     const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
     const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
-    return [areaCard, h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
+    return [licensed('apb') ? areaCard : '', h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
         h('div', { class: 'row' }, sn, st, '–', en, hol),
         h('div', { class: 'row' }, days, h('button', { class: 'primary', onclick: async () => { try {
           await api('POST', 'schedules', { name: sn.value, windows: [{ days: days.map(l => l.firstChild).filter(i => i.checked).map(i => Number(i.value)), start: st.value, end: en.value }], holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
@@ -606,7 +609,7 @@ const views = {
       const a = h('a', { href: URL.createObjectURL(await r.blob()), download: kind.value.replace('.', '-') + '.' + kind2 }); document.body.append(a); a.click(); a.remove();
     } catch (e) { warn(e); } };
     const cards = [h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Report', kind), ...Object.values(boxes)),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF'),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), licensed('pdf') ? h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF') : '',
         admin && sched ? h('button', { id: 'rp-sched', onclick: () => form(null) }, 'Email this report on a schedule…') : ''), note), out];
 
     // ---- scheduled emails (admins)
@@ -740,7 +743,7 @@ const views = {
         h('p', { class: 'mute' }, 'A user type sets what its accounts may view, add, edit and delete on each screen, for example a receptionist who only works with visitors. A change applies at once to everyone who has it. Viewer, Operator and Admin are built in and cannot be changed.'),
         rr.roles.length ? table(['User type', 'Rights', 'Special rights', 'Limited to', 'Used by', ''], rr.roles.map(ro => [ro.name, h('span', { style: 'white-space:normal' }, sum(ro)), h('span', { style: 'white-space:normal' }, (ro.extras || []).map(x => rr.extras[x]).join('; ') || 'none'), h('span', { style: 'white-space:normal' }, [...(ro.sites || []).map(x => 'site ' + x), ...(ro.areas || []).map(x => 'area ' + x)].join(', ') || 'everything'), String(list.filter(a => a.roleId === ro.id).length),
           h('span', { class: 'acts' }, h('button', { onclick: () => form(ro) }, 'Edit'), h('button', { onclick: async () => { if (!confirm(`Delete the role "${ro.name}"?`)) return; try { await api('DELETE', 'roles/' + ro.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No user types of your own yet.'),
-        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New user type')), box)];
+        licensed('roles') ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'ro-new', onclick: () => form(null) }, 'New user type')) : h('p', { class: 'mute' }, 'Your licence does not include user types of your own.'), box)];
   },
   async account() {
     const me = await api('GET', 'me');
@@ -856,7 +859,11 @@ const views = {
       h('h3', { style: 'margin-top:18px' }, 'Default values for a new employee'),
       h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(DEF).map(([k, label]) => fld(label, def[k]))),
       admin ? h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'primary', id: 'ps-save', onclick: save }, 'Save settings'), msg) : '')];
-    if (admin) { const br = await api('GET', 'branding').catch(() => null); if (br) {
+    if (licence) try { licence = (await api('GET', 'me')).licence || licence; showLicence(); } catch { /* keep what we have */ } // the numbers as they are now, not as they were at sign-in
+    if (admin && licence && !['off', 'platform'].includes(licence.status)) cards.push(h('div', { class: 'card', id: 'lic-card' }, h('h3', {}, 'Your licence'),
+      table(['Level', 'Active people', 'Terminals', 'Billed', 'Valid to'], [[licence.levelName, licence.maxPeople === null ? `${licence.people} (no limit)` : `${licence.people} of ${licence.maxPeople}`, licence.maxDevices === null ? `${licence.devices} (no limit)` : `${licence.devices} of ${licence.maxDevices}`, licence.term || '', licence.validTo || 'no end date']]),
+      h('p', { class: 'mute' }, 'Visitors and suspended people are not counted. To change the level, the numbers or the end date, contact your supplier.')));
+    if (admin && licensed('branding')) { const br = await api('GET', 'branding').catch(() => null); if (br) {
       const nm = h('input', { id: 'br-name', value: br.name, placeholder: 'Your company name', style: 'min-width:260px', maxlength: '80' });
       const file = h('input', { id: 'br-file', type: 'file', accept: 'image/png,image/jpeg' }), msg = h('span', { id: 'br-msg', class: 'mute' });
       const prev = h('img', { id: 'br-prev', alt: 'Current logo', style: 'max-height:48px;max-width:240px;border:1px solid #d7dbe2;border-radius:6px;padding:4px;background:#fff' }); if (br.logo) prev.src = br.logo.dataUrl; else prev.hidden = true;
@@ -875,8 +882,8 @@ const views = {
       : bk.lastAt ? h('p', { class: (Date.now() - Date.parse(bk.lastAt) > 36 * 3600e3) ? 'bad' : '' }, `Last backup: ${fmt(bk.lastAt)} (${Math.max(1, Math.round(bk.lastBytes / 1024))} KB). ${bk.kept} kept.`)
       : h('p', { class: 'mute' }, 'No backup yet. The first one is made about half a minute after the app starts.'),
       h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
-    if (admin) {
-      const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), api('GET', 'alerts'), api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
+    if (admin && (licensed('alerts') || licensed('schedules'))) {   // the mail server serves both alerts and scheduled reports
+      const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), licensed('alerts') ? api('GET', 'alerts') : { rules: [], triggers: {} }, api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
       const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));
       const mh = h('input', { id: 'em-host', value: mail.host || '', placeholder: 'smtp.example.co.za' }), mp = h('input', { id: 'em-port', type: 'number', value: String(mail.port || 587), style: 'width:90px' });
       const ms = h('select', { id: 'em-sec' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (trusted relay only)']].map(([v, t]) => h('option', { value: v }, t))); ms.value = mail.security || 'starttls';
@@ -924,7 +931,7 @@ const views = {
             catch (e) { say(amsg, 'Not saved: ' + e.message, true); } } }, 'Save alert'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), amsg));
         nm.focus();
       };
-      cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email alerts'),
+      if (licensed('alerts')) cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email alerts'),
         h('p', { class: 'mute' }, 'Each alert sends an email when something happens. After an email, the same kind of event from the same terminal and person is held back for the quiet period, and the next email says how many were held back. At most 100 emails are sent per hour.'),
         al.rules.length ? table(['Alert', 'When', 'To', 'Quiet', 'State', ''], al.rules.map(r => [r.name, T[r.trigger].label + (describe(r) ? ' (' + describe(r) + ')' : ''), h('span', { style: 'white-space:normal' }, [...r.recipients, ...(r.toHost ? ['the host'] : [])].join(', ')),
           r.trigger.startsWith('visitor_') ? '' : r.quietMinutes + ' min', h('span', { class: 'pill ' + (r.enabled ? 'ok' : 'mute') }, r.enabled ? 'on' : 'off'),
@@ -935,6 +942,50 @@ const views = {
     }
     return cards;
   },
+  async platform() {
+    // The supplier's screen: every client, its level, limits, term and end date; and what each level contains.
+    const d = await api('GET', 'platform/tenants'), F = d.features, LN = d.levelNames, box = h('div', { id: 'pl-form' }), flash = h('p', { id: 'pl-flash', class: 'ok' });
+    const lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+    const STATUS = { active: 'active', expiring: 'ends soon', grace: 'ended, in grace', expired: 'ended: read-only', suspended: 'suspended', unlicensed: 'no licence set' };
+    const used = (n, max) => h('span', { class: max !== null && n > max ? 'bad' : '' }, max === null ? `${n} (no limit)` : `${n} of ${max}`);
+    const form = (t, isNew) => {
+      const l = (t && t.licence) || { level: 'standard', term: 'monthly', maxPeople: null, maxDevices: null, ai: false };
+      const nm = h('input', { id: 'pl-tenant', placeholder: 'e.g. acme-foods', style: 'min-width:200px' }), us = h('input', { id: 'pl-user', placeholder: 'First admin username' }), pw = h('input', { id: 'pl-pass', type: 'password', placeholder: 'Password (12+ chars)', autocomplete: 'new-password' });
+      const lv = h('select', { id: 'pl-level' }, Object.entries(LN).map(([k, v]) => h('option', { value: k }, v))); lv.value = l.level;
+      const mp = h('input', { id: 'pl-people', type: 'number', min: '0', value: l.maxPeople === null ? '' : String(l.maxPeople), placeholder: 'no limit', style: 'width:110px' });
+      const md = h('input', { id: 'pl-devices', type: 'number', min: '0', value: l.maxDevices === null ? '' : String(l.maxDevices), placeholder: 'no limit', style: 'width:110px' });
+      const tm = h('select', { id: 'pl-term' }, [['monthly', 'Monthly'], ['annual', 'Annual']].map(([k, v]) => h('option', { value: k }, v))); tm.value = l.term;
+      const vt = h('input', { id: 'pl-valid', type: 'date', value: l.validTo || '' }), nt = h('input', { id: 'pl-note', value: l.note || '', placeholder: 'e.g. invoice or contract number', style: 'min-width:260px', maxlength: '200' });
+      const ai = h('input', { type: 'checkbox', id: 'pl-ai' }); ai.checked = !!l.ai; const su = h('input', { type: 'checkbox', id: 'pl-susp' }); su.checked = !!l.suspended;
+      const ticks = Object.entries(F).map(([k, v]) => { const el = h('input', { type: 'checkbox', id: 'pl-f-' + k }); el.dataset.v = k; return h('label', { style: 'display:block;font-size:13px;margin:3px 0' }, el, ' ' + v); });
+      const boxes = ticks.map(x => x.querySelector('input')), msg = h('span', { id: 'pl-msg', class: 'mute' });
+      const sync = () => { const flex = lv.value === 'flexible', on = flex ? (l.level === 'flexible' ? l.features || [] : []) : d.levels[lv.value]; for (const el of boxes) { if (!flex || !el.dataset.touched) el.checked = on.includes(el.dataset.v); el.disabled = !flex; } };
+      for (const el of boxes) el.onchange = () => { el.dataset.touched = '1'; }; lv.onchange = sync; sync();
+      box.replaceChildren(h('h3', { style: 'margin-top:16px' }, isNew ? 'New client' : 'Licence for ' + t.tenant),
+        isNew ? h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Client name (they type it when signing in)', nm), lab('First admin', us), lab('Password', pw)) : '',
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Level', lv), lab('Active people allowed', mp), lab('Terminals allowed', md), lab('Billed', tm), lab('Valid to (empty: no end date)', vt)),
+        h('p', { class: 'mute', style: 'margin:10px 0 4px' }, 'Modules in this licence. For Basic, Standard and Enterprise they follow the level table below; for Global Flexible, tick them here.'), h('div', { style: 'columns:2;max-width:760px' }, ticks),
+        h('label', { style: 'display:block;margin-top:10px;font-size:13px' }, ai, ' Allow this client to connect an AI assistant (the first of two switches: their own admin must then turn it on and create a key)'),
+        h('label', { style: 'display:block;margin-top:6px;font-size:13px' }, su, ' Suspended (they can view everything and change nothing; doors keep working)'),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:8px' }, lab('Note (only you see this)', nt)),
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'pl-save', onclick: async () => {
+          const lic = { level: lv.value, features: boxes.filter(el => el.checked).map(el => el.dataset.v), maxPeople: mp.value === '' ? null : Number(mp.value), maxDevices: md.value === '' ? null : Number(md.value), term: tm.value, validTo: vt.value, ai: ai.checked, suspended: su.checked, note: nt.value };
+          try { if (isNew) await api('POST', 'platform/tenants', { tenant: nm.value, username: us.value, password: pw.value, licence: lic }); else await api('POST', `platform/tenants/${encodeURIComponent(t.tenant)}/licence`, lic); render(); }
+          catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, isNew ? 'Create client' : 'Save licence'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
+      box.scrollIntoView({ block: 'nearest' });
+    };
+    // the level table
+    const grid = {}, lvMsg = h('span', { id: 'lv-msg', class: 'mute' });
+    const levelCard = h('div', { class: 'card', id: 'lv-card' }, h('h3', {}, 'What each level contains'),
+      h('p', { class: 'mute' }, 'People, terminals, events, access groups, the dashboard and on-screen and CSV reports are in every level. Tick the extra modules each level includes. A change applies to every client on that level at once. Global Flexible has no fixed content: its modules are ticked per client.'),
+      h('div', { style: 'max-width:760px' }, table(['Module', ...Object.keys(d.levels).map(k => LN[k])], Object.entries(F).map(([f, name]) => [name, ...Object.keys(d.levels).map(k => { const el = h('input', { type: 'checkbox', id: `lv-${k}-${f}` }); el.checked = d.levels[k].includes(f); (grid[k] = grid[k] || {})[f] = el; return el; })]))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'lv-save', onclick: async () => { try { await api('POST', 'platform/levels', Object.fromEntries(Object.entries(grid).map(([k, r]) => [k, Object.entries(r).filter(([, el]) => el.checked).map(([f]) => f)]))); await render(); $('pl-flash').textContent = 'Level table saved.'; } catch (e) { lvMsg.textContent = 'Not saved: ' + e.message; lvMsg.className = 'bad'; } } }, 'Save level table'), lvMsg));
+    return [h('div', { class: 'card', id: 'pl-card' }, h('h3', {}, 'Clients and licences'), flash,
+      d.tenants.length ? h('div', { style: 'overflow-x:auto' }, table(['Client', 'Level', 'Active people', 'Terminals', 'Billed', 'Valid to', 'Status', 'AI', ''], d.tenants.map(t => [h('strong', {}, t.tenant), t.levelName, used(t.people, t.maxPeople), used(t.devices, t.maxDevices), t.term || '', t.validTo || (t.licence ? 'no end date' : ''),
+        h('span', { class: 'pill ' + (t.status === 'active' ? 'ok' : t.status === 'unlicensed' || t.status === 'expiring' ? 'mute' : 'bad') }, STATUS[t.status] || t.status), t.licence && t.licence.ai ? (t.ai ? 'allowed' : 'ticked, but not in the level') : 'no',
+        h('span', { class: 'acts' }, h('button', { onclick: () => form(t, false) }, t.licence ? 'Edit' : 'Set licence'), t.licence ? h('button', { title: 'Move the end date on by one ' + (t.term === 'annual' ? 'year' : 'month'), onclick: async () => { if (!confirm(`Renew ${t.tenant} for one more ${t.term === 'annual' ? 'year' : 'month'}?`)) return; try { const r = await api('POST', `platform/tenants/${encodeURIComponent(t.tenant)}/renew`, {}); await render(); $('pl-flash').textContent = `${t.tenant} renewed to ${r.validTo}.`; } catch (e) { warn(e); } } }, 'Renew') : '')]))) : h('p', { class: 'mute' }, 'No clients yet.'),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'pl-new', onclick: () => form(null, true) }, 'New client')), box), levelCard];
+  },
   async audit() {
     const list = await api('GET', 'audit');
     return [h('div', { class: 'card' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, a.detail])))];
@@ -943,9 +994,9 @@ const views = {
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
   camStop?.(); scanStop?.(); holdRefresh = false;
-  const allowed = k => ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'platform' ? superAdmin : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
-  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k[0].toUpperCase() + k.slice(1))));
+  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k[0].toUpperCase() + k.slice(1))));
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
   if (shown !== tab) $('view').replaceChildren(h('p', { class: 'mute', id: 'loading' }, 'Loading…')); // a different screen: say so at once, so a click is seen to have worked
@@ -954,9 +1005,11 @@ async function render() {
   catch (e) { if (e.message === 'unauthorised') return signOut(); if (mine === renderSeq) $('view').replaceChildren(h('p', { class: 'bad' }, e.message)); }
   finally { rendering--; }
 }
+// A line under the header when the licence needs attention (ending soon, ended, suspended, over its limits).
+function showLicence() { const el = $('licmsg'); const t = licence && licence.message; el.hidden = !t; el.textContent = t || ''; el.className = 'card ' + (licence && (licence.readOnly || licence.status === 'grace') ? 'bad' : ''); }
 // The customer's own name and logo in the page header.
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name + '  ·  ' : ''; }
-function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { applyBrand(null); shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -981,7 +1034,7 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+    try { const m = await api('GET', 'me'); access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
     applyBrand(await api('GET', 'branding').catch(() => null));
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { if (['events', 'devices', 'dashboard'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);

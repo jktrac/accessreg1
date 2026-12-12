@@ -15,6 +15,7 @@ import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
+import { LicenceService } from './licence.ts';
 import { dirname, join } from 'node:path';
 
 // Configuration comes from the environment. No default token outside demo mode.
@@ -70,12 +71,16 @@ const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PU
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 const reports = new ReportService(store), tna = new TnaService(svc);
 const areas = new AreaMonitor(svc, reports);
+// Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
+const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM);
+const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
+if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); }
+if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
-const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
 
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup,
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence,
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

@@ -62,6 +62,7 @@ cd "$APP" || stop "The app folder is missing."
 ( for _ in $(seq 1 40); do sleep 0.5; if curl -fs -o /dev/null "http://localhost:$PORT/"; then command -v open >/dev/null 2>&1 && open "http://localhost:$PORT"; break; fi; done ) &
 say "Starting Access Register on http://localhost:$PORT  (database: $DB)"
 echo "Leave this window open while you use it. Press Control+C to stop."
-PORT="$PORT" ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BOOTSTRAP="${BOOT:-}" node --no-warnings src/main.ts
+PLATFORM="$(grep "^PLATFORM_TENANT=" "$SETTINGS" | head -1 | cut -d= -f2-)"   # optional line in settings.txt: the supplier's own tenant, which switches licensing on
+PORT="$PORT" ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BOOTSTRAP="${BOOT:-}" ACCESSCTL_PLATFORM="$PLATFORM" node --no-warnings src/main.ts
 CODE=$?
 [ "$CODE" -eq 0 ] || [ "$CODE" -eq 130 ] || stop "The app stopped with an error (see above)."

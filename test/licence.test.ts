@@ -1,0 +1,134 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { Store } from '../src/store.ts';
+import { AccessService } from '../src/service.ts';
+import { AuthService } from '../src/auth.ts';
+import { ReportService } from '../src/reports.ts';
+import { TnaService } from '../src/tna.ts';
+import { VisitService } from '../src/visits.ts';
+import { AreaMonitor } from '../src/areas.ts';
+import { LicenceService, FEATURES } from '../src/licence.ts';
+import { createApi } from '../src/api/server.ts';
+import { SimulatorDriver } from '../src/drivers/simulator.ts';
+
+const PW = 'Correct-Horse-Battery-9', NOW = Date.parse('2026-12-12T10:00:00Z');
+function setup(platform: string | undefined = 'supplier') {
+  const store = new Store(), host = { async driverFor(d: any) { const s = new SimulatorDriver(); await s.connect(d); return s; } };
+  const svc = new AccessService(store, host as any, [1]), lic = new LicenceService(store, platform);
+  if (lic.enabled) svc.limits = { person: t => lic.checkAdd(t, 'person'), device: t => lic.checkAdd(t, 'device') };
+  return { store, svc, lic };
+}
+
+test('licence: levels decide the modules, Global Flexible is ticked per client, and the level table can be changed', () => {
+  const { lic, svc } = setup(); svc.savePerson('acme', { firstName: 'A', lastName: 'B' });
+  assert.deepEqual(lic.state('acme', NOW).status, 'unlicensed'); assert.equal(lic.has('acme', 'tna', NOW), true, 'a client from before licensing keeps everything until a licence is set');
+  assert.equal(lic.state('acme', NOW).ai, false, 'except AI, which always needs the supplier\'s explicit yes');
+  lic.set('acme', { level: 'basic', maxPeople: 10, maxDevices: 2, term: 'monthly', validTo: '2027-01-31' }, 'sa');
+  let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', [], 10, 2, 1, false, false]);
+  assert.throws(() => lic.require('acme', 'visitors', NOW), /Visitors and contractors is not part of your licence \(Basic\)\. Contact your supplier/);
+  lic.set('acme', { level: 'standard' }); s = lic.state('acme', NOW);
+  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding'], null, undefined], 'no limits and no end date unless given');
+  lic.set('acme', { level: 'enterprise', ai: true }); assert.deepEqual([lic.state('acme', NOW).features.length, lic.state('acme', NOW).ai], [Object.keys(FEATURES).length, true]);
+  lic.set('acme', { level: 'enterprise' }); assert.equal(lic.state('acme', NOW).ai, false, 'AI is in the level but the supplier has not switched it on for this client');
+  lic.set('acme', { level: 'flexible', features: ['apb', 'tna'], ai: true }); assert.deepEqual([lic.state('acme', NOW).features, lic.state('acme', NOW).ai], [['tna', 'apb'], false], 'AI ticked without the AI module does nothing');
+  lic.set('acme', { level: 'flexible', features: ['ai'], ai: true }); assert.equal(lic.state('acme', NOW).ai, true);
+  // the supplier moves a module into Basic
+  lic.setLevels({ basic: ['visitors'], standard: ['visitors', 'tna'], enterprise: Object.keys(FEATURES) }, 'sa');
+  lic.set('acme', { level: 'basic' }); assert.deepEqual(lic.state('acme', NOW).features, ['visitors']);
+  for (const [bad, re] of [[{ level: 'gold' }, /choose a level/], [{ level: 'basic', maxPeople: -1 }, /whole number/], [{ level: 'basic', maxDevices: 1.5 }, /whole number/], [{ level: 'basic', term: 'weekly' }, /monthly or annual/],
+    [{ level: 'basic', validTo: '31/01/2027' }, /2027-01-31/], [{ level: 'flexible', features: ['teleport'] }, /unknown module/]] as const) assert.throws(() => lic.set('acme', bad), re, JSON.stringify(bad));
+  assert.throws(() => lic.setLevels({ basic: ['x'], standard: [], enterprise: [] }), /not valid/); assert.throws(() => lic.set('supplier', { level: 'basic' }), /platform tenant needs no licence/);
+  assert.deepEqual([lic.state('supplier', NOW).status, lic.state('supplier', NOW).ai, lic.state('supplier', NOW).maxPeople], ['platform', true, null]);
+  const off = setup('').lic; assert.deepEqual([off.enabled, off.state('anyone', NOW).status, off.has('anyone', 'ai', NOW)], [false, 'off', true], 'no platform tenant named: licensing is off and everything is allowed');
+});
+
+test('licence: the numbers of active people and terminals are held to what was bought', () => {
+  const { lic, svc, store } = setup();
+  const a = svc.savePerson('acme', { firstName: 'A', lastName: 'One' }), b = svc.savePerson('acme', { firstName: 'B', lastName: 'Two' });
+  svc.addDevice('acme', { id: 'd1', name: 'Gate', vendor: 'simulator', host: 'h' });
+  lic.set('acme', { level: 'standard', maxPeople: 3, maxDevices: 1 });
+  svc.savePerson('acme', { firstName: 'C', lastName: 'Three' });
+  assert.throws(() => svc.savePerson('acme', { firstName: 'D', lastName: 'Four' }), /Your licence allows 3 active people and you have 3\. Suspend or remove someone, or contact your supplier for more\./);
+  svc.savePerson('acme', { firstName: 'V', lastName: 'Visitor', kind: 'visitor' }); svc.savePerson('acme', { firstName: 'S', lastName: 'Suspended', status: 'suspended' });
+  assert.equal(lic.usage('acme').people, 3, 'visitors and suspended people are not counted');
+  svc.savePerson('acme', { ...store.getPerson('acme', a.id)!, phone: '0821234567' });              // editing someone who already counts is always fine
+  svc.savePerson('acme', { ...store.getPerson('acme', b.id)!, status: 'suspended' });               // freeing a place
+  const d = svc.savePerson('acme', { firstName: 'D', lastName: 'Four' });
+  assert.throws(() => svc.savePerson('acme', { ...store.getPerson('acme', b.id)!, status: 'active' }), /allows 3 active people/, 're-activating needs a free place too');
+  const v = store.listPeople('acme').find(p => p.kind === 'visitor')!; assert.throws(() => svc.savePerson('acme', { ...v, kind: 'employee' }), /allows 3 active people/, 'so does turning a visitor into staff');
+  assert.throws(() => svc.addDevice('acme', { id: 'd2', name: 'Dock', vendor: 'simulator', host: 'h' }), /Your licence allows 1 terminal\(s\) and you have 1\./);
+  // the supplier lowers the limit below what is in use: nothing breaks, the client is told, nothing more can be added
+  lic.set('acme', { level: 'standard', maxPeople: 2, maxDevices: 1 });
+  const s = lic.state('acme', NOW); assert.equal(s.readOnly, false); assert.match(s.message!, /over your licence: 3 active people \(licence: 2\)\. Nothing stops working/);
+  svc.savePerson('acme', { ...store.getPerson('acme', d.id)!, department: 'Stores' });
+  svc.savePerson('other', { firstName: 'X', lastName: 'Y' }); assert.equal(lic.usage('other').people, 1, 'another client is counted on its own');
+});
+
+test('licence: monthly and annual terms, warning, grace, expiry and suspension', () => {
+  const { lic, svc } = setup(); svc.savePerson('acme', { firstName: 'A', lastName: 'B' });
+  const at = (d: string) => Date.parse(d + 'T10:00:00Z'), st = (d: string) => { const s = lic.state('acme', at(d)); return [s.status, s.readOnly, s.daysLeft]; };
+  lic.set('acme', { level: 'enterprise', term: 'monthly', validTo: '2026-12-31', ai: true });
+  assert.deepEqual(st('2026-12-12'), ['expiring', false, 19].map((v, i) => i === 0 ? 'active' : v)); assert.deepEqual(st('2026-12-20'), ['expiring', false, 11]);
+  assert.match(lic.state('acme', at('2026-12-31')).message!, /ends on 2026-12-31 \(today\)/);
+  assert.deepEqual(st('2027-01-03'), ['grace', false, -3]); assert.match(lic.state('acme', at('2027-01-03')).message!, /keeps working for 5 more day\(s\)/);
+  assert.deepEqual(st('2027-01-08'), ['expired', true, -8]); assert.equal(lic.state('acme', at('2027-01-08')).ai, false, 'the AI connection stops with the licence');
+  assert.throws(() => lic.requireWritable('acme', at('2027-01-08')), /ended on 2026-12-31\. Everything can be viewed, nothing can be changed\. Doors and terminals keep working/);
+  lic.requireWritable('acme', at('2027-01-03'));
+  // renewing moves the end date on by one term
+  assert.equal(lic.renew('acme', 'sa', at('2026-12-20')).validTo, '2027-01-31'); assert.equal(lic.renew('acme', 'sa', at('2026-12-20')).validTo, '2027-02-28', '31 January plus a month is the end of February');
+  lic.set('acme', { level: 'enterprise', term: 'annual', validTo: '2026-11-30' }); assert.equal(lic.renew('acme', 'sa', at('2026-12-12')).validTo, '2027-12-12', 'renewing after it lapsed runs from today, not from the old date');
+  lic.set('acme', { level: 'enterprise', term: 'annual', validTo: '2028-02-29' }); assert.equal(lic.renew('acme', 'sa', at('2026-12-12')).validTo, '2029-02-28');
+  assert.throws(() => lic.renew('nobody'), (e: any) => e.status === 404);
+  lic.set('acme', { level: 'enterprise', suspended: true, validTo: '2030-01-01' }); assert.deepEqual(st('2026-12-12').slice(0, 2), ['suspended', true]);
+  assert.equal(lic.renew('acme', 'sa', at('2026-12-12')).suspended, undefined, 'renewing lifts a suspension');
+});
+
+test('licence API: modules are refused by name, an expired client is read-only, and only super admins reach the platform screens', async t => {
+  const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), tna = new TnaService(svc), visits = new VisitService(svc, 'a-secret-key-of-enough-length'), areas = new AreaMonitor(svc, reports);
+  await auth.createAdmin('supplier', 'super', PW, 'admin'); await auth.createAdmin('supplier', 'staff', PW, 'operator');
+  const server = createApi(svc, { auth, reports, tna, visits, areas, licence: lic }); await new Promise<void>(r => server.listen(0, r)); t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
+  const login = async (tenant: string, u: string) => ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant, username: u, password: PW }) })).json()) as any).token as string;
+  const call = async (tok: string, m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
+  const sa = await login('supplier', 'super');
+  assert.deepEqual([(await call(sa, 'GET', 'me')).json.superAdmin, (await call(sa, 'GET', 'me')).json.licence.status], [true, 'platform']);
+  // a new client: name, first admin and licence in one step
+  for (const [bad, re] of [[{ tenant: 'A B' }, /small letters, digits and hyphens/], [{ tenant: 'supplier' }, /already exists/], [{ licence: { level: 'gold' } }, /choose a level/], [{ password: 'short' }, /./]] as const) {
+    const r = await call(sa, 'POST', 'platform/tenants', { ...{ tenant: 'acme', username: 'admin1', password: PW, licence: { level: 'basic', maxPeople: 2, maxDevices: 1, term: 'monthly', validTo: '2099-01-31' } }, ...(bad as any) });
+    assert.ok(r.status >= 400 && re.test(r.json.error), JSON.stringify(bad) + ' -> ' + r.json.error);
+  }
+  assert.ok(!store.allTenants().includes('acme'), 'a refused new client leaves nothing behind');
+  assert.equal((await call(sa, 'POST', 'platform/tenants', { tenant: 'acme', username: 'admin1', password: PW, licence: { level: 'basic', maxPeople: 2, maxDevices: 1, term: 'monthly', validTo: '2099-01-31' } })).status, 201);
+  const c = await login('acme', 'admin1'), meC = (await call(c, 'GET', 'me')).json;
+  assert.deepEqual([meC.superAdmin, meC.licence.levelName, meC.licence.maxPeople, meC.licence.features], [false, 'Basic', 2, []]);
+  // Basic: the core works, modules outside it are refused by name
+  assert.equal((await call(c, 'POST', 'people', { firstName: 'A', lastName: 'One' })).status, 201); assert.equal((await call(c, 'POST', 'people', { firstName: 'B', lastName: 'Two' })).status, 201);
+  assert.match((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).json.error, /allows 2 active people/);
+  assert.equal((await call(c, 'POST', 'devices', { id: 'd1', name: 'Gate', vendor: 'simulator', host: 'h', areaId: 'yard', direction: 'in' })).status, 201);
+  assert.match((await call(c, 'POST', 'devices', { id: 'd2', name: 'Dock', vendor: 'simulator', host: 'h' })).json.error, /allows 1 terminal/);
+  for (const [m, p, word] of [['GET', 'visits', 'Visitors'], ['GET', 'tna/timesheet', 'Time & attendance'], ['GET', 'reports/tna.late', 'Time & attendance'], ['GET', 'reports/onsite?format=pdf', 'PDF reports'], ['POST', 'roles', 'User types'],
+    ['POST', 'areas/yard', 'Anti-passback'], ['POST', 'branding', 'Company name and logo'], ['GET', 'report-schedules', 'Reports emailed']] as const) {
+    const r = await call(c, m, p, m === 'POST' ? {} : undefined); assert.deepEqual([r.status, r.json.error.includes(word) && /not part of your licence \(Basic\)/.test(r.json.error)], [403, true], `${m} ${p}: ${r.json.error}`);
+  }
+  for (const p of ['people', 'devices', 'events', 'dashboard', 'reports/onsite', 'reports/onsite?format=csv', 'tna/shifts', 'roles', 'areas', 'branding']) assert.equal((await call(c, 'GET', p)).status, 200, p + ' is in every level');
+  // the supplier upgrades the client: it applies on the client's next request
+  assert.equal((await call(sa, 'POST', 'platform/tenants/acme/licence', { level: 'standard', maxPeople: 5, maxDevices: 1, term: 'annual', validTo: '2099-01-31' })).status, 200);
+  assert.equal((await call(c, 'GET', 'visits')).status, 200); assert.equal((await call(c, 'GET', 'tna/timesheet')).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).status, 201);
+  assert.equal((await call(c, 'POST', 'areas/yard', {})).status, 403, 'anti-passback is Enterprise');
+  const list = (await call(sa, 'GET', 'platform/tenants')).json, row = list.tenants.find((x: any) => x.tenant === 'acme');
+  assert.deepEqual([list.tenants.map((x: any) => x.tenant), row.levelName, row.people, row.maxPeople, row.devices, row.status, row.admins, Object.keys(list.levelNames)], [['acme'], 'Standard', 3, 5, 1, 'active', 1, ['basic', 'standard', 'enterprise', 'flexible']]);
+  assert.equal((await call(sa, 'POST', 'platform/levels', { basic: ['visitors'], standard: list.levels.standard, enterprise: list.levels.enterprise })).status, 200);
+  assert.equal((await call(sa, 'POST', 'platform/tenants/acme/renew', {})).json.validTo, '2100-01-31');
+  assert.equal((await call(sa, 'POST', 'platform/tenants/ghost/licence', { level: 'basic' })).status, 404);
+  // nobody but a full admin of the platform tenant gets in, and a client cannot set its own licence
+  for (const tok of [c, await login('supplier', 'staff')]) for (const [m, p] of [['GET', 'platform/tenants'], ['POST', 'platform/tenants/acme/licence'], ['POST', 'platform/levels']] as const) assert.equal((await call(tok, m, p, m === 'POST' ? {} : undefined)).status, 403, `${m} ${p}`);
+  // suspended: look, do not touch; signing out still works; the supplier is never locked out
+  await call(sa, 'POST', 'platform/tenants/acme/licence', { level: 'standard', suspended: true });
+  assert.equal((await call(c, 'GET', 'people')).status, 200); assert.match((await call(c, 'GET', 'me')).json.licence.message, /suspended/);
+  const blocked = await call(c, 'POST', 'people', { firstName: 'D', lastName: 'Four' }); assert.deepEqual([blocked.status, /suspended\. Everything can be viewed, nothing can be changed/.test(blocked.json.error)], [403, true]);
+  assert.equal((await call(c, 'PATCH', `people/${(await call(c, 'GET', 'people')).json[0].id}`, { status: 'suspended' })).status, 403);
+  assert.equal((await call(sa, 'POST', 'platform/tenants/acme/renew', {})).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'D', lastName: 'Four' })).status, 201, 'renewed: working again');
+  assert.equal((await call(c, 'POST', 'logout', {})).status, 200);
+  assert.ok(store.auditLog('supplier').some((x: any) => x.action === 'licence.set') && store.auditLog('acme').some((x: any) => x.action === 'licence.changed'), 'on both audit trails');
+});

@@ -101,6 +101,7 @@ export class AccessService {
   // ---- devices
   addDevice(tenantId: string, d: Omit<Device, 'id' | 'tenantId'> & { id?: string }, actor = 'system'): Device {
     const dev: Device = { ...d, id: d.id ?? randomUUID(), tenantId };
+    if (!this.store.listDevices(tenantId).some(x => x.id === dev.id)) this.limits?.device(tenantId);
     this.store.saveDevice(dev);
     this.store.audit(tenantId, actor, 'device.add', { id: dev.id, vendor: dev.vendor });
     // bring the new device up to date with everyone already in the tenant
@@ -276,12 +277,18 @@ export class AccessService {
    * employee number and an end date. `enforceRequired` is set by the screens and the import, so that compulsory fields
    * are insisted on there but internal callers (visitor check-in, expiry sweeps) are never blocked.
    */
+  /** Set when licensing is on: called before one more active person or one more terminal is taken on, and throws if the licence is full. */
+  limits?: { person(tenantId: string): void; device(tenantId: string): void };
+
   savePerson(tenantId: string, input: Partial<Person> & Pick<Person, 'firstName' | 'lastName'>, actor = 'system', opts: { enforceRequired?: boolean } = {}): Person {
     const existing = input.id ? this.store.getPerson(tenantId, input.id) : undefined;
     const p: Person = {
       kind: 'employee', status: 'active', accessGroupIds: [], ...existing, ...input,
       id: input.id ?? randomUUID(), tenantId,
     };
+    // someone who starts to count towards the licence: new and active, re-activated, or a visitor turned into staff
+    const counts = (x?: Person) => !!x && x.status === 'active' && x.kind !== 'visitor';
+    if (counts(p) && !counts(existing)) this.limits?.person(tenantId);
     if (!Array.isArray(p.accessGroupIds)) throw new HttpError(400, 'accessGroupIds must be a list');
     if (p.shiftId && !this.store.listShifts(tenantId).some(s => s.id === p.shiftId)) throw new HttpError(400, 'unknown shift');
     const known = new Set(this.store.listGroups(tenantId).map(g => g.id));

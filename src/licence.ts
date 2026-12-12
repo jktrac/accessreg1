@@ -1,0 +1,132 @@
+// Licensing: what each client (tenant) has bought, for how long, and how much of it they may use.
+//
+// Switched on by naming the platform tenant (ACCESSCTL_PLATFORM): the supplier's own tenant, whose full admins are
+// "super admins". They set each client's level, limits, term and expiry. With no platform tenant named, licensing is off
+// and everything is allowed (a single-company installation).
+//
+// What a level contains is a table the super admins can change. "Global Flexible" has no fixed content: its modules are
+// ticked client by client.
+import type { Store } from './store.ts';
+import { HttpError } from './service.ts';
+
+export const FEATURES: Record<string, string> = {
+  visitors: 'Visitors and contractors', tna: 'Time & attendance', alerts: 'Email alerts', pdf: 'PDF reports', schedules: 'Reports emailed on a schedule',
+  branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback and occupancy limits',
+  agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)',
+};
+export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
+/** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: [], standard: ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding'], enterprise: Object.keys(FEATURES) };
+const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
+const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14;
+
+export interface Licence {
+  level: string; /** Global Flexible only: the modules ticked for this client. */ features?: string[];
+  /** Active employees and contractors allowed (visitors are not counted). null: no limit. */ maxPeople: number | null;
+  maxDevices: number | null;
+  term: 'monthly' | 'annual'; /** Last day the licence is valid, YYYY-MM-DD. Empty: no end date. */ validTo?: string;
+  /** The supplier's half of the AI double knock. The client's admin still has to switch it on and create a key. */ ai: boolean;
+  suspended?: boolean; note?: string;
+}
+export type LicenceStatus = 'off' | 'platform' | 'unlicensed' | 'active' | 'expiring' | 'grace' | 'expired' | 'suspended';
+export interface LicenceState {
+  status: LicenceStatus; level: string; levelName: string; features: string[]; ai: boolean;
+  maxPeople: number | null; people: number; maxDevices: number | null; devices: number;
+  term?: string; validTo?: string; daysLeft?: number; /** A sentence for the client's admins when something needs attention. */ message?: string; readOnly: boolean;
+}
+
+export class LicenceService {
+  private store: Store; readonly platformTenant?: string;
+  constructor(store: Store, platformTenant?: string) { this.store = store; this.platformTenant = platformTenant?.trim() || undefined; }
+  get enabled() { return !!this.platformTenant; }
+  isPlatform(tenant: string) { return this.enabled && tenant === this.platformTenant; }
+
+  /** Which modules each fixed level contains. */
+  levels(): Record<string, string[]> {
+    const raw = this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {};
+    return Object.fromEntries(Object.keys(DEFAULT_LEVELS).map(k => [k, (saved[k] ?? DEFAULT_LEVELS[k]).filter((f: string) => f in FEATURES)]));
+  }
+  setLevels(input: any, actor = 'system') {
+    const next: Record<string, string[]> = {};
+    for (const k of Object.keys(DEFAULT_LEVELS)) {
+      const v = input?.[k]; if (!Array.isArray(v) || !v.every(f => typeof f === 'string' && f in FEATURES)) throw new HttpError(400, `the modules for ${LEVELS[k]} are not valid`);
+      next[k] = Object.keys(FEATURES).filter(f => v.includes(f));
+    }
+    this.store.setSetting(PLATFORM_KEY, 'levels', JSON.stringify(next));
+    this.store.audit(this.platformTenant ?? PLATFORM_KEY, actor, 'licence.levels', next);
+    return next;
+  }
+
+  get(tenant: string): Licence | undefined { const raw = this.store.getSetting(tenant, 'licence'); return raw ? JSON.parse(raw) : undefined; }
+  set(tenant: string, input: any, actor = 'system'): Licence {
+    if (this.isPlatform(tenant)) throw new HttpError(400, 'the platform tenant needs no licence');
+    const level = String(input?.level ?? ''); if (!(level in LEVELS)) throw new HttpError(400, 'choose a level: Basic, Standard, Enterprise or Global Flexible');
+    const limit = (v: any, what: string): number | null => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new HttpError(400, `the number of ${what} must be a whole number, or empty for no limit`);
+      return n;
+    };
+    const term = input.term ?? 'monthly'; if (term !== 'monthly' && term !== 'annual') throw new HttpError(400, 'the term is monthly or annual');
+    let validTo: string | undefined;
+    if (input.validTo) { validTo = String(input.validTo); if (!/^\d{4}-\d\d-\d\d$/.test(validTo) || Number.isNaN(Date.parse(validTo + 'T00:00:00Z'))) throw new HttpError(400, 'the end date must look like 2027-01-31'); }
+    let features: string[] | undefined;
+    if (level === 'flexible') { const f = input.features ?? []; if (!Array.isArray(f) || !f.every((x: any) => typeof x === 'string' && x in FEATURES)) throw new HttpError(400, 'unknown module'); features = Object.keys(FEATURES).filter(x => f.includes(x)); }
+    const lic: Licence = { level, features, maxPeople: limit(input.maxPeople, 'people'), maxDevices: limit(input.maxDevices, 'terminals'), term, validTo, ai: input.ai === true, suspended: input.suspended === true || undefined,
+      note: typeof input.note === 'string' ? input.note.trim().slice(0, 200) || undefined : undefined };
+    this.store.setSetting(tenant, 'licence', JSON.stringify(lic));
+    this.store.audit(this.platformTenant ?? tenant, actor, 'licence.set', { tenant, ...lic });
+    this.store.audit(tenant, 'supplier', 'licence.changed', { level: LEVELS[level], maxPeople: lic.maxPeople, maxDevices: lic.maxDevices, term, validTo, ai: lic.ai, suspended: !!lic.suspended }); // the client sees that it changed, not who at the supplier did it
+    return lic;
+  }
+  /** Move the end date on by one term, from the current end date or from today if that has passed. */
+  renew(tenant: string, actor = 'system', now = Date.now()): Licence {
+    const lic = this.get(tenant); if (!lic) throw new HttpError(404, 'this client has no licence yet');
+    const today = new Date(now).toISOString().slice(0, 10), from = lic.validTo && lic.validTo > today ? lic.validTo : today, d = new Date(from + 'T00:00:00Z');
+    const day = d.getUTCDate(); d.setUTCDate(1);
+    if (lic.term === 'annual') d.setUTCFullYear(d.getUTCFullYear() + 1); else d.setUTCMonth(d.getUTCMonth() + 1);
+    d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));   // 31 January + 1 month = 28 February, not 3 March
+    return this.set(tenant, { ...lic, validTo: d.toISOString().slice(0, 10), suspended: false }, actor);
+  }
+
+  /** People who count towards the licence: active employees and contractors. Visitors, and suspended or expired people, do not. */
+  usage(tenant: string) { return { people: this.store.listPeople(tenant).filter(p => p.status === 'active' && p.kind !== 'visitor').length, devices: this.store.listDevices(tenant).length }; }
+
+  state(tenant: string, now = Date.now()): LicenceState {
+    const all = Object.keys(FEATURES), u = this.usage(tenant), open = { features: all, ai: true, maxPeople: null, maxDevices: null, ...u, readOnly: false };
+    if (!this.enabled) return { status: 'off', level: '', levelName: '', ...open };
+    if (this.isPlatform(tenant)) return { status: 'platform', level: '', levelName: 'Platform', ...open };
+    const lic = this.get(tenant);
+    if (!lic) return { status: 'unlicensed', level: '', levelName: 'No licence set', ...open, ai: false };  // a client from before licensing: keeps working until the supplier sets a licence, but AI needs the explicit knock
+    const features = lic.level === 'flexible' ? lic.features ?? [] : this.levels()[lic.level] ?? [], levelName = LEVELS[lic.level];
+    const base = { level: lic.level, levelName, features, ai: lic.ai && features.includes('ai'), maxPeople: lic.maxPeople, maxDevices: lic.maxDevices, ...u, term: lic.term, validTo: lic.validTo };
+    if (lic.suspended) return { ...base, status: 'suspended', ai: false, readOnly: true, message: 'This licence is suspended. Everything can be viewed, nothing can be changed. Please contact your supplier.' };
+    const over = [lic.maxPeople !== null && u.people > lic.maxPeople ? `${u.people} active people (licence: ${lic.maxPeople})` : '', lic.maxDevices !== null && u.devices > lic.maxDevices ? `${u.devices} terminals (licence: ${lic.maxDevices})` : ''].filter(Boolean);
+    const overMsg = over.length ? `You are over your licence: ${over.join(' and ')}. Nothing stops working, but no more can be added.` : undefined;
+    if (!lic.validTo) return { ...base, status: 'active', readOnly: false, message: overMsg };
+    const daysLeft = Math.floor((Date.parse(lic.validTo + 'T23:59:59Z') - now) / DAY);
+    if (daysLeft < -GRACE_DAYS) return { ...base, status: 'expired', daysLeft, ai: false, readOnly: true, message: `The licence ended on ${lic.validTo}. Everything can be viewed, nothing can be changed. Doors and terminals keep working. Please contact your supplier to renew.` };
+    if (daysLeft < 0) return { ...base, status: 'grace', daysLeft, readOnly: false, message: `The licence ended on ${lic.validTo}. It keeps working for ${GRACE_DAYS + daysLeft + 1} more day(s). Please contact your supplier to renew.` };
+    if (daysLeft <= WARN_DAYS) return { ...base, status: 'expiring', daysLeft, readOnly: false, message: overMsg ?? `The licence ends on ${lic.validTo} (${daysLeft === 0 ? 'today' : `in ${daysLeft} day(s)`}).` };
+    return { ...base, status: 'active', daysLeft, readOnly: false, message: overMsg };
+  }
+  has(tenant: string, feature: string, now = Date.now()) { return this.state(tenant, now).features.includes(feature); }
+  /** Refuse something the client's level does not include. */
+  require(tenant: string, feature: string, now = Date.now()) {
+    const s = this.state(tenant, now);
+    if (!s.features.includes(feature)) throw new HttpError(403, `${FEATURES[feature]} is not part of your licence (${s.levelName}). Contact your supplier to add it.`);
+  }
+  /** Refuse changes while the licence is expired or suspended. Viewing, and the doors themselves, are never stopped. */
+  requireWritable(tenant: string, now = Date.now()) { const s = this.state(tenant, now); if (s.readOnly) throw new HttpError(403, s.message ?? 'The licence does not allow changes.'); }
+  /** Refuse one more active person or terminal than the licence allows. */
+  checkAdd(tenant: string, what: 'person' | 'device', now = Date.now()) {
+    const s = this.state(tenant, now), max = what === 'person' ? s.maxPeople : s.maxDevices, have = what === 'person' ? s.people : s.devices;
+    if (max !== null && have >= max) throw new HttpError(403, what === 'person'
+      ? `Your licence allows ${max} active people and you have ${have}. Suspend or remove someone, or contact your supplier for more.`
+      : `Your licence allows ${max} terminal(s) and you have ${have}. Contact your supplier for more.`);
+  }
+
+  /** Every client with its licence and usage, for the super admins. */
+  overview(now = Date.now()) {
+    return this.store.allTenants().filter(t => t !== PLATFORM_KEY && !this.isPlatform(t)).sort().map(t => ({ tenant: t, licence: this.get(t) ?? null, ...this.state(t, now), admins: this.store.countAdmins(t) }));
+  }
+}

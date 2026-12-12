@@ -129,7 +129,10 @@ export class AlertService {
       if (to.length) this.raise(tenant, { ...r, quietMinutes: 0 }, { reason: n.message, time: this.localTime(tenant, new Date(now).toISOString()), person: '', device: '', area: '', area_text: '', event: '' }, n.message, to, now);
     }
   }
+  /** Set when licensing is on: alerts stop for a client whose licence no longer includes them. */
+  licensed?: (tenant: string) => boolean;
   private raise(tenant: string, r: AlertRule, values: Record<string, string>, key: string, to: string[], now: number) {
+    if (this.licensed && !this.licensed(tenant)) return;
     const k = `${tenant}|${r.id}|${key}`, prev = this.last.get(k);
     if (prev && r.quietMinutes > 0 && now - prev.at < r.quietMinutes * 60_000) { prev.held++; return; }
     const hourAgo = new Date(now - 3_600_000).toISOString();

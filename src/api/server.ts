@@ -17,6 +17,7 @@ import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
 import type { BackupJob } from '../backup.ts';
 import { getBranding, setBranding } from '../branding.ts';
+import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -38,6 +39,8 @@ export interface ApiOptions {
   schedules?: ReportScheduler;
   areas?: AreaMonitor;
   backup?: BackupJob;
+  /** Levels, limits and expiry per client, and the super-admin screens. Absent or not enabled: everything is allowed. */
+  licence?: LicenceService;
   loginsPerMinute?: number;
 }
 
@@ -170,12 +173,27 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'visits' && b && !['verify', 'purge'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
       }
       const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
+      // The licence: an expired or suspended client can look but not change; a module outside its level is refused by name.
+      const lic = opts.licence?.enabled ? opts.licence : undefined, superAdmin = !!lic && lic.isPlatform(tenant) && me.role === 'admin' && !me.access;
+      if (lic) {
+        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '')) lic.requireWritable(tenant);
+        const q = url.searchParams, feature =
+          ['visits', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
+          : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
+          : a === 'reports' && b?.startsWith('tna.') ? 'tna'
+          : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
+          : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
+          : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
+          : (a === 'areas' && m !== 'GET') || a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
+        if (feature) lic.require(tenant, feature);
+      }
+
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
       const may = (right: string) => me.access ? !!me.extras?.includes(right) : me.role === 'admin';
       const mustMay = (right: string) => { if (!may(right)) throw new HttpError(403, `Your role${me.roleName ? ` (${me.roleName})` : ''} may not do this: ${EXTRAS[right].toLowerCase()}. An admin can give a role that right under Admins.`); };
 
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -185,6 +203,24 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor); return send(201, { ok: true }); }
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
+      }
+      if (a === 'platform' && lic) {
+        // The supplier's own screens: every client, what they have bought, and what each level contains.
+        if (!superAdmin) throw new HttpError(403, 'forbidden');
+        if (b === 'tenants' && !c && m === 'GET') return send(200, { tenants: lic.overview(), levels: lic.levels(), levelNames: LEVELS, features: FEATURES });
+        if (b === 'tenants' && !c && m === 'POST') {                  // a new client: its name, its first admin, its licence
+          const name = String(body.tenant ?? '').trim().toLowerCase();
+          if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(name)) throw new HttpError(400, 'the client name must be 2 to 31 characters: small letters, digits and hyphens');
+          if (svc.store.allTenants().includes(name)) throw new HttpError(409, 'a client with that name already exists');
+          if (!opts.auth) throw new HttpError(404, 'not found');
+          const first = lic.set(name, body.licence ?? {}, actor);       // validate the licence before the account exists, so a refused licence leaves nothing behind
+          try { await opts.auth.createAdmin(name, String(body.username ?? ''), String(body.password ?? ''), 'admin', `${actor} (supplier)`); }
+          catch (e) { svc.store.deleteSetting(name, 'licence'); throw e; }
+          return send(201, { tenant: name, licence: first });
+        }
+        if (b === 'tenants' && c && d === 'licence' && m === 'POST') { if (!svc.store.allTenants().includes(c)) throw new HttpError(404, 'client not found'); return send(200, lic.set(c, body, actor)); }
+        if (b === 'tenants' && c && d === 'renew' && m === 'POST') return send(200, lic.renew(c, actor));
+        if (b === 'levels' && m === 'POST') return send(200, lic.setLevels(body, actor));
       }
       if (a === 'branding' && !b) {                                    // the customer's name and logo: everyone signed in sees them, an admin sets them
         const out = (x: ReturnType<typeof getBranding>) => ({ name: x.name ?? '', logo: x.logo ? { width: x.logo.width, height: x.logo.height, dataUrl: `data:image/${x.logo.type};base64,${x.logo.base64}` } : null });
@@ -371,7 +407,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || opts.tna)).filter(([k]) => k !== 'apbstatus' || opts.areas));
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apb')))));
           return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });

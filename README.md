@@ -301,6 +301,50 @@ Events can send emails. Settings (admins) has three parts.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
 - Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
 
+## Licensing: levels, limits and terms
+
+For a supplier running the system for several clients (SaaS). Switched on by naming the supplier's own tenant: `ACCESSCTL_PLATFORM=<tenant>` (or a line `PLATFORM_TENANT=<tenant>` in `settings.txt` for the Mac start file). Full admins of that tenant are **super admins** and get a "Clients & licences" screen. Without the setting, licensing is off and everything is allowed.
+
+**Per client the super admin sets:**
+
+- **Level:** Basic, Standard, Enterprise or Global Flexible.
+- **Active people allowed** and **terminals allowed** (empty: no limit). People counted are active employees and contractors. Visitors and suspended people are not counted.
+- **Billed:** monthly or annual, and a **valid-to** date (empty: no end date). "Renew" moves the date on by one month or one year.
+- **Allow AI connection** (the supplier's half of the two-switch control), **suspended**, and a private note.
+
+"New client" creates the client's name, its first admin account and its licence in one step.
+
+**What each level contains** is a table on the same screen that super admins can change. People, terminals, events, access groups, the dashboard and on-screen and CSV reports are in every level. The starting table:
+
+| Module | Basic | Standard | Enterprise |
+|---|---|---|---|
+| Visitors and contractors | | yes | yes |
+| Time & attendance | | yes | yes |
+| Email alerts | | yes | yes |
+| PDF reports | | yes | yes |
+| Reports emailed on a schedule | | yes | yes |
+| Company name and logo | | yes | yes |
+| User types with rights, site/area limits | | | yes |
+| Anti-passback and occupancy limits | | | yes |
+| Site agents | | | yes |
+| AI connection | | | yes |
+
+**Global Flexible** has no fixed content: its modules are ticked client by client.
+
+**How it is enforced**
+
+- A module outside the licence is refused by the server by name ("Time & attendance is not part of your licence (Basic)"), its menu and buttons are hidden, and its background work stops (alerts, scheduled reports, anti-passback checks).
+- At the people or terminal limit, adding one more is refused with the numbers. Editing existing people is never blocked. If the supplier lowers a limit below what is in use, nothing stops working; the client is told and cannot add more.
+- 14 days before the end date the client's admins see a notice. After the end date there are 7 days of grace. After that, and when suspended, the client can view everything and change nothing.
+- **Doors are never affected by the licence.** Terminals decide access themselves, and events keep being collected.
+- A client existing from before licensing was switched on has "no licence set": it keeps everything, without limits, until the supplier sets one. The supplier's own tenant is never limited.
+- The client sees its level, usage and end date under Settings > "Your licence". Licence changes are on both audit trails.
+
+**Limits of this version**
+
+- It protects a server the supplier runs. On a server the client runs themselves, someone with access to the machine could change the setting or the database. A signed licence key for on-premises installations is not built.
+- No prices, invoices or payment: this records what was sold and enforces it. No automatic renewal, no email to the supplier when a licence is about to end, no usage history per month.
+
 ## Company name and logo
 
 Settings > "Company name and logo" (admins). Each tenant sets its own.

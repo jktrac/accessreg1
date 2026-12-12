@@ -182,7 +182,10 @@ export class Store {
   emailsSince(tenant: string, sinceIso: string): number { return (this.db.prepare('select json from email where tenant=?').all(tenant) as any[]).filter(r => JSON.parse(r.json).at >= sinceIso).length; }
   purgeEmails(beforeMs: number) { this.db.prepare('delete from email where (sent_at is not null and sent_at<?) or (sent_at is null and attempts>=5 and next_at<?)').run(beforeMs, beforeMs); }
   getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }
+  deleteSetting(tenant: string, k: string) { this.db.prepare('delete from setting where tenant=? and k=?').run(tenant, k); }
   setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
+  /** Every tenant that has anything at all, including ones with only an admin account so far. */
+  allTenants(): string[] { return (this.db.prepare('select tenant from person union select tenant from device union select tenant from visit union select tenant from admin union select tenant from setting').all() as any[]).map(r => r.tenant); }
   tenants(): string[] { return (this.db.prepare('select tenant from person union select tenant from device union select tenant from visit').all() as any[]).map(r => r.tenant); }
   saveShift(tenant: string, s: { id: string }) { this.db.prepare('insert or replace into shift(id,tenant,json) values(?,?,?)').run(s.id, tenant, JSON.stringify(s)); }
   listShifts(tenant: string): any[] { return (this.db.prepare('select json from shift where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }

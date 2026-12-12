@@ -46,6 +46,8 @@ export function nextRun(s: Pick<ReportSchedule, 'frequency' | 'time' | 'weekday'
 }
 
 export class ReportScheduler {
+  /** Set when licensing is on. */
+  licensed?: (tenant: string) => boolean;
   private store: Store; private ctx: ReportContext; private mailReady: (tenant: string) => boolean; private running = false;
   constructor(ctx: ReportContext, mailReady: (tenant: string) => boolean) { this.store = ctx.store; this.ctx = ctx; this.mailReady = mailReady; }
 
@@ -88,6 +90,7 @@ export class ReportScheduler {
 
   /** Build the report and put the email in the queue. Returns a sentence saying what happened. */
   private send(tenant: string, s: ReportSchedule, now: number): string {
+    if (this.licensed && !this.licensed(tenant)) return 'Not sent: scheduled reports are not part of your licence.';
     if (!this.mailReady(tenant)) return 'Not sent: no mail server is set up (Settings).';
     const off = siteOffset(this.store, tenant), range = s.period ? periodRange(s.period, now, off) : {};
     const r = runReport(this.ctx, tenant, s.report, { ...s.params, ...range }, now);
