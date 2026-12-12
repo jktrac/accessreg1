@@ -40,6 +40,7 @@ export class Store {
       create table if not exists agent(id text primary key, tenant text, site text, name text, hash text unique, created_at text);
       create table if not exists visit(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists blacklist(id text, tenant text, hash text, json text, primary key(tenant,id));
+      create table if not exists ai_key(hash text primary key, tenant text, id text, json text);
       create table if not exists email(id integer primary key autoincrement, tenant text, json text, attempts integer default 0, next_at integer default 0, sent_at integer, error text);
       create table if not exists notification(id integer primary key autoincrement, tenant text, json text);
       create table if not exists setting(tenant text, k text, v text, primary key(tenant,k));
@@ -182,6 +183,12 @@ export class Store {
   emailsSince(tenant: string, sinceIso: string): number { return (this.db.prepare('select json from email where tenant=?').all(tenant) as any[]).filter(r => JSON.parse(r.json).at >= sinceIso).length; }
   purgeEmails(beforeMs: number) { this.db.prepare('delete from email where (sent_at is not null and sent_at<?) or (sent_at is null and attempts>=5 and next_at<?)').run(beforeMs, beforeMs); }
   getSetting(tenant: string, k: string): string | undefined { const r = this.db.prepare('select v from setting where tenant=? and k=?').get(tenant, k) as any; return r?.v; }
+  // Keys that let a client's AI assistant connect. Only a hash of each key is kept.
+  putAiKey(tenant: string, id: string, hash: string, rec: unknown) { this.db.prepare('insert or replace into ai_key(hash,tenant,id,json) values(?,?,?,?)').run(hash, tenant, id, JSON.stringify(rec)); }
+  aiKeyByHash(hash: string): { tenant: string; rec: any } | undefined { const r = this.db.prepare('select tenant, json from ai_key where hash=?').get(hash) as any; return r ? { tenant: r.tenant, rec: JSON.parse(r.json) } : undefined; }
+  listAiKeys(tenant: string): any[] { return (this.db.prepare('select json from ai_key where tenant=?').all(tenant) as any[]).map(r => JSON.parse(r.json)); }
+  updateAiKey(hash: string, rec: unknown) { this.db.prepare('update ai_key set json=? where hash=?').run(JSON.stringify(rec), hash); }
+  deleteAiKey(tenant: string, id: string): boolean { return Number(this.db.prepare('delete from ai_key where tenant=? and id=?').run(tenant, id).changes) > 0; }
   deleteSetting(tenant: string, k: string) { this.db.prepare('delete from setting where tenant=? and k=?').run(tenant, k); }
   setSetting(tenant: string, k: string, v: string) { this.db.prepare('insert or replace into setting(tenant,k,v) values(?,?,?)').run(tenant, k, v); }
   /** Every tenant that has anything at all, including ones with only an admin account so far. */

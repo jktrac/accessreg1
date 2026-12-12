@@ -281,6 +281,11 @@ function cells(r: ReportResult, cols: (readonly [string, string])[], off: number
     return k === 'event' ? String(v).replace(/_/g, ' ') : String(v);
   }));
 }
+/** A report as plain text cells with times in site time: for an AI assistant or any other reader that is not a screen. */
+export function reportTable(store: Store, tenant: string, r: ReportResult): { columns: string[]; rows: string[][]; zone: string } {
+  const off = siteOffset(store, tenant), cols = r.columns.filter(([k]) => !['idNumber', 'passportNumber', 'dateOfBirth', 'address', 'phone', 'email'].includes(k));
+  return { columns: cols.map(c => c[1]), rows: cells(r, cols, off), zone: zone(off) };
+}
 /** The lines printed under a report's title: the period, the filters, the time zone. */
 export function reportSubtitle(r: ReportResult, off: number): string[] {
   const out: string[] = [];

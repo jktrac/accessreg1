@@ -863,6 +863,38 @@ const views = {
     if (admin && licence && !['off', 'platform'].includes(licence.status)) cards.push(h('div', { class: 'card', id: 'lic-card' }, h('h3', {}, 'Your licence'),
       table(['Level', 'Active people', 'Terminals', 'Billed', 'Valid to'], [[licence.levelName, licence.maxPeople === null ? `${licence.people} (no limit)` : `${licence.people} of ${licence.maxPeople}`, licence.maxDevices === null ? `${licence.devices} (no limit)` : `${licence.devices} of ${licence.maxDevices}`, licence.term || '', licence.validTo || 'no end date']]),
       h('p', { class: 'mute' }, 'Visitors and suspended people are not counted. To change the level, the numbers or the end date, contact your supplier.')));
+    if (admin) { const ai = await api('GET', 'ai').catch(() => null); if (ai) {
+      // The client's half of the two-switch control over an AI assistant: the supplier allows it, the client's admin switches it on.
+      const url = location.origin + ai.path, msg = h('span', { id: 'ai-msg', class: 'mute' }), shown = h('div', { id: 'ai-newkey' });
+      const step = (ok, text) => h('div', { style: 'margin:4px 0' }, h('span', { class: 'pill ' + (ok ? 'ok' : 'mute') }, ok ? 'on' : 'off'), ' ' + text);
+      const sw = h('button', { id: 'ai-switch', class: ai.enabled ? '' : 'primary', onclick: async () => {
+        if (!ai.enabled && !confirm('Switch the AI connection on?\n\nAn AI assistant you give a key to will be able to read names, movements and reports from this system. That information then goes to the company that provides the assistant. Make sure this fits your privacy policy and the consent you hold from your staff.')) return;
+        if (ai.enabled && !confirm('Switch the AI connection off? Every key stops working at once. The keys are kept, and work again if you switch it back on.')) return;
+        try { await api('POST', 'ai', { enabled: !ai.enabled }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, ai.enabled ? 'Switch off' : 'Switch on');
+      sw.disabled = !ai.allowedBySupplier && !ai.enabled;
+      const nm = h('input', { id: 'ai-name', placeholder: 'e.g. Claude for the HR team', style: 'min-width:240px', maxlength: '60' });
+      const pv = h('select', { id: 'ai-provider' }, Object.entries(ai.providers).map(([k, v]) => h('option', { value: k }, v)));
+      const rl = h('select', { id: 'ai-role' }, ai.roles.map(r => h('option', { value: r.id }, r.name)));
+      const rname = id => (ai.roles.find(r => r.id === id) || { name: 'removed user type: this key no longer works' }).name;
+      cards.push(h('div', { class: 'card', id: 'ai-card' }, h('h3', {}, 'AI connection'),
+        h('p', { class: 'mute' }, 'Lets your own AI assistant look things up here: who is on site, people, terminals, events and reports. It can read, never change. It works only while both switches are on, and each key sees only what its user type may see.'),
+        step(ai.allowedBySupplier, 'Allowed by your supplier' + (ai.allowedBySupplier ? '' : ': not yet. Ask your supplier to enable AI connections for your account.')),
+        step(ai.enabled, 'Switched on by you'), h('div', { class: 'row', style: 'margin:8px 0' }, sw, msg),
+        ai.live ? [h('h3', { style: 'margin-top:14px' }, 'Keys'),
+          ai.keys.length ? table(['Name', 'For', 'Acts as', 'Key', 'Created', 'Last used', 'Calls', ''], ai.keys.map(k => [k.name, ai.providers[k.provider] || k.provider, rname(k.role), h('code', {}, k.hint), fmt(k.createdAt) + ' by ' + k.createdBy, k.lastUsedAt ? fmt(k.lastUsedAt) : 'never', String(k.calls),
+            h('button', { onclick: async () => { if (!confirm(`Revoke the key "${k.name}"? Whatever uses it stops working at once.`)) return; try { await api('DELETE', 'ai/keys/' + k.id); render(); } catch (e) { warn(e); } } }, 'Revoke')])) : h('p', { class: 'mute' }, 'No keys yet.'),
+          h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Name for the new key', nm), fld('Assistant', pv), fld('Acts as this user type', rl),
+            h('button', { id: 'ai-create', class: 'primary', onclick: async () => { try {
+              const r = await api('POST', 'ai/keys', { name: nm.value, provider: pv.value, role: rl.value });
+              const keyBox = h('input', { id: 'ai-keyvalue', value: r.key, readonly: '', style: 'min-width:460px;font-family:ui-monospace,monospace' });
+              shown.replaceChildren(h('div', { class: 'card', style: 'border-color:#1f6feb' }, h('strong', {}, 'Copy this key now. It is shown only this once.'),
+                h('div', { class: 'row', style: 'margin:8px 0' }, keyBox, h('button', { onclick: async () => { try { await navigator.clipboard.writeText(r.key); } catch { keyBox.select(); } } }, 'Copy')),
+                h('p', {}, 'Server address: ', h('code', {}, url)), h('p', {}, 'Request header: ', h('code', {}, 'Authorization: Bearer ' + r.key.slice(0, 8) + '…')),
+                h('p', { class: 'mute' }, pv.value === 'claude' ? 'In Claude: add a custom connector (or an MCP server in Claude Code or Claude Desktop), give it the server address above, and set the request header to "Authorization: Bearer" followed by the key. In Claude Code: claude mcp add --transport http access-register ' + url + ' --header "Authorization: Bearer <key>"' : 'In your assistant, add an MCP server over HTTP with the address above and send the key in an Authorization: Bearer header (or an x-api-key header).'),
+                h('button', { onclick: () => render() }, 'Done, I have copied it')));
+            } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Create key')), shown,
+          h('p', { class: 'mute' }, 'Give each assistant its own key and its own user type (Admins screen), so it sees no more than it needs. The assistant must be able to reach this server over HTTPS. Every question it asks is on the Audit screen.')] : ''));
+    } }
     if (admin && licensed('branding')) { const br = await api('GET', 'branding').catch(() => null); if (br) {
       const nm = h('input', { id: 'br-name', value: br.name, placeholder: 'Your company name', style: 'min-width:260px', maxlength: '80' });
       const file = h('input', { id: 'br-file', type: 'file', accept: 'image/png,image/jpeg' }), msg = h('span', { id: 'br-msg', class: 'mute' });

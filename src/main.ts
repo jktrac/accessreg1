@@ -16,6 +16,7 @@ import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
 import { LicenceService } from './licence.ts';
+import { AiService } from './ai.ts';
 import { dirname, join } from 'node:path';
 
 // Configuration comes from the environment. No default token outside demo mode.
@@ -80,7 +81,7 @@ if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), 
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
 
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence,
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai: new AiService(store, licence), mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

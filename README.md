@@ -301,6 +301,49 @@ Events can send emails. Settings (admins) has three parts.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
 - Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
 
+## AI connection (MCP)
+
+A client can connect their own AI assistant, which can then answer questions such as "who is on site at the Durban branch?" or "who was late this week?" from live data.
+
+**Two switches ("double knock")**
+
+1. **The supplier** allows it for that client: the "Allow this client to connect an AI assistant" tick on the licence, on a level that includes the AI module. With licensing off there is no supplier, and this switch counts as on.
+2. **The client's admin** switches it on under Settings > "AI connection" (with a notice that data will go to the assistant's provider), then creates a key.
+
+Either side can switch off at any time and every key stops at once. A suspended or expired licence stops it too.
+
+**Keys**
+
+- Each key has a name, the assistant it is for, and the **user type it acts as**: Viewer, or one of the client's own user types. The assistant sees exactly what that user type may view, within its sites and areas, and within the client's licence.
+- A key is shown once, when it is created. Only a hash is stored. Up to 10 keys; each can be revoked on its own. The list shows when each was last used and how often.
+- Every question an assistant asks is written to the client's audit trail with the key's name.
+- At most 120 requests a minute per key.
+
+**What an assistant can do (read-only)**
+
+| Tool | Answers |
+|---|---|
+| who_is_on_site | People inside now, by area |
+| find_people | People by name, number, department or company |
+| list_terminals | Terminals with area, direction and online state |
+| recent_events | Latest events: granted, refused, breaches |
+| list_reports, run_report | Every report on the Reports screen except people details: access history, expiry, inactive users, anti-passback, time & attendance |
+
+An assistant cannot change anything: no adding or suspending people, no opening doors. It never receives ID numbers, addresses, phone numbers, email addresses, card numbers or photos.
+
+**Connecting**
+
+- Address: `https://<your server>/mcp`. Header: `Authorization: Bearer <key>` (an `x-api-key` header also works).
+- Claude: add it as a custom connector with that header, or in Claude Code: `claude mcp add --transport http access-register https://<your server>/mcp --header "Authorization: Bearer <key>"`.
+- Other assistants: anything that speaks MCP over HTTP and can send a header. The key form has a provider list so more can be added; the connection itself is the open standard.
+- The server must be reachable by the assistant over HTTPS. Put it behind a reverse proxy with a certificate; the app itself serves plain HTTP.
+
+**Standard and testing**
+
+- Speaks the current MCP revision (2026-07-28: stateless, `server/discover`, the required `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers) and also the older `initialize` handshake (2025-03-26 to 2025-11-25), on the same address.
+- Tested with the official MCP client libraries (`@modelcontextprotocol/sdk` 1.32 and `@modelcontextprotocol/client` 2.5), which both connected with the handshake, listed the tools and called them. The stateless revision is implemented from the specification and covered by this project's own tests; it has not yet been exercised by another vendor's client. Not yet tested from Claude itself.
+- Not built: OAuth sign-in (some hosted assistants require it instead of a header key), actions that change data, per-key choice of individual tools, a usage report per key.
+
 ## Licensing: levels, limits and terms
 
 For a supplier running the system for several clients (SaaS). Switched on by naming the supplier's own tenant: `ACCESSCTL_PLATFORM=<tenant>` (or a line `PLATFORM_TENANT=<tenant>` in `settings.txt` for the Mac start file). Full admins of that tenant are **super admins** and get a "Clients & licences" screen. Without the setting, licensing is off and everything is allowed.

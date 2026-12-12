@@ -18,6 +18,9 @@ import type { AreaMonitor } from '../areas.ts';
 import type { BackupJob } from '../backup.ts';
 import { getBranding, setBranding } from '../branding.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
+import { PROVIDERS, type AiService } from '../ai.ts';
+import { handleMcp } from '../mcp.ts';
+import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -41,6 +44,10 @@ export interface ApiOptions {
   backup?: BackupJob;
   /** Levels, limits and expiry per client, and the super-admin screens. Absent or not enabled: everything is allowed. */
   licence?: LicenceService;
+  /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
+  ai?: AiService;
+  /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
+  mcpOrigins?: string[];
   loginsPerMinute?: number;
 }
 
@@ -126,6 +133,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return res.end(page().replace(/<script>/g, `<script nonce="${nonce}">`));
       }
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
+      if (url.pathname === '/mcp') {                                    // a client's AI assistant: its own keys and its own rules, see mcp.ts
+        if (!opts.ai || !opts.reports) return send(404, { error: 'not found' });
+        return await handleMcp(req, res, { svc, ai: opts.ai, reports: opts.reports, tna: opts.tna, areas: opts.areas, licence: opts.licence, version: VERSION, origins: opts.mcpOrigins });
+      }
       if (url.pathname.startsWith('/agent/') && opts.hub) {
         const hub = opts.hub;
         const key = (req.headers.authorization ?? '').startsWith('Bearer ') ? (req.headers.authorization as string).slice(7) : '';
@@ -221,6 +232,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'tenants' && c && d === 'licence' && m === 'POST') { if (!svc.store.allTenants().includes(c)) throw new HttpError(404, 'client not found'); return send(200, lic.set(c, body, actor)); }
         if (b === 'tenants' && c && d === 'renew' && m === 'POST') return send(200, lic.renew(c, actor));
         if (b === 'levels' && m === 'POST') return send(200, lic.setLevels(body, actor));
+      }
+      if (a === 'ai' && opts.ai) {
+        // The client's half of the double knock: switch the AI connection on, and hand out keys. Admins only.
+        need('admin'); const ai = opts.ai;
+        if (!b && m === 'GET') return send(200, { allowedBySupplier: ai.allowedBySupplier(tenant), enabled: ai.enabledByClient(tenant), live: ai.live(tenant), keys: ai.keys(tenant), providers: PROVIDERS,
+          roles: [{ id: 'viewer', name: 'Viewer (sees every screen, ID numbers masked)' }, ...listRoles(svc.store, tenant).map(r => ({ id: r.id, name: r.name }))], path: '/mcp' });
+        if (!b && m === 'POST') { ai.setEnabled(tenant, body.enabled === true, actor); return send(200, { enabled: ai.enabledByClient(tenant), live: ai.live(tenant) }); }
+        if (b === 'keys' && !c && m === 'POST') return send(201, ai.createKey(tenant, body, actor));
+        if (b === 'keys' && c && m === 'DELETE') { ai.revokeKey(tenant, c, actor); return send(200, { ok: true }); }
       }
       if (a === 'branding' && !b) {                                    // the customer's name and logo: everyone signed in sees them, an admin sets them
         const out = (x: ReturnType<typeof getBranding>) => ({ name: x.name ?? '', logo: x.logo ? { width: x.logo.width, height: x.logo.height, dataUrl: `data:image/${x.logo.type};base64,${x.logo.base64}` } : null });
