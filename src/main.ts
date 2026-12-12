@@ -14,6 +14,8 @@ import { TnaService } from './tna.ts';
 import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
+import { BackupJob } from './backup.ts';
+import { dirname, join } from 'node:path';
 
 // Configuration comes from the environment. No default token outside demo mode.
 const demo = process.env.ACCESSCTL_DEMO === '1';
@@ -68,10 +70,12 @@ const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PU
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 const reports = new ReportService(store), tna = new TnaService(svc);
 const areas = new AreaMonitor(svc, reports);
+// A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
+const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
 const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
 
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas,
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup,
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -105,6 +109,7 @@ setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)
 setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error', e)); }, 12 * 3600_000).unref(); // terminals with a zone set
 
 setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }, 10_000).unref();
+setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
 setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();

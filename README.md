@@ -235,7 +235,7 @@ Admins > "User types and their rights". Besides the three built-in types (viewer
 - Changing a type, or giving an account another type, takes effect on that account's next click.
 - A type still given to an account cannot be deleted. Nobody can change their own type.
 - Hidden screens do not hide names: every signed-in account can read the short lists other screens need (names of people, terminals, access groups, shifts). ID numbers, dates of birth and addresses are masked for a type without People, and for a type that has nothing but View rights.
-- The People screen hides the add row and the Delete button without those rights. Elsewhere a button may still show and give the message above when pressed.
+- Buttons follow the rights: without Add there is no add row or invite form, without Edit no Suspend, photo, Check in, Open door or Sync now, without Delete no Delete. With View only, a person's details open read-only. Admin-only forms (add a terminal, visitor group) show for admins only. A few less-used buttons inside forms may still show and give the message above when pressed.
 - User types saved by earlier versions (hidden / view only / full) carry over: "full" became every right that screen has.
 
 ### Limiting a role to sites or areas
@@ -300,6 +300,26 @@ Events can send emails. Settings (admins) has three parts.
 - The mail server may not be this computer or a link-local address. Set `ACCESSCTL_SMTP_ALLOW_LOOPBACK=1` to allow a relay on the same machine, and `ACCESSCTL_SMTP_PUBLIC_ONLY=1` (recommended for SaaS) to refuse private network addresses.
 - Tested against a stand-in mail server only (plain, STARTTLS, TLS, login). Not yet tested against a real provider such as Microsoft 365 or Gmail. Login is AUTH PLAIN with a password or app password; OAuth sign-in is not built.
 - Not built: SMS/WhatsApp, alerts for door alarms on uFace (the driver does not read alarm events yet).
+
+## Backups
+
+- **Automatic.** Once a day the app writes a complete copy of the database into a `backups` folder beside the database file, checks that the copy can be read, and keeps the newest 14. The first one is made about half a minute after start. It is a consistent snapshot, taken while the app runs.
+- **Status.** Settings > "Database backup" (admins) shows when the last one was made, and turns red if it failed or is more than 36 hours old.
+- **By hand:** `node --no-warnings src/backup.ts "<database file>"` takes one now. `node --no-warnings src/backup.ts --check "<backup file>"` tests that a backup is complete.
+- **Restore:** stop the app, copy the backup file over the database file (rename it to the database's name), and start the app with the **same secret key**. Without the key the backup cannot be opened.
+- **Keep a copy elsewhere.** A backup on the same disk does not survive the disk. Copy the `backups` folder to another machine or to cloud storage. Backups hold personal data and are encrypted only where the database is (ID numbers, card numbers, passwords), so store them as carefully as the database.
+- Settings: `ACCESSCTL_BACKUP_DIR` (another folder), `ACCESSCTL_BACKUP_KEEP` (how many to keep, default 14), `ACCESSCTL_BACKUP=off` (when the host makes its own backups).
+- Not built: restore from the screen, backup download from the screen, automatic copy to cloud storage, a backup per tenant on a shared SaaS server.
+
+## Starting and updating on a Mac
+
+`scripts/start-mac.command` updates and starts the app in one step.
+
+1. Copy it once into the folder that holds your database (`accessctl.db`).
+2. Double-click it. The first time, macOS may refuse because it was downloaded: right-click it, choose Open, then Open.
+3. On first run it asks for the secret key (the same one you have been using) and the port, and remembers them in `settings.txt` in that folder, readable only by you.
+
+Each run it downloads the latest version from GitHub into an `app` folder beside it, keeps the previous version as `app.previous`, stops a copy still running on the port, starts the app and opens the browser. With no internet it starts the version already there. Tested on Linux only; not yet run on a Mac.
 
 ## Terminals that do not answer
 

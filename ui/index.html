@@ -219,17 +219,17 @@ const views = {
       chk.scrollIntoView({ block: 'nearest' });
     };
     const said = flash; flash = '';
-    return [said ? h('div', { class: 'card', id: 'flash', role: 'status' }, h('span', { class: 'ok' }, said)) : '', h('div', { class: 'card' }, h('div', { class: 'row' }, name, vendor, host, dpw, area, site, dir,
+    return [said ? h('div', { class: 'card', id: 'flash', role: 'status' }, h('span', { class: 'ok' }, said)) : '', h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('div', { class: 'row' }, // adding a terminal is for admins name, vendor, host, dpw, area, site, dir,
         h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Clock', 'Users', ''], list.map(d => [
         d.name, d.vendor,
-        h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'),
+        role !== 'admin' ? (areas[d.id] || 'any') : h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'),
         h('div', {}, h('span', { class: 'pill ' + (d.checking ? 'mute' : d.online ? ((d.issues || []).length ? 'bad' : 'ok') : 'bad') }, d.checking ? 'checking…' : d.online ? ((d.issues || []).length ? 'online, needs attention' : 'online') : 'offline'),
           (d.issues || []).length ? h('ul', { class: 'issues' }, d.issues.map(t => h('li', {}, t))) : ''),
         d.firmware || '',
         d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute' }, `UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}`) : '',
         d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
-        h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', h('button', { onclick: () => check(d) }, 'Check users'), h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door'))]))), dedit, chk];
+        h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ...(has('devices', 'e') ? [h('button', { onclick: () => check(d) }, 'Check users'), h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')] : []))]))), dedit, chk];
   },
   async people() {
     const [list, groups, pset] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} }))]);
@@ -406,6 +406,7 @@ const views = {
             await render(); $('photoNote').textContent = `Saved changes to ${fn.value} ${ln.value}.`;
           } catch (e) { err.textContent = 'Not saved: ' + e.message; }
         } }, isNew ? 'Add person' : 'Save changes'), h('button', { onclick: close }, 'Cancel')));
+      if (!isNew && !has('people', 'e')) for (const b of ed.querySelectorAll('button')) if (!/^(Cancel|Close)$/.test(b.textContent)) { b.disabled = true; b.title = 'Your user type can view people but not change them.'; } // details can be read, nothing can be pressed
       ed.hidden = false; ed.scrollIntoView({ block: 'nearest' }); fn.focus();
     };
     // Search box: filters the list as you type (name, employee number, status, group or credential type).
@@ -419,7 +420,7 @@ const views = {
       holder.replaceChildren(shown.length ? table(['Name', 'User no.', 'Employee no.', 'Department', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
         `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status, [...new Set(p.accessGroupIds.map(g => gname[g] || (scope ? 'other areas' : g)))].join(', '),
         [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
-        h('span', {}, h('button', { onclick: () => edit(p) }, 'Edit'), ' ', photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'), ' ',
+        h('span', {}, h('button', { onclick: () => edit(p) }, has('people', 'e') ? 'Edit' : 'View'), ' ', ...(has('people', 'e') ? [photo(p), ' ', h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate')] : []), ' ',
           has('people', 'd') ? h('button', { onclick: async () => { if (!confirm('Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : '')])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
     };
     find.oninput = () => { peopleFilter = find.value; draw(); };
@@ -509,7 +510,7 @@ const views = {
   async sync() {
     const s = await api('GET', 'sync/status');
     return [h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, `Pending changes: ${s.pending}`),
-      h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'sync/run'); render(); } catch (e) { warn(e); } } }, 'Sync now')),
+      has('sync', 'e') ? h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'sync/run'); render(); } catch (e) { warn(e); } } }, 'Sync now') : ''),
       (s.logErrors || []).length ? h('div', {}, h('h3', { class: 'bad' }, 'Terminals whose event log could not be read'), table(['Device', 'Error'], s.logErrors.map(x => [x.device, x.message]))) : '',
       (s.failures || []).length ? h('div', {}, h('h3', { class: 'bad' }, 'Changes the terminal has not accepted'), table(['Device', 'Person', 'Tries', 'Last error'], s.failures.map(f => [f.deviceId, f.personId === '*config' ? '(settings)' : f.personId, String(f.attempts), f.lastError || '']))) : '',
       s.warnings.length ? table(['Device', 'Person', 'Warning'], s.warnings.map(w => [w.deviceId, w.personId, w.message])) : h('p', { class: 'mute' }, 'No warnings.'))];
@@ -657,7 +658,7 @@ const views = {
     const out = [];
     if (!vg.groupId) {
       const sel = h('select', {}, groups.map(gopt));
-      out.push(h('div', { class: 'card' }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
+      out.push(h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
         h('div', { class: 'row' }, sel, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'settings/visitor-group', { groupId: sel.value }); render(); } catch (e) { warn(e); } } }, 'Save'))));
       if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access screen first.'));
       return out;
@@ -672,7 +673,7 @@ const views = {
     const permit = h('input', { placeholder: 'Permit (contractors): type' }), permitExp = h('input', { type: 'date', title: 'Permit expiry' });
     const shown = h('div', { class: 'mute' });
     const act = (id, what, body) => async () => { try { await api('POST', `visits/${id}/${what}`, body); render(); } catch (e) { warn(e); } };
-    out.push(h('div', { class: 'card' }, h('h3', {}, 'Invite a visitor or contractor'),
+    out.push(h('div', { class: 'card', ...(has('visitors', 'a') ? {} : { hidden: '' }) }, h('h3', {}, 'Invite a visitor or contractor'),
       h('div', { class: 'row' }, f, l, co, em), h('div', { class: 'row' }, idn, pur, kind, host),
       h('div', { class: 'row' }, h('label', {}, 'From ', from), h('label', {}, 'To ', to), permit, permitExp,
         h('button', { class: 'primary', onclick: async () => { try {
@@ -683,7 +684,7 @@ const views = {
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', ''], visits.map(v => [
       v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.hostName, v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
       h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')),
-      h('span', {}, v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
+      h('span', {}, !has('visitors', 'e') ? '' : v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
     const bid = h('input', { placeholder: 'ID number to blacklist' }), brs = h('input', { placeholder: 'Reason' });
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Blacklist'), role === 'admin' ? h('div', { class: 'row' }, bid, brs,
       h('button', { onclick: async () => { try { await api('POST', 'blacklist', { idNumber: bid.value, reason: brs.value }); render(); } catch (e) { warn(e); } } }, 'Add')) : '',
@@ -855,6 +856,12 @@ const views = {
       h('h3', { style: 'margin-top:18px' }, 'Default values for a new employee'),
       h('div', { class: 'row', style: 'align-items:flex-end' }, Object.entries(DEF).map(([k, label]) => fld(label, def[k]))),
       admin ? h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'primary', id: 'ps-save', onclick: save }, 'Save settings'), msg) : '')];
+    if (admin) { const bk = await api('GET', 'backup').catch(() => null); if (bk) cards.push(h('div', { class: 'card', id: 'bk-status' }, h('h3', {}, 'Database backup'),
+      !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
+      : bk.error ? h('p', { class: 'bad' }, 'The last backup failed: ' + bk.error)
+      : bk.lastAt ? h('p', { class: (Date.now() - Date.parse(bk.lastAt) > 36 * 3600e3) ? 'bad' : '' }, `Last backup: ${fmt(bk.lastAt)} (${Math.max(1, Math.round(bk.lastBytes / 1024))} KB). ${bk.kept} kept.`)
+      : h('p', { class: 'mute' }, 'No backup yet. The first one is made about half a minute after the app starts.'),
+      h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
     if (admin) {
       const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), api('GET', 'alerts'), api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
       const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));

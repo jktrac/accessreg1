@@ -15,6 +15,7 @@ import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
+import type { BackupJob } from '../backup.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -35,6 +36,7 @@ export interface ApiOptions {
   alerts?: AlertService;
   schedules?: ReportScheduler;
   areas?: AreaMonitor;
+  backup?: BackupJob;
   loginsPerMinute?: number;
 }
 
@@ -183,6 +185,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
       }
+      if (a === 'backup' && !b && m === 'GET') { need('admin'); return send(200, opts.backup?.status() ?? { enabled: false }); } // when the last backup was made; never where it is or what is in it
       if (a === 'roles') {
         need('admin'); const rs = new RoleService(svc.store);
         if (!b && m === 'GET') { const dv = svc.store.listDevices(tenant), uniq = (k: 'siteId' | 'areaId') => [...new Set(dv.map(x => x[k]).filter(Boolean))].sort(); return send(200, { roles: rs.list(tenant), areas: AREAS, rightsFor: RIGHTS_FOR, rightWords: RIGHT_WORDS, extras: EXTRAS, scopeSites: uniq('siteId'), scopeAreas: uniq('areaId') }); }
