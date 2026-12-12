@@ -104,7 +104,7 @@ const views = {
       tile(`${dev.online}/${dev.total}`, devWarn ? `Terminals healthy (${dev.offline} offline, ${dev.attention} need attention)` : 'Terminals healthy', { warn: devWarn, to: 'devices', link: 'Open Devices' }),
       tile(d.sync.pending, d.sync.notAccepted ? `Changes waiting (${d.sync.notAccepted} not accepted)` : 'Changes waiting for terminals', { warn: d.sync.notAccepted > 0, to: 'sync', link: 'Open Sync' }),
       tile(d.visitors.expectedToday, d.visitors.overstay ? `Visitors expected (${d.visitors.overstay} overstaying)` : 'Visitors still expected today', { warn: d.visitors.overstay > 0 }),
-      tile(d.last24.denied, `Refusals in 24 hours (${d.last24.granted} granted)`));
+      tile(d.last24.denied, `Refusals in 24 hours (${d.last24.granted} granted` + (d.last24.passback ? `, ${d.last24.passback} anti-passback` : '') + ')'));
     // who is on site, with filters that survive the refresh
     const areas = [...new Set(d.people.map(p => p.area || ''))].sort();
     if (dashArea && !areas.includes(dashArea)) dashArea = '';
@@ -123,7 +123,7 @@ const views = {
     const left = h('div', {},
       h('div', { class: 'card' }, h('h3', {}, 'Who is on site'), h('div', { class: 'row' }, fa, fk, cnt), who,
         d.onSite.stale ? h('p', { class: 'mute', style: 'margin-top:10px' }, `${d.onSite.stale} marked "check" are not counted above: they have been in for over 16 hours.`) : ''),
-      h('div', { class: 'card' }, h('h3', {}, 'Head count by area'), d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], d.areas.map(a => [a.area, String(a.employee), String(a.contractor), String(a.visitor), h('strong', {}, String(a.total))])) : h('p', { class: 'mute' }, 'No one on site.')));
+      h('div', { class: 'card' }, h('h3', {}, 'Head count by area'), d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], d.areas.map(a => [a.area, String(a.employee), String(a.contractor), String(a.visitor), h('strong', { class: a.limit && a.total >= a.limit ? 'bad' : '' }, String(a.total) + (a.limit ? ` of ${a.limit}` + (a.total > a.limit ? ' (over the limit)' : a.total === a.limit ? ' (full)' : '') : ''))])) : h('p', { class: 'mute' }, 'No one on site.')));
     const right = h('div', {},
       h('div', { class: 'card' }, h('h3', {}, 'In / out board'), d.movements.length ? table(['', 'Time', 'Person', 'Reader'], d.movements.map(e => [dir(e), fmt(e.time), e.person, e.device])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Only readers set as Entry or Exit appear here; a reader with no direction is a time & attendance clock.')),
       h('div', { class: 'card' }, h('h3', {}, 'Recent refusals'), d.refusals.length ? table(['Time', 'Reader', 'Person', 'Why'], d.refusals.map(e => [fmt(e.time), e.device, e.person || 'unknown', h('span', { class: 'bad', style: 'white-space:normal' }, e.reason || 'refused')])) : h('p', { class: 'mute' }, 'None in the last 24 hours.')),
@@ -477,7 +477,18 @@ const views = {
       s.warnings.length ? table(['Device', 'Person', 'Warning'], s.warnings.map(w => [w.deviceId, w.personId, w.message])) : h('p', { class: 'mute' }, 'No warnings.'))];
   },
   async access() {
-    const [schedules, groups] = await Promise.all([api('GET', 'schedules'), api('GET', 'groups')]);
+    const [schedules, groups, zones] = await Promise.all([api('GET', 'schedules'), api('GET', 'groups'), api('GET', 'areas').catch(() => [])]);
+    const areaCard = h('div', { class: 'card', id: 'ar-card' }, h('h3', {}, 'Areas: anti-passback and occupancy limit'),
+      h('p', { class: 'mute' }, 'Terminals decide at the door and report afterwards, so these rules cannot stop someone at the door. A breach is recorded within about 20 seconds as an event of its own, shows on the dashboard and in reports, and can send an email (Settings, Email alerts).'),
+      zones.length ? table(['Area', 'Readers', 'Inside now', 'Anti-passback', 'Forget position after', 'Occupancy limit', ''], zones.map(z => {
+        const ap = h('input', { type: 'checkbox', id: 'ar-apb-' + z.areaId }); ap.checked = z.antiPassback;
+        const fh = h('input', { type: 'number', id: 'ar-forget-' + z.areaId, min: '1', max: '168', value: String(z.forgetHours), style: 'width:70px' });
+        const mx = h('input', { type: 'number', id: 'ar-max-' + z.areaId, min: '1', value: z.maxOccupancy ? String(z.maxOccupancy) : '', placeholder: 'none', style: 'width:90px' });
+        const msg = h('span', { class: 'mute', style: 'margin-left:8px' }); const off = role !== 'admin'; ap.disabled = fh.disabled = mx.disabled = off;
+        return [h('span', { style: 'white-space:normal' }, h('strong', {}, z.areaId), z.problem ? h('div', { class: 'bad' }, z.problem) : ''), `${z.entryReaders} entry, ${z.exitReaders} exit` + (z.terminals - z.entryReaders - z.exitReaders ? `, ${z.terminals - z.entryReaders - z.exitReaders} other` : ''),
+          h('span', { class: z.maxOccupancy && z.inside >= z.maxOccupancy ? 'bad' : '' }, String(z.inside) + (z.maxOccupancy ? ' of ' + z.maxOccupancy : '')), ap, h('span', {}, fh, ' hours'), mx,
+          off ? '' : h('span', {}, h('button', { id: 'ar-save-' + z.areaId, onclick: async () => { try { await api('POST', 'areas/' + encodeURIComponent(z.areaId), { antiPassback: ap.checked, forgetHours: fh.value === '' ? undefined : Number(fh.value), maxOccupancy: mx.value === '' ? '' : Number(mx.value) }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg)];
+      })) : h('p', { class: 'mute' }, 'No terminal has an area yet. Set areas and directions under Devices > Edit.'));
     const sname = Object.fromEntries(schedules.map(x => [x.id, x.name]));
     const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const sn = h('input', { placeholder: 'Schedule name' }), st = h('input', { type: 'time', value: '08:00' }), en = h('input', { type: 'time', value: '17:00' });
@@ -486,7 +497,7 @@ const views = {
     const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
     const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
     const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
-    return [h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
+    return [areaCard, h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
         h('div', { class: 'row' }, sn, st, '–', en, hol),
         h('div', { class: 'row' }, days, h('button', { class: 'primary', onclick: async () => { try {
           await api('POST', 'schedules', { name: sn.value, windows: [{ days: days.map(l => l.firstChild).filter(i => i.checked).map(i => Number(i.value)), start: st.value, end: en.value }], holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
@@ -526,7 +537,7 @@ const views = {
       personKind: pick('rp-kind2', 'Any type', [['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']]),
       department: pick('rp-dep', 'Any department', opt.departments), company: pick('rp-comp', 'Any company', opt.companies), branch: pick('rp-branch', 'Any branch', opt.branches),
       deviceId: pick('rp-dev', 'Any terminal', devs.map(d => [d.id, d.name])), areaId: pick('rp-area', 'Any area', areas),
-      type: pick('rp-type', 'Any event', [['access_granted', 'Granted'], ['access_denied', 'Refused']]),
+      type: pick('rp-type', 'Any event', [['access_granted', 'Granted'], ['access_denied', 'Refused'], ['antipassback', 'Anti-passback breach'], ['area_full', 'Occupancy limit reached']]),
       userId: pick('rp-person', 'Anyone', ppl.slice().sort((x, y) => (x.firstName + x.lastName).localeCompare(y.firstName + y.lastName)).map(p => [p.id, `${p.firstName} ${p.lastName}`])),
     };
     const NAMES = { personKind: 'Type', department: 'Department', company: 'Company', branch: 'Branch', deviceId: 'Terminal', areaId: 'Area', type: 'Event', userId: 'Person' };

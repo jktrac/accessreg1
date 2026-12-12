@@ -123,7 +123,9 @@ export interface DeviceInfo {
 
 export type EventType =
   | 'access_granted' | 'access_denied' | 'door_opened' | 'door_forced'
-  | 'door_held_open' | 'tamper' | 'power_fail' | 'duress' | 'device_online' | 'device_offline';
+  | 'door_held_open' | 'tamper' | 'power_fail' | 'duress' | 'device_online' | 'device_offline'
+  /** Recorded by the server, not by a terminal: an anti-passback breach, and an area reaching its occupancy limit. */
+  | 'antipassback' | 'area_full';
 
 /** Normalised event: every driver translates its own log format into this. */
 export interface AccessEvent {

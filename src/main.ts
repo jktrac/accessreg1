@@ -13,6 +13,7 @@ import { ReportService } from './reports.ts';
 import { TnaService } from './tna.ts';
 import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
+import { AreaMonitor } from './areas.ts';
 
 // Configuration comes from the environment. No default token outside demo mode.
 const demo = process.env.ACCESSCTL_DEMO === '1';
@@ -66,10 +67,11 @@ const visits = new VisitService(svc, secret);
 const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PUBLIC_ONLY === '1', allowLoopback: process.env.ACCESSCTL_SMTP_ALLOW_LOOPBACK === '1' });
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 const reports = new ReportService(store), tna = new TnaService(svc);
+const areas = new AreaMonitor(svc, reports);
 const schedules = new ReportScheduler({ store, reports, tna }, t => !!alerts.mailSettings(t));
 
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules,
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas,
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -103,6 +105,7 @@ setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)
 setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error', e)); }, 12 * 3600_000).unref(); // terminals with a zone set
 
 setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }, 10_000).unref();
+setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
 setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();
 

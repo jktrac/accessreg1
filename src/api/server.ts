@@ -14,6 +14,7 @@ import { ReportService, REPORT_DEFS, runReport, reportPdf, siteOffset, toCsv } f
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import { AREAS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
+import type { AreaMonitor } from '../areas.ts';
 import type { TnaService } from '../tna.ts';
 
 export interface ApiOptions {
@@ -33,6 +34,7 @@ export interface ApiOptions {
   /** Email settings, alert rules and delivery. */
   alerts?: AlertService;
   schedules?: ReportScheduler;
+  areas?: AreaMonitor;
   loginsPerMinute?: number;
 }
 
@@ -332,11 +334,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return send(200, {
           at: new Date(now).toISOString(),
           onSite: { total: fresh.length, employee: count('employee'), contractor: count('contractor'), visitor: count('visitor'), stale: here.length - fresh.length },
-          areas: rp.headcount(tenant, now, undefined, scope?.deviceIds),
+          areas: (lim => rp.headcount(tenant, now, undefined, scope?.deviceIds).map(x => ({ ...x, limit: lim[x.area]?.maxOccupancy ?? null })))(opts.areas?.rules(tenant) ?? {}),
           people: here.slice(0, 1000).map(({ personId: _p, ...x }) => x),
           movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 14).map(show),
           refusals: recent.filter(e => e.type === 'access_denied').slice(0, 8).map(show),
-          last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length },
+          last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length, passback: last24.filter(e => e.type === 'antipassback').length },
           devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online).length,
             problems: devices.filter(d => !d.online || (d.issues ?? []).length).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
           sync: { pending: scope ? 0 : svc.store.pending(tenant), notAccepted: svc.store.failing(tenant, 1000).filter(f => !scope || scope.hasDevice(f.deviceId)).length },
@@ -396,6 +398,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'permits' && b === 'expiring' && m === 'GET') return send(200, vs.permitsExpiring(tenant, Math.min(Number(url.searchParams.get('days') ?? 30), 365)).filter(x => !scope || scope.hasPerson(x.personId)));
         if (a === 'settings' && b === 'visitor-group' && m === 'GET') return send(200, { groupId: vs.getVisitorGroup(tenant) ?? null });
         if (a === 'settings' && b === 'visitor-group' && m === 'POST') { need('admin'); wrap(() => vs.setVisitorGroup(tenant, String(body.groupId ?? ''), actor)); return send(200, { ok: true }); }
+      }
+      if (a === 'areas' && opts.areas) {
+        if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));
+        if (b && !c && m === 'POST') { need('admin'); return send(200, opts.areas.setRule(tenant, b, body, actor)); }
       }
       if (a === 'schedules' && !b && m === 'GET') return send(200, svc.store.listSchedules(tenant));
       if (a === 'schedules' && !b && m === 'POST') { need('admin'); return send(201, svc.saveSchedule(tenant, body, actor)); }

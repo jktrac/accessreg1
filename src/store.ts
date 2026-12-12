@@ -314,6 +314,14 @@ export class Store {
     }
     return n;
   }
+  /** Events by arrival order: those stored after row `after`, up to and including row `upTo`. */
+  eventsInRows(tenant: string, after: number, upTo: number): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? and rowid>? and rowid<=? order by rowid').all(tenant, after, upTo) as any[]).map(r => JSON.parse(r.json));
+  }
+  /** Events since a time, in time order, that had arrived by row `upTo`. */
+  movesSince(tenant: string, from: string, upTo: number): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? and time>=? and rowid<=? order by time asc').all(tenant, from, upTo) as any[]).map(r => JSON.parse(r.json));
+  }
   eventsBetween(tenant: string, from: string, to: string): AccessEvent[] {
     return (this.db.prepare('select json from event where tenant=? and time>=? and time<=? order by time asc').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json));
   }

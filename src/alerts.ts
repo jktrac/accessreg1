@@ -10,12 +10,14 @@ export const TRIGGERS: Record<string, { label: string; subject: string; body: st
   unknown_credential: { label: 'An unknown card or face is refused', filters: ['device', 'area'], subject: 'Unknown person refused at {device}', body: 'Someone not on the system was refused at {device}{area_text} on {time}.\nDetail: {reason}' },
   person_arrived: { label: 'A person is granted access', filters: ['device', 'area', 'person'], subject: '{person} entered at {device}', body: '{person} was granted access at {device}{area_text} on {time}.' },
   door_alarm: { label: 'Door forced, held open, tamper or duress', filters: ['device', 'area'], subject: 'ALARM: {event} at {device}', body: '{event} was reported by {device}{area_text} on {time}.' },
+  antipassback: { label: 'Anti-passback: someone enters twice without leaving (or leaves twice)', filters: ['device', 'area', 'person'], subject: 'Anti-passback: {person} at {device}', body: '{person} broke the anti-passback rule at {device}{area_text} on {time}.\n{reason}' },
+  area_full: { label: 'An area reaches or goes over its occupancy limit', filters: ['area'], subject: 'Occupancy limit: {area}', body: '{reason}\nTime: {time}.' },
   device_offline: { label: 'A terminal goes offline', filters: ['device'], subject: 'Terminal offline: {device}', body: '{device} stopped answering on {time}.\nDetail: {reason}' },
   device_online: { label: 'A terminal comes back online', filters: ['device'], subject: 'Terminal back online: {device}', body: '{device} is answering again as of {time}.' },
   visitor_arrived: { label: 'A visitor checks in', filters: [], subject: 'Your visitor has arrived', body: '{reason} ({time}).' },
   visitor_overstay: { label: 'A visitor has not checked out in time', filters: [], subject: 'Visitor has not checked out', body: '{reason} ({time}).' },
 };
-const EVENT_NAMES: Record<string, string> = { door_forced: 'Door forced open', door_held_open: 'Door held open', tamper: 'Tamper', duress: 'Duress', power_fail: 'Power failure' };
+const EVENT_NAMES: Record<string, string> = { door_forced: 'Door forced open', door_held_open: 'Door held open', tamper: 'Tamper', duress: 'Duress', power_fail: 'Power failure', antipassback: 'Anti-passback breach', area_full: 'Occupancy limit reached' };
 
 export interface AlertRule {
   id: string; name: string; trigger: string; enabled: boolean;
@@ -100,7 +102,7 @@ export class AlertService {
     if (e.type === 'access_denied') return e.userId ? 'access_denied' : 'unknown_credential';
     if (e.type === 'access_granted') return 'person_arrived';
     if (['door_forced', 'door_held_open', 'tamper', 'duress', 'power_fail'].includes(e.type)) return 'door_alarm';
-    if (e.type === 'device_offline' || e.type === 'device_online') return e.type;
+    if (e.type === 'device_offline' || e.type === 'device_online' || e.type === 'antipassback' || e.type === 'area_full') return e.type;
     return undefined;
   }
   private localTime(tenant: string, iso: string): string {

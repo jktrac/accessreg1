@@ -31,7 +31,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'events': return { areas: ['events'] };
     case 'sync': return { areas: ['sync'] };
     case 'groups': return { areas: ['access'], lookup: get && !b };
-    case 'schedules': case 'holidays': return { areas: ['access'] };
+    case 'schedules': case 'holidays': case 'areas': return { areas: ['access'] };
     case 'reports': return { areas: b?.startsWith('tna.') ? ['reports', 'tna'] : ['reports'] };
     case 'visits': case 'blacklist': case 'notifications': case 'permits': return { areas: ['visitors'] };
     case 'tna': return { areas: ['tna'], lookup: get && (b === 'shifts' || b === 'rules') && !c };

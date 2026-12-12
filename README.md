@@ -185,6 +185,21 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
 - Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
 
+## Anti-passback and occupancy limits
+
+Access screen > "Areas: anti-passback and occupancy limit" (admins change, others view). One row per area.
+
+**What these rules can and cannot do.** Terminals decide at the door and report afterwards (the uFace terminal is read every 5 seconds). The server therefore cannot refuse a second entry at the door. It detects the breach, typically within 20 seconds, records it and tells people. Blocking at the door needs a terminal with its own anti-passback, or one that asks the server before opening; neither is built.
+
+- **Anti-passback.** A breach is an entry by someone who is already inside the area, or an exit by someone already outside. It is stored as an event of its own ("antipassback") against the reader used, with the previous swipe in the reason. It appears on the Events screen, in Access history (Event filter), on the dashboard tile, and can send an email (alert trigger "Anti-passback").
+- **Forget position after N hours** (default 12, 1 to 168). Someone who forgot to swipe out last night is not reported this morning.
+- Refused swipes, readers with no direction (T&A clocks) and other areas do not count. A person's very first swipe after the rule is switched on is never a breach.
+- **Occupancy limit.** People inside = entered and not yet left in the last 16 hours (the same count as "Who is on site"). One event ("area full") when the area reaches the limit and one when it goes over; nothing more until it has dropped below the limit and filled again. The dashboard shows "12 of 50" and marks a full area. Alert trigger: "An area reaches or goes over its occupancy limit".
+- Both rules need an entry reader and an exit reader in the area; the screen says so when one is missing.
+- A record that reaches the server late (a terminal that was offline) does not raise false breaches for swipes made after it, and backlog older than 15 minutes sends no email.
+- Terminal clocks matter: breaches are judged in time order, so keep terminal clocks set (Devices > clock).
+- Not built: blocking at the door, anti-passback across several areas (nested zones), timed anti-passback (same reader twice within N minutes), exemptions per person, automatic suspension after a breach.
+
 ## Custom roles (per-screen permissions)
 
 Admins > Custom roles. Besides the three built-in roles (viewer, operator, admin), an admin can define roles such as "Reception" or "HR".
