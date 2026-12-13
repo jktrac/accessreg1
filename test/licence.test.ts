@@ -137,7 +137,7 @@ test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterpr
   const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), areas = new AreaMonitor(svc, reports);
   const has = (f: string) => ['basic', 'standard', 'enterprise'].map(l => lic.levels()[l].includes(f) ? 'Y' : 'n').join('');
   assert.deepEqual(Object.fromEntries(Object.keys(FEATURES).map(f => [f, has(f)])), { visitors: 'nnY', tna: 'YYY', alerts: 'nYY', pdf: 'YYY', schedules: 'nYY', branding: 'nYY', roles: 'nnY', apb: 'nYY', agents: 'nnY', ai: 'nnY',
-    whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY' });
+    whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY', sso: 'nnY' });
   // a level table saved before the new modules existed: what used to be in every level stays in every level, and what was split off anti-passback follows it
   store.setSetting('*platform', 'levels', JSON.stringify({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb', 'visitors'] }));
   assert.deepEqual(lic.levels(), { basic: ['import', 'dooropen', 'messaging'], standard: ['tna', 'import', 'dooropen', 'messaging'], enterprise: ['visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'] });

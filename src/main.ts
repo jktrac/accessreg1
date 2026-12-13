@@ -25,6 +25,7 @@ import { AlarmService, ALARM_EVENTS } from './alarms.ts';
 import { LifecycleService } from './lifecycle.ts';
 import { ProfileService } from './profiles.ts';
 import { OAuthService, checkPublicUrl } from './oauth.ts';
+import { SsoService } from './sso.ts';
 import { dirname, join } from 'node:path';
 
 // Configuration comes from the environment. No default token outside demo mode.
@@ -103,9 +104,11 @@ const ai = new AiService(store, licence);
 // Assistants that sign in rather than hold a key. ACCESSCTL_OAUTH=off removes it; ACCESSCTL_PUBLIC_URL is the address the world reaches this server at.
 let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
+const sso = process.env.ACCESSCTL_SSO === 'off' ? undefined : new SsoService(store, auth, { allowPrivate: process.env.ACCESSCTL_SSO_ALLOW_PRIVATE ? process.env.ACCESSCTL_SSO_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients must not be pointed at its own network by one of them
+if (sso && licence.enabled) sso.licensed = t => licence.isPlatform(t) || licence.has(t, 'sso');
 const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

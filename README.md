@@ -483,6 +483,22 @@ Settings > "Company name and logo" (admins). Each tenant sets its own.
 - Logo file: PNG or JPEG, up to 300 KB, 16 to 2000 pixels a side. Transparent PNGs keep their transparency. A file that could not be printed (16-bit or interlaced PNG, CMYK JPEG, SVG) is refused when it is uploaded, with the reason.
 - Not on the sign-in page (the tenant is not known until someone signs in), not in the text of alert emails, and no choice of colours.
 
+## Single sign-on for users (Microsoft, Google, OpenID Connect)
+
+Users can sign in with their organisation's own sign-in instead of a password kept in Access Register. An Enterprise module. Set up under **Settings > Single sign-on for users** by the account owner or a system admin; the card lists the steps to take at Microsoft Entra ID, Google Workspace or another OpenID Connect provider (Okta, Keycloak, AD FS and others), and shows the redirect URI to enter there.
+
+- **Who a person is** comes from the email address on their user account (Users screen). Signing in never creates a user: no account with that address, no entry. The user type and rights stay as set in Access Register.
+- **On the sign-in page** the user fills in the account name and presses **Sign in with single sign-on**. Each account also has a direct link, `/sso/start?tenant=<account>`, shown in the settings.
+- **Passwords off** (optional): everyone must use single sign-on, except the account owner, who can always sign in with a password so there is a way in when the provider is down or the client secret has expired.
+- **2FA**: with single sign-on the 2FA code of Access Register is not asked. The second step is the provider's job; switch multi-factor sign-in on there.
+- **Email domains** (optional): only addresses from the listed domains may sign in. Recommended with Google.
+
+What is checked on every sign-in: the standard authorization-code flow with PKCE, state and nonce; the provider's signature on its answer (RS256 or ES256, against the keys the provider publishes); that the answer comes from the configured issuer, is meant for this application, has not expired and belongs to this very sign-in attempt; and that the provider has not marked the email address as unconfirmed. The first single sign-on ties the user account to that identity at the provider; a different identity that later turns up with the same email address is refused until an admin presses **Reset SSO link** on the Users screen (changing the account's email address also clears the tie). Microsoft's shared issuers (`common`, `organizations`) are refused, because they accept sign-ins from any Microsoft customer: use your own directory's issuer. The client secret is stored encrypted and never shown again. Failed attempts and their reasons are in the audit log (`login.sso_fail`).
+
+Settings: `ACCESSCTL_SSO=off` removes the feature. `ACCESSCTL_SSO_ALLOW_PRIVATE=1` lets the provider be on a private network address (an in-house Keycloak or AD FS); this is the default on an installation with no `ACCESSCTL_PLATFORM`, and off where a supplier hosts many clients, so that a client cannot point the supplier's server at the supplier's own network. Behind a proxy, set `ACCESSCTL_PUBLIC_URL` so the redirect URI is the public address.
+
+Microsoft and Google accept a redirect URI on plain http only for `localhost`. For anything else the system must be reached over https.
+
 ## Licence keys for on-premises installations
 
 Where the customer runs Access Register on their own server, there is no supplier tenant to set the licence from. Instead the supplier issues a **signed licence key**, and the customer pastes it in under **Settings > Licence key**.

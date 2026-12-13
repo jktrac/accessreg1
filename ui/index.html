@@ -84,6 +84,7 @@
     <div class="row"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" style="flex:1"></div>
     <div class="row"><input id="code" placeholder="2FA code (if enabled)" inputmode="numeric" autocomplete="one-time-code" style="flex:1"><button class="primary" id="go" type="submit">Sign in</button></div>
   </form>
+  <div class="row" style="margin-top:6px"><button id="ssogo" type="button" style="flex:1" title="For accounts whose administrator has set up single sign-on (Microsoft, Google or another provider). Fill in the first box only.">Sign in with single sign-on</button></div>
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
@@ -1153,7 +1154,8 @@ const views = {
     };
     const em = h('input', { id: 'ad-email', type: 'email', placeholder: 'Email (for automatic notices)', style: 'min-width:220px' });
     const mailCell = a => { const b = h('button', { class: 'ad-mail', title: 'Automatic notices chosen for this user under Settings are sent here', onclick: async () => { const v = prompt(`Email address for ${a.username} (leave empty to remove it):`, a.email || ''); if (v === null) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/email`, { email: v.trim() }); render(); } catch (e) { warn(e); } } }, a.email ? 'Change' : 'Add');
-      return h('span', {}, a.email || h('span', { class: 'mute' }, 'none'), readOnly ? '' : [' ', b]); };
+      const reset = a.sso && !readOnly ? h('button', { class: 'ad-ssoreset', title: 'This account is tied to the identity that first signed in to it with single sign-on. Reset the tie if the person\'s sign-in at your organisation was made again from scratch and they are now refused.', onclick: async () => { if (!confirm(`Reset the single sign-on link of ${a.username}? The next single sign-on with this email address will be tied to the account.`)) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/sso-reset`); render(); } catch (e) { warn(e); } } }, 'Reset SSO link') : '';
+      return h('span', {}, a.email || h('span', { class: 'mute' }, 'none'), a.sso ? h('span', { class: 'pill ok', style: 'margin-left:6px', title: 'Has signed in with single sign-on' }, 'SSO') : '', readOnly ? '' : [' ', b], reset ? ' ' : '', reset); };
     const selfCell = a => { const b = h('button', { class: 'ad-self', title: 'The person on file that this user is. Used to stop users changing their own access rights.', onclick: async () => { const v = prompt(`Which person on file is ${a.username}? Type their employee number, user number or email address (leave empty to remove the link):`, ''); if (v === null) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/self`, { ref: v.trim() }); render(); } catch (e) { warn(e); } } }, a.selfName ? 'Change' : 'Link');
       return h('span', {}, a.selfName || a.personName || h('span', { class: 'mute' }, a.email ? 'by email' : 'not linked'), readOnly || a.personName ? '' : [' ', b]); };
     const lockTick = h('input', { type: 'checkbox', id: 'ad-selflock' }); lockTick.checked = !!selfLock.locked; lockTick.disabled = !(role === 'admin' && !access) || readOnly;
@@ -1488,6 +1490,31 @@ const views = {
           T.log.length ? [h('h3', { style: 'margin:16px 0 4px;font-size:14px' }, 'Recent messages (since the server last started)'), table(['Time', 'To', 'Message', 'Result'], T.log.map(x => [fmt(x.at), x.to, h('span', { style: 'white-space:normal' }, x.text), h('span', { class: x.result === 'sent' ? 'ok' : 'bad', style: 'white-space:normal' }, x.result)]))] : ''));
       }
     }
+    if (role === 'admin' && !access && !supplierView) {                  // single sign-on for users
+      const S = await api('GET', 'settings/sso').catch(() => null);
+      if (S) {
+        const has = licensed('sso'), I = (id, v, ph, type) => h('input', { id, value: v || '', placeholder: ph, type: type || 'text', style: 'min-width:420px;max-width:100%' }), lab = (t, el, note) => h('label', { style: 'display:block;margin:8px 0;font-size:13.5px' }, h('div', { style: 'font-weight:600;margin-bottom:3px' }, t), el, note ? h('div', { class: 'mute', style: 'font-size:12.5px;margin-top:3px' }, note) : '');
+        const prov = h('select', { id: 'sso-provider' }, [['microsoft', 'Microsoft Entra ID (Microsoft 365)'], ['google', 'Google Workspace'], ['other', 'Another OpenID Connect provider (Okta, Keycloak, AD FS and others)']].map(([v, t]) => h('option', { value: v }, t))); prov.value = S.provider;
+        const iss = I('sso-issuer', S.issuer, 'https://...'), cid = I('sso-client', S.clientId, 'Client ID'), sec = I('sso-secret', '', S.hasSecret ? 'Saved. Type a new one only to replace it.' : 'Client secret', 'password'), dom = I('sso-domains', S.domains.join(', '), 'For example: trac-tech.co.za (empty: any)');
+        const on = h('input', { type: 'checkbox', id: 'sso-on' }), only = h('input', { type: 'checkbox', id: 'sso-only' }); on.checked = S.enabled; only.checked = S.ssoOnly; const msg = h('span', { id: 'sso-msg', class: 'mute' });
+        const HELP = { microsoft: ['In the Microsoft Entra admin centre: Applications > App registrations > New registration. Supported account types: "Accounts in this organizational directory only".', 'Redirect URI: platform "Web", with the address shown below.', 'Copy the "Application (client) ID" into Client ID. The issuer is https://login.microsoftonline.com/ followed by the "Directory (tenant) ID" and /v2.0', 'Certificates & secrets > New client secret. Copy its Value (not its ID) into Client secret. Note when it expires: sign-in stops on that day until a new one is entered here.', 'Token configuration > Add optional claim > ID > email (recommended).'],
+          google: ['In the Google Cloud console: APIs & Services > Credentials > Create credentials > OAuth client ID, type "Web application".', 'Authorised redirect URIs: the address shown below.', 'On the OAuth consent screen choose user type "Internal" so that only your own Workspace can sign in.', 'Copy the Client ID and Client secret here. The issuer is https://accounts.google.com', 'Fill in your email domain below as well.'],
+          other: ['Create an OpenID Connect "web" or "confidential" application at your provider, with the authorization code flow.', 'Redirect (callback) URI: the address shown below.', 'Scopes: openid, email, profile.', 'Copy the issuer address, client ID and client secret here. The issuer is the address whose /.well-known/openid-configuration page describes the provider.'] };
+        const help = h('ol', { id: 'sso-help', style: 'margin:6px 0 6px 20px;padding:0;font-size:13.5px;line-height:1.5' }), fill = () => { help.replaceChildren(...HELP[prov.value].map(t => h('li', {}, t))); if (!iss.value || iss.value === 'https://accounts.google.com') iss.value = prov.value === 'google' ? 'https://accounts.google.com' : ''; iss.placeholder = prov.value === 'microsoft' ? 'https://login.microsoftonline.com/<Directory (tenant) ID>/v2.0' : prov.value === 'google' ? 'https://accounts.google.com' : 'https://sso.example.com/realms/main'; };
+        prov.onchange = fill; fill(); if (S.issuer) iss.value = S.issuer;
+        const save = async () => { msg.textContent = 'Checking with the provider...'; msg.className = 'mute'; try { await api('PUT', 'settings/sso', { enabled: on.checked, provider: prov.value, issuer: iss.value, clientId: cid.value, clientSecret: sec.value || undefined, domains: dom.value, ssoOnly: only.checked }); await render(); const m = $('sso-msg'); if (m) { m.textContent = on.checked ? 'Saved. The provider answered. Now try it: sign out and use "Sign in with single sign-on".' : 'Saved.'; m.className = 'ok'; } } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
+        cards.push(h('div', { class: 'card', id: 'sso-card' }, h('h3', {}, 'Single sign-on for users'),
+          h('p', { class: 'mute', style: 'font-size:13.5px' }, 'Users sign in with your organisation\'s own sign-in instead of a password kept here. A user is recognised by the email address on their user account (Users screen), so each user needs their work email address there. Signing in never creates a user. Their user type and rights stay as set here.'),
+          has ? '' : h('p', { class: 'bad', id: 'sso-nolic' }, 'Single sign-on is not part of your licence. Ask your supplier about the Enterprise level.'),
+          lab('Provider', prov), h('div', { style: 'font-size:13.5px;font-weight:600;margin-top:8px' }, 'What to do at the provider'), help,
+          lab('Redirect URI to enter at the provider', h('code', { id: 'sso-redirect', style: 'user-select:all;background:var(--bg);padding:4px 8px;border-radius:5px;display:inline-block' }, S.redirectUri), /^http:\/\/(?!localhost|127\.)/.test(S.redirectUri) ? 'This address is not https. Microsoft and Google accept http only for localhost. Put the system behind https (and set ACCESSCTL_PUBLIC_URL) before using single sign-on from other computers.' : 'It must match exactly, to the letter. It follows the address you opened this page with.'),
+          lab('Issuer address', iss), lab('Client ID', cid), lab('Client secret', sec, 'Stored encrypted. It is never shown again.'), lab('Email domains allowed to sign in', dom, 'Recommended with Google. Separate several with commas.'),
+          h('label', { style: 'display:block;font-size:14px;margin-top:10px' }, on, ' Switch single sign-on on'),
+          h('label', { style: 'display:block;font-size:14px;margin-top:4px' }, only, ' Switch passwords off: users must use single sign-on. The account owner can still sign in with a password, so there is a way in if the provider is down or the client secret has expired.'),
+          h('p', { class: 'mute', style: 'font-size:12.5px' }, 'With single sign-on, the 2FA code of this system is not asked: the second step is your provider\'s job. Switch on multi-factor sign-in there.'),
+          readOnly || !has ? '' : h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'sso-save', onclick: save }, 'Save and check'), msg)));
+      }
+    }
     if (admin) {                                                        // on-premises: the licence key from the supplier
       const K = await api('GET', 'settings/licence-key').catch(() => null);
       if (K && K.keyMode) {
@@ -1664,6 +1691,20 @@ function addEyes(root) {
 addEyes(document);
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) addEyes(n.matches?.('input[type=password]') ? n.parentNode : n); }).observe(document.body, { childList: true, subtree: true });
 
+const enter = async j => {
+  token = j.token; role = j.role; $('pw').value = ''; $('code').value = ''; $('msg').textContent = '';
+  await loadMe();
+  $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
+  clearInterval(timer); timer = setInterval(() => { alarmBadge(); if (['events', 'devices', 'dashboard', 'emap', 'alarms'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
+};
+// Single sign-on: off to the organisation's sign-in, and back here with a one-time code after the #
+$('ssogo').onclick = () => { const t = $('ten').value.trim(); if (!t) { $('msg').textContent = 'Fill in the first box (your account name), then press "Sign in with single sign-on".'; $('ten').focus(); return; } try { localStorage.setItem('ar.tenant', t); } catch { /* not needed */ } location.href = '/sso/start?tenant=' + encodeURIComponent(t); };
+(async () => {
+  const hp = new URLSearchParams(location.hash.slice(1)), code = hp.get('sso'), err = hp.get('sso_error'); try { const t = localStorage.getItem('ar.tenant'); if (t && !$('ten').value) $('ten').value = t; } catch { /* not needed */ }
+  if (!code && !err) return; history.replaceState(null, '', location.pathname);
+  if (err) { $('msg').textContent = err; return; }
+  try { const r = await fetch('/api/sso/exchange', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); await enter(j); } catch (e) { $('msg').textContent = e.message; }
+})();
 $('loginForm').onsubmit = async ev => {
   ev.preventDefault();
   try {
@@ -1671,10 +1712,7 @@ $('loginForm').onsubmit = async ev => {
       body: JSON.stringify({ tenant: $('ten').value, username: $('usr').value, password: $('pw').value, code: $('code').value || undefined }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
-    token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    await loadMe();
-    $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
-    timer = setInterval(() => { alarmBadge(); if (['events', 'devices', 'dashboard', 'emap', 'alarms'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
+    await enter(j);
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };

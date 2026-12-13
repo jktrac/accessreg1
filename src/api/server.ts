@@ -18,6 +18,8 @@ import type { AreaMonitor } from '../areas.ts';
 import type { BackupJob } from '../backup.ts';
 import { getBranding, setBranding } from '../branding.ts';
 import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING } from '../filenames.ts';
+import { SsoError, type SsoService } from '../sso.ts';
+import { publicBase } from '../oauth.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
@@ -61,6 +63,8 @@ export interface ApiOptions {
   whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
+  /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
+  sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
   mcpOrigins?: string[];
   loginsPerMinute?: number;
@@ -158,6 +162,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
       if (opts.oauth && (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-'))
         && await handleOAuth(req, res, url, { oauth: opts.oauth, limit: limitLogin, limitOpen })) return;
+      if (opts.sso && req.method === 'GET' && (url.pathname === '/sso/start' || url.pathname === '/sso/callback')) {   // the browser's trips to the organisation's sign-in and back
+        const back = (k: string, v: string) => { res.writeHead(302, { location: `/#${k}=${encodeURIComponent(v)}`, 'cache-control': 'no-store', ...SECURITY_HEADERS }); res.end(); };
+        try {
+          limitLogin(req.socket.remoteAddress ?? '?');
+          if (url.pathname === '/sso/start') { const to = await opts.sso.start(url.searchParams.get('tenant') ?? '', publicBase(req, opts.publicUrl)); res.writeHead(302, { location: to, 'cache-control': 'no-store', ...SECURITY_HEADERS }); return res.end(); }
+          return back('sso', await opts.sso.callback(url.searchParams));
+        } catch (e: any) { return back('sso_error', e instanceof SsoError ? e.message : e instanceof HttpError && e.status === 429 ? 'Too many sign-in attempts. Wait a minute and try again.' : 'Single sign-on is not working at the moment. Sign in with your password, or try again later.'); }
+      }
       if (url.pathname === '/mcp') {                                    // a client's AI assistant: its own keys and its own rules, see mcp.ts
         if (!opts.ai || !opts.reports) return send(404, { error: 'not found' });
         return await handleMcp(req, res, { svc, ai: opts.ai, reports: opts.reports, tna: opts.tna, areas: opts.areas, licence: opts.licence, version: VERSION, origins: opts.mcpOrigins,
@@ -192,6 +204,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const r = await opts.auth.login(String(body.tenant ?? ''), String(body.username ?? ''), String(body.password ?? ''), body.code);
         return send(200, r);
       }
+
+      if (a === 'sso' && b === 'exchange' && m === 'POST' && opts.sso) { limitLogin(req.socket.remoteAddress ?? '?'); return send(200, opts.sso.exchange(body.code)); }
 
       const me = principalFor(req, opts);
       const tenant = me.tenant, actor = me.username;
@@ -239,6 +253,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
           : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
           : (a === 'people' && c === 'suspensions') || (a === 'lifecycle' && b === 'run') ? 'lifecycle'
+          : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
           : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
@@ -269,6 +284,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (me.supplier) {                                               // a supplier looking in: nothing that would hand over data in bulk, or secrets
         if (a === 'backup' || a === 'ai' || a === 'mcp' || (a === 'reports' && REPORT_DEFS[b ?? '']?.admin) || (a === 'reports' && url.searchParams.get('format'))) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.');
       }
+      if (a === 'settings' && b === 'sso' && opts.sso) {                 // single sign-on: the owner and system admins only, as it decides who can get in
+        if (!(me.role === 'admin' && !me.access) || me.supplier) throw new HttpError(403, 'only the account owner or a system admin can see or change single sign-on');
+        if (m === 'GET') return send(200, opts.sso.view(tenant, publicBase(req, opts.publicUrl)));
+        if (m === 'PUT') { await opts.sso.save(tenant, body, actor); return send(200, opts.sso.view(tenant, publicBase(req, opts.publicUrl))); }
+      }
       if (a === 'settings' && b === 'licence-key' && lic) {            // on-premises: the key from the supplier
         const view = () => { const k = lic.keyOf(tenant), s = lic.state(tenant); return { keyMode: lic.keyMode, installId: lic.keyMode ? lic.installId() : null, key: k.key ? { id: k.key.id, customer: k.key.customer, level: s.levelName, maxPeople: k.key.maxPeople, maxDevices: k.key.maxDevices, validTo: k.key.validTo ?? null, issuedAt: k.key.issuedAt, boundToInstall: !!k.key.installId } : null, problem: k.problem ?? null, status: s.status, message: s.message ?? null, daysLeft: s.daysLeft ?? null, people: s.people, devices: s.devices, modules: s.features.map(f => FEATURES[f]) }; };
         if (m === 'GET') return send(200, view());
@@ -285,6 +305,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
         if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId, email: body.email }); return send(201, { ok: true }); }
+        if (b && c === 'sso-reset' && m === 'POST') { opts.auth.ssoReset(me, b); return send(200, { ok: true }); }
         if (b && c === 'email' && m === 'POST') { opts.auth.setEmail(me, b, body.email); return send(200, { ok: true }); }
         if (b && c === 'self' && m === 'POST') { opts.auth.setSelf(me, b, body.ref); return send(200, { ok: true }); }
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role, body.personId); return send(200, { ok: true }); }

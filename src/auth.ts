@@ -18,7 +18,7 @@ const SUPPLIER = '~supplier:', SUPPLIER_VIEW_MS = 30 * 60_000;
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
-  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string; /** The person on file that this user is, so the system knows when someone is changing their own record. */ selfId?: string;
+  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string; /** The person on file that this user is, so the system knows when someone is changing their own record. */ selfId?: string; /** The single sign-on identity this account is tied to, set at the first such sign-in. */ ssoSubject?: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
 export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
@@ -156,10 +156,26 @@ export class AuthService {
   setEmail(p: Principal, username: string, email: unknown) {
     const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
     if (username !== p.username) this.guard(p, rec, 'change');
-    rec.email = this.emailOf(email); this.store.putAdmin(p.tenant, username, rec);
+    const next = this.emailOf(email); if ((next ?? '').toLowerCase() !== (rec.email ?? '').toLowerCase()) rec.ssoSubject = undefined;   // a new address is a new identity
+    rec.email = next; this.store.putAdmin(p.tenant, username, rec);
     this.store.audit(p.tenant, p.username, 'admin.email', { username, set: !!rec.email });
   }
 
+  /** Set by the single sign-on service: true where passwords are switched off for everyone but the owner. */ ssoOnly?: (tenant: string) => boolean;
+  /** Tie an account to the identity that first signed in to it through single sign-on. */
+  ssoBind(tenant: string, username: string, subject: string) { const rec = this.store.getAdmin(tenant, username) as AdminRecord | undefined; if (rec && !rec.ssoSubject) { rec.ssoSubject = subject; this.store.putAdmin(tenant, username, rec); this.store.audit(tenant, username, 'sso.linked', {}); } }
+  /** Take that tie away, so the next single sign-on with the account's email address sets it again. */
+  ssoReset(p: Principal, username: string) {
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
+    if (username !== p.username) this.guard(p, rec, 'change'); rec.ssoSubject = undefined; this.store.putAdmin(p.tenant, username, rec); this.store.audit(p.tenant, p.username, 'sso.reset', { username });
+  }
+  /** A session for someone the organisation's own sign-in has vouched for. The caller has checked who it is. */
+  ssoLogin(tenant: string, username: string, now = Date.now()): { token: string; role: Role; expiresAt: number } {
+    const rec = this.store.getAdmin(tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(401, 'invalid credentials');
+    const token = randomBytes(32).toString('base64url'), expiresAt = now + this.policy.sessionMs;
+    this.store.putSession(sha(token), tenant, username, expiresAt); this.store.audit(tenant, username, 'login.sso', {});
+    return { token, role: rec.role, expiresAt };
+  }
   async login(tenant: string, username: string, password: string, code?: string, now = Date.now()): Promise<{ token: string; role: Role; expiresAt: number }> {
     const generic = new HttpError(401, 'invalid credentials');
     const rec = this.store.getAdmin(tenant, username) as AdminRecord | undefined;
@@ -183,6 +199,9 @@ export class AuthService {
       this.store.putAdmin(tenant, username, rec);
       this.store.audit(tenant, username, 'login.fail', { reason: ok ? 'bad code' : 'bad password' });
       throw generic;
+    }
+    if (this.ssoOnly?.(tenant) && this.ownerOf(tenant) !== username) {   // checked only after the password was right, so it tells a stranger nothing
+      this.store.audit(tenant, username, 'login.password_refused', {}); throw new HttpError(403, 'This account signs in through your organisation. Use "Sign in with single sign-on".');
     }
     if (this.policy.requireTotpForAdmins && rec.role === 'admin' && !rec.totpEnabled) {
       // allowed to sign in so they can enrol, but flagged in the audit trail
@@ -253,7 +272,7 @@ export class AuthService {
       // `type` is what to select for this account in a list of user types; `typeLabel` is what to call it
       const type = a.roleId ?? (isOwner ? 'owner' : plat ? 'platform-owner' : a.type ?? a.role);
       return { username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, type, typeLabel: a.roleId ? names.get(a.roleId) ?? 'removed user type' : fixedType(type)?.label ?? type,
-        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, selfId: a.selfId, selfName: person(a.selfId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
+        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, sso: !!a.ssoSubject || undefined, selfId: a.selfId, selfName: person(a.selfId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
     });
   }
   /** The user types an account here can be given, for the person asking. */
