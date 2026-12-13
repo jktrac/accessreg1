@@ -132,12 +132,14 @@ export class SyncEngine {
       const key = `${row.tenantId}/${row.deviceId}`;
       (queues.get(key) ?? queues.set(key, []).get(key)!).push(row);
     }
-    let ok = 0, failed = 0;
+    let ok = 0, failed = 0, breath = Date.now();
     const work = [...queues.values()];
     const worker = async () => {
       for (let rows = work.shift(); rows; rows = work.shift()) {
         const device = this.store.listDevices(rows[0].tenantId).find(x => x.id === rows[0].deviceId);
         for (const row of rows) {
+          // a long queue (a new terminal, or everyone sent again) must not hold up the screens: let other work through every few milliseconds
+          if (Date.now() - breath > 20) { await new Promise<void>(r => setImmediate(r)); breath = Date.now(); }
           try {
             if (!device) { this.store.done(row.id, row.seq); continue; } // device removed
             const driver = await this.host.driverFor(device);

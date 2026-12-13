@@ -137,6 +137,10 @@ const server = createApi(svc, {
 
 if (demo) {
   const t = Object.values(tokens)[0];
+  if (store.listDevices(t).length) {
+    // A database that already has data (for example one built by scripts/demo-data.ts): simulated terminals start empty, so everyone is sent to them again.
+    for (const d of store.listDevices(t)) if (d.vendor === 'simulator') svc.engine.resend(t, d.id);
+  } else {
   svc.addDevice(t, { id: 'front', name: 'Front Gate (in)', vendor: 'simulator', host: '10.0.0.10', direction: 'in' });
   svc.addDevice(t, { id: 'dock', name: 'Loading Dock (out)', vendor: 'simulator', host: '10.0.0.11', direction: 'out' });
   const office = svc.saveSchedule(t, { name: 'Office hours', windows: [{ days: [1, 2, 3, 4, 5], start: '08:00', end: '17:00' }] });
@@ -146,6 +150,7 @@ if (demo) {
   visits.setVisitorGroup(t, guests.id);
   const p = svc.savePerson(t, { firstName: 'Thandi', lastName: 'Nkosi', employeeNo: 'E1001', accessGroupIds: [staff.id] });
   svc.addCredential(t, p.id, { type: 'card', value: '0004521' });
+  }
 }
 
 setInterval(() => { try { store.purgeSessions(); } catch (e) { console.error('session purge error', e); } for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); svc.purgeBiometrics(t); store.scrubCardNumbers(t, { before: new Date(Date.now() - 7 * 86_400_000).toISOString() }); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();

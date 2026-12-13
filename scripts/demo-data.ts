@@ -1,0 +1,439 @@
+// Builds a demonstration database: a made-up logistics company with three campuses, 100 terminals, 500 employees,
+// contractors, visitors, and 90 days of transactions up to this moment, so that every screen and report has something to show.
+//
+//   node scripts/demo-data.ts [file]          (default: demo-data.db; an existing file is replaced)
+//
+// Then start the app on it:
+//   ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY=demo-data-key-not-a-secret ACCESSCTL_DB=demo-data.db ACCESSCTL_BACKUP=off node src/main.ts
+//
+// Everything here is invented: the people, ID numbers, phone numbers and companies are not real. The data is the same on every run
+// except that it always ends "now", so run it again on the day of a demonstration to have people on site.
+// The password of every user account is printed at the end. It is for demonstrations on your own computer only.
+import { rmSync, existsSync } from 'node:fs';
+import { deflateSync, crc32 } from 'node:zlib';
+import { Store } from '../src/store.ts';
+import { AccessService } from '../src/service.ts';
+import { AuthService } from '../src/auth.ts';
+import { TnaService } from '../src/tna.ts';
+import { ReportService } from '../src/reports.ts';
+import { AreaMonitor } from '../src/areas.ts';
+import { AlarmService, DEFAULT_ISSUES } from '../src/alarms.ts';
+import { VisitService } from '../src/visits.ts';
+import { LifecycleService } from '../src/lifecycle.ts';
+import { ProfileService } from '../src/profiles.ts';
+import { RoleService } from '../src/roles.ts';
+import { EmapService } from '../src/emap.ts';
+import { LicenceService } from '../src/licence.ts';
+
+const FILE = process.argv[2] ?? 'demo-data.db', KEY = process.env.ACCESSCTL_SECRET_KEY || 'demo-data-key-not-a-secret', PW = process.env.DEMO_PASSWORD || 'Demo-Access-2026!';
+const T = 'demo', SUP = 'supplier', DAYS = 90, OFF = 120, MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
+for (const f of [FILE, FILE + '-wal', FILE + '-shm', FILE + '-journal']) if (existsSync(f)) rmSync(f);
+const started = Date.now(), NOW = Date.now();
+
+// ---- repeatable "random"
+let seed = 20261213; const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1)), pick = <X>(xs: readonly X[]): X => xs[Math.floor(rnd() * xs.length)], chance = (p: number) => rnd() < p;
+const bell = (mean: number, spread: number) => mean + (rnd() + rnd() + rnd() - 1.5) * spread * 1.6;   // roughly normal
+const some = <X>(xs: X[], n: number): X[] => { const c = [...xs]; for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; } return c.slice(0, n); };
+
+// ---- site time
+const localDay = (ms: number) => new Date(ms + OFF * MIN).toISOString().slice(0, 10), today = localDay(NOW);
+const dayMs = (date: string) => Date.parse(date + 'T00:00:00Z') - OFF * MIN;                           // local midnight of a date, as a moment
+const addDays = (date: string, n: number) => new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+const dow = (date: string) => new Date(date + 'T00:00:00Z').getUTCDay(), at = (date: string, minutes: number) => dayMs(date) + Math.round(minutes * MIN);
+const dates = Array.from({ length: DAYS }, (_, i) => addDays(today, i - (DAYS - 1))), FIRST = dates[0];
+
+// ---- the services, as the app wires them
+const store = new Store(FILE, KEY); (store.db as any).exec('pragma synchronous=off; pragma journal_mode=memory');
+const svc = new AccessService(store, { async driverFor() { throw new Error('no terminals while the demo data is built'); } } as any);
+const auth = new AuthService(store); auth.isPlatform = t => t === SUP;
+const tna = new TnaService(svc), reports = new ReportService(store), areas = new AreaMonitor(svc, reports), alarms = new AlarmService(svc), visits = new VisitService(svc, KEY);
+const lifecycle = new LifecycleService(svc), profiles = new ProfileService(svc), roles = new RoleService(store), emaps = new EmapService(store), licence = new LicenceService(store, SUP);
+const step = (what: string) => console.log(`${String(((Date.now() - started) / 1000).toFixed(1)).padStart(6)}s  ${what}`);
+
+// =====================================================================================================================
+// 1. Places and terminals: Corporate > 3 campuses > buildings > floors > areas, and exactly 100 terminals
+// =====================================================================================================================
+interface Campus { key: string; name: string; id: string; buildings: { name: string; floors: { name: string; areas: [string, string][] }[] }[] }
+const CAMPUSES: Campus[] = [
+  { key: 'CPT', name: 'Cape Town Distribution Centre', id: '', buildings: [
+    { name: 'Administration Block', floors: [{ name: 'Ground Floor', areas: [['Reception', 'office'], ['Canteen', 'canteen']] }, { name: 'First Floor', areas: [['Offices', 'office'], ['Finance', 'office'], ['Server Room', 'server']] }] },
+    { name: 'Warehouse A', floors: [{ name: 'Warehouse Floor', areas: [['Receiving', 'warehouse'], ['Picking', 'warehouse'], ['Dispatch', 'warehouse'], ['Cold Store', 'warehouse']] }] },
+    { name: 'Warehouse B', floors: [{ name: 'Warehouse Floor', areas: [['Bulk Storage', 'warehouse'], ['Returns', 'warehouse']] }] },
+    { name: 'Workshop', floors: [{ name: 'Ground Floor', areas: [['Contractor Yard', 'yard']] }] }] },
+  { key: 'JHB', name: 'Johannesburg Plant', id: '', buildings: [
+    { name: 'Head Office', floors: [{ name: 'Ground Floor', areas: [['Reception', 'office'], ['Canteen', 'canteen']] }, { name: 'First Floor', areas: [['Offices', 'office'], ['HR', 'office']] }, { name: 'Second Floor', areas: [['Executive Suite', 'office'], ['Server Room', 'server']] }] },
+    { name: 'Production Hall', floors: [{ name: 'Factory Floor', areas: [['Assembly', 'warehouse'], ['Packing', 'warehouse'], ['Quality Lab', 'warehouse']] }] },
+    { name: 'Stores', floors: [{ name: 'Ground Floor', areas: [['Raw Materials', 'warehouse'], ['Finished Goods', 'warehouse']] }] },
+    { name: 'Maintenance Depot', floors: [{ name: 'Ground Floor', areas: [['Contractor Yard', 'yard']] }] }] },
+  { key: 'DBN', name: 'Durban Port Depot', id: '', buildings: [
+    { name: 'Depot Office', floors: [{ name: 'Ground Floor', areas: [['Reception', 'office'], ['Canteen', 'canteen'], ['Offices', 'office']] }, { name: 'First Floor', areas: [['Customs Desk', 'office'], ['Server Room', 'server']] }] },
+    { name: 'Container Shed', floors: [{ name: 'Shed Floor', areas: [['Inbound Bay', 'warehouse'], ['Outbound Bay', 'warehouse'], ['Bonded Store', 'warehouse']] }] },
+    { name: 'Cross Dock', floors: [{ name: 'Dock Floor', areas: [['Sorting', 'warehouse'], ['Loading', 'warehouse'], ['Hazmat Store', 'warehouse']] }] },
+    { name: 'Gatehouse Annex', floors: [{ name: 'Ground Floor', areas: [['Contractor Yard', 'yard']] }] }] },
+];
+interface Dev { id: string; area: string; dir?: 'in' | 'out'; kind: string }
+const devs: Dev[] = [], areaKind = new Map<string, string>(), areasOf = new Map<string, string[]>(), floorOf = new Map<string, string>(); let ip = 10;
+const addDev = (id: string, name: string, area: string, dir: 'in' | 'out' | undefined, kind: string, extra: object = {}) => {
+  svc.addDevice(T, { id, name, vendor: 'simulator', model: kind === 'clock' ? 'Time clock (simulated)' : 'Face terminal (simulated)', host: `10.${20 + Math.floor(ip / 250)}.0.${ip++ % 250 + 2}`, areaId: area, direction: dir, ...extra } as any, 'demo-data');
+  devs.push({ id, area, dir, kind });
+};
+for (const c of CAMPUSES) {
+  c.id = svc.savePlace(T, { type: 'campus', name: c.name }, 'demo-data').id; const site = `${c.key} Site`; areaKind.set(site, 'site'); areasOf.set(c.key, [site]);
+  for (const [n, dir, label] of [[1, 'in', 'Main gate turnstile 1 (in)'], [2, 'in', 'Main gate turnstile 2 (in)'], [3, 'out', 'Main gate turnstile 3 (out)'], [4, 'out', 'Main gate turnstile 4 (out)'], [5, 'in', 'Vehicle gate (in)'], [6, 'out', 'Vehicle gate (out)']] as const)
+    addDev(`${c.key.toLowerCase()}-gate-${n}`, `${c.key} ${label}`, site, dir, n > 4 ? 'gate' : 'turnstile');
+  svc.placeArea(T, site, c.id, 'demo-data');
+  for (const b of c.buildings) {
+    const bid = svc.savePlace(T, { type: 'building', name: b.name, parentId: c.id }, 'demo-data').id;
+    for (const f of b.floors) {
+      const fid = svc.savePlace(T, { type: 'floor', name: f.name, parentId: bid }, 'demo-data').id;
+      for (const [short, kind] of f.areas) {
+        const area = `${c.key} ${short}`, slug = `${c.key}-${short}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'); areaKind.set(area, kind); areasOf.get(c.key)!.push(area); floorOf.set(area, fid);
+        // doors inside a building do not count as clocking in or out
+        addDev(`${slug}-in`, `${area} door (in)`, area, 'in', 'door', { excludeFromTna: true }); addDev(`${slug}-out`, `${area} door (out)`, area, 'out', 'door', { excludeFromTna: true });
+        svc.placeArea(T, area, fid, 'demo-data');
+      }
+    }
+  }
+}
+// time clocks: readers with no direction, which is what makes a reader a time and attendance clock
+for (const [key, n] of [['CPT', 4], ['JHB', 3], ['DBN', 3]] as const) for (let i = 1; i <= n; i++) addDev(`${key.toLowerCase()}-clock-${i}`, `${key} Time clock ${i}`, `${key} Site`, undefined, 'clock');
+if (devs.length !== 100) throw new Error(`expected 100 terminals, made ${devs.length}`);
+const devOf = (area: string, dir: 'in' | 'out') => pick(devs.filter(d => d.area === area && d.dir === dir)), clockOf = (key: string) => pick(devs.filter(d => d.kind === 'clock' && d.area === `${key} Site`));
+step(`3 campuses, ${[...areaKind.keys()].length} areas, ${devs.length} terminals`);
+
+// =====================================================================================================================
+// 2. Public holidays, schedules (access time zones), access groups and access profiles
+// =====================================================================================================================
+for (const y of new Set([Number(FIRST.slice(0, 4)), Number(today.slice(0, 4)), Number(today.slice(0, 4)) + 1])) svc.holidays.loadPreset(T, 'ZA', y, 'demo-data');
+svc.holidays.save(T, { date: `${FIRST.slice(0, 4)}-07-18`, name: 'Company Founders\' Day', yearly: true, access: false }, 'demo-data');
+const isHoliday = (d: string) => svc.holidays.is(T, d, 'tna');
+const W = (days: number[], start: string, end: string) => ({ days, start, end }), MF = [1, 2, 3, 4, 5], MS = [1, 2, 3, 4, 5, 6], ALL = [0, 1, 2, 3, 4, 5, 6];
+const SCH = {
+  office: svc.saveSchedule(T, { name: 'Office hours', windows: [W(MF, '06:30', '18:30')], onHoliday: 'closed' }, 'demo-data'),
+  officeLate: svc.saveSchedule(T, { name: 'Office hours, extended', windows: [W(MF, '06:00', '21:00'), W([6], '07:00', '14:00')], onHoliday: 'bands', holidayWindows: [{ start: '08:00', end: '13:00' }] }, 'demo-data'),
+  day: svc.saveSchedule(T, { name: 'Day shift', windows: [W(MS, '05:30', '14:45')] }, 'demo-data'),
+  afternoon: svc.saveSchedule(T, { name: 'Afternoon shift', windows: [W(MS, '13:30', '22:45')] }, 'demo-data'),
+  night: svc.saveSchedule(T, { name: 'Night shift (past midnight)', windows: [W([0, 1, 2, 3, 4], '21:30', '06:45')] }, 'demo-data'),
+  canteen: svc.saveSchedule(T, { name: 'Canteen meal times', windows: [W(ALL, '05:30', '07:30'), W(ALL, '09:45', '10:30'), W(ALL, '11:30', '14:30'), W(ALL, '17:30', '19:30'), W(ALL, '23:30', '01:30')] }, 'demo-data'),
+  cleaners: svc.saveSchedule(T, { name: 'Cleaners (split shift)', windows: [W(MS, '04:30', '08:30'), W(MS, '16:30', '20:30')], onHoliday: 'closed' }, 'demo-data'),
+  contractors: svc.saveSchedule(T, { name: 'Contractors', windows: [W(MF, '06:30', '17:30'), W([6], '07:30', '13:30')], onHoliday: 'closed', holidays: [addDays(today, 12), addDays(today, 13)] }, 'demo-data'),
+  visitors: svc.saveSchedule(T, { name: 'Visitor hours', windows: [W(MF, '07:30', '17:30')], onHoliday: 'closed' }, 'demo-data'),
+};
+const G: Record<string, string> = {}, PR: Record<string, string> = {};
+const grp = (key: string, name: string, input: object) => { G[key] = svc.saveGroup(T, { name, ...input } as any, 'demo-data').id; };
+for (const c of CAMPUSES) {
+  const k = c.key, list = areasOf.get(k)!, of = (kind: string) => list.filter(a => areaKind.get(a) === kind);
+  grp(`${k}.perimeter`, `${k} Perimeter`, { areaIds: of('site') });                                       // no schedule: the gate is open to staff at any hour
+  grp(`${k}.offices`, `${k} Offices`, { areaIds: of('office'), scheduleId: SCH.office.id });
+  grp(`${k}.officesLate`, `${k} Offices, extended hours`, { areaIds: of('office'), scheduleId: SCH.officeLate.id });
+  grp(`${k}.whDay`, `${k} Operations, day shift`, { areaIds: of('warehouse'), scheduleId: SCH.day.id });
+  grp(`${k}.whAfternoon`, `${k} Operations, afternoon shift`, { areaIds: of('warehouse'), scheduleId: SCH.afternoon.id });
+  grp(`${k}.whNight`, `${k} Operations, night shift`, { areaIds: of('warehouse'), scheduleId: SCH.night.id });
+  grp(`${k}.canteen`, `${k} Canteen`, { areaIds: of('canteen'), scheduleId: SCH.canteen.id });
+  grp(`${k}.server`, `${k} Server room`, { areaIds: of('server') });
+  grp(`${k}.yard`, `${k} Contractors`, { areaIds: of('yard'), scheduleId: SCH.contractors.id });
+  grp(`${k}.all`, `${k} Whole campus`, { placeIds: [c.id] });                                             // picked at campus level: every area under it, also ones added later
+  grp(`${k}.cleaning`, `${k} Cleaning`, { placeIds: [c.id], scheduleId: SCH.cleaners.id });
+  const prof = (key: string, name: string, groups: string[]) => { PR[`${k}.${key}`] = svc.saveProfile(T, { name: `${k} ${name}`, groupIds: groups.map(g => G[`${k}.${g}`]) }, 'demo-data').id; };
+  prof('office', 'Office staff', ['perimeter', 'offices', 'canteen']); prof('officeLate', 'Office staff, extended hours', ['perimeter', 'officesLate', 'canteen']);
+  prof('day', 'Operations, day shift', ['perimeter', 'whDay', 'canteen']); prof('afternoon', 'Operations, afternoon shift', ['perimeter', 'whAfternoon', 'canteen']); prof('night', 'Operations, night shift', ['perimeter', 'whNight', 'canteen']);
+  prof('it', 'IT', ['perimeter', 'officesLate', 'canteen', 'server']); prof('security', 'Security', ['all']); prof('cleaner', 'Cleaners', ['perimeter', 'cleaning']); prof('contractor', 'Contractors', ['perimeter', 'yard', 'canteen']);
+}
+G.visitors = svc.saveGroup(T, { name: 'Visitors', areaIds: CAMPUSES.flatMap(c => [`${c.key} Site`, `${c.key} Reception`]), scheduleId: SCH.visitors.id }, 'demo-data').id; visits.setVisitorGroup(T, G.visitors, 'demo-data');
+PR.management = svc.saveProfile(T, { name: 'Management (all campuses)', groupIds: CAMPUSES.map(c => G[`${c.key}.all`]) }, 'demo-data').id;
+svc.cloneProfile(T, PR['CPT.office'], 'CPT Office staff (copy for interns)', 'demo-data');
+step(`${svc.holidays.list(T).length} public holidays, ${Object.keys(SCH).length} schedules, ${Object.keys(G).length} access groups, ${svc.listProfiles(T).length} access profiles`);
+
+// =====================================================================================================================
+// 3. Time and attendance shifts and pay rules; area rules
+// =====================================================================================================================
+tna.setRules(T, { ...tna.rules(T), payHolidayNotWorked: true }, 'demo-data');
+const shift = (name: string, start: string, end: string, days: number[], breakMinutes = 60) => tna.saveShift(T, { name, start, end, days, breakMinutes, graceLateMinutes: 5, graceEarlyMinutes: 5 } as any, 'demo-data').id;
+const SH = { office: shift('Office 08:00-17:00', '08:00', '17:00', MF), day: shift('Day 06:00-14:00', '06:00', '14:00', MS, 30), afternoon: shift('Afternoon 14:00-22:00', '14:00', '22:00', MS, 30), night: shift('Night 22:00-06:00', '22:00', '06:00', [0, 1, 2, 3, 4], 30),
+  security: shift('Security 06:00-18:00', '06:00', '18:00', ALL, 60), cleaner: shift('Cleaners 05:00-08:00', '05:00', '08:00', MS, 0), contractor: shift('Contractors 07:00-16:30', '07:00', '16:30', MF, 30) };
+for (const c of CAMPUSES) { areas.setRule(T, `${c.key} Site`, { antiPassback: true, forgetHours: 16 }, 'demo-data'); areas.setRule(T, `${c.key} Server Room`, { antiPassback: false, maxOccupancy: 4 }, 'demo-data'); areas.setRule(T, `${c.key} Canteen`, { antiPassback: false, maxOccupancy: 120 }, 'demo-data'); }
+svc.setDeletedPolicy(T, { keepRecords: true, bioDays: 30 }, 'demo-data');
+
+// =====================================================================================================================
+// 4. People: 500 employees and 60 contractors, with full details
+// =====================================================================================================================
+const FIRST_M = ['Sipho', 'Thabo', 'Johan', 'Pieter', 'Mandla', 'Bongani', 'Kagiso', 'Lwazi', 'Ahmed', 'Rajesh', 'David', 'Michael', 'Andile', 'Sibusiso', 'Tshepo', 'Willem', 'Riaan', 'Yusuf', 'Kyle', 'Jason', 'Themba', 'Vusi', 'Neo', 'Lerato', 'Craig', 'Ruan', 'Dumisani', 'Xolani', 'Imran', 'Marco', 'Gift', 'Blessing', 'Sizwe', 'Francois', 'Hendrik', 'Mpho', 'Tebogo', 'Zolani', 'Ashwin', 'Brandon'];
+const FIRST_F = ['Thandi', 'Nomsa', 'Lindiwe', 'Zanele', 'Ayanda', 'Palesa', 'Naledi', 'Fatima', 'Priya', 'Anele', 'Sarah', 'Michelle', 'Busisiwe', 'Nokuthula', 'Refilwe', 'Annelie', 'Marlene', 'Aisha', 'Megan', 'Chantal', 'Khanyisile', 'Nomvula', 'Dineo', 'Karabo', 'Nicole', 'Elmarie', 'Thandeka', 'Zinhle', 'Shanaaz', 'Bianca', 'Precious', 'Nosipho', 'Mbali', 'Carla', 'Liezel', 'Boitumelo', 'Kelebogile', 'Nandi', 'Verushka', 'Tracey'];
+const LAST = ['Nkosi', 'Dlamini', 'Mokoena', 'Khumalo', 'Ndlovu', 'Botha', 'van der Merwe', 'Naidoo', 'Pillay', 'Mahlangu', 'Zulu', 'Sithole', 'Mthembu', 'Molefe', 'Jacobs', 'Williams', 'Adams', 'Petersen', 'du Plessis', 'Venter', 'Coetzee', 'Smith', 'Govender', 'Moodley', 'Mabaso', 'Ngcobo', 'Cele', 'Mkhize', 'Radebe', 'Tshabalala', 'Maseko', 'Baloyi', 'Chauke', 'Mathebula', 'Hendricks', 'Davids', 'Fourie', 'Pretorius', 'Steyn', 'Nel', 'Meyer', 'Khoza', 'Shabalala', 'Buthelezi', 'Gumede', 'Ntuli', 'Majola', 'Sibiya', 'Isaacs', 'Abrahams', 'Singh', 'Reddy', 'Patel', 'Mofokeng', 'Motaung', 'Sebego', 'Phiri', 'Banda', 'Swanepoel', 'Erasmus'];
+const CONTRACTORS = ['Bidvest Facilities (demo)', 'Khanya Electrical CC', 'Cape Forklift Services', 'Umoya Air Conditioning', 'SafeGuard Fire Systems', 'Rand Racking & Shelving'];
+type Pattern = 'office' | 'day' | 'afternoon' | 'night' | 'security' | 'cleaner' | 'contractor' | 'rotating';
+interface Emp { id: string; no: string; name: string; campus: string; area: string; pattern: Pattern; card: string; pin: boolean; from: string; until: string; leave: [string, string][]; rotate?: number; /** Clocks in and out at a time clock, both ways, every day. */ clocks: boolean; dept: string; lastUse: number; quirk: number; kind: 'employee' | 'contractor' }
+const emps: Emp[] = []; const usedNames = new Set<string>();
+const ROLES: [string, Pattern, string, string[], number][] = [   // department, pattern, area kind, positions, share of 500
+  ['Warehouse', 'day', 'warehouse', ['Picker', 'Packer', 'Forklift Driver', 'Team Leader', 'Stock Controller'], 120], ['Warehouse', 'afternoon', 'warehouse', ['Picker', 'Packer', 'Forklift Driver', 'Team Leader'], 80], ['Warehouse', 'night', 'warehouse', ['Picker', 'Reach Truck Driver', 'Shift Supervisor'], 50],
+  ['Operations', 'rotating', 'warehouse', ['Machine Operator', 'Line Supervisor', 'Dispatcher'], 40], ['Operations', 'office', 'office', ['Planner', 'Operations Manager', 'Scheduler', 'Customer Liaison'], 45],
+  ['Finance', 'office', 'office', ['Accountant', 'Creditors Clerk', 'Debtors Clerk', 'Financial Manager'], 30], ['Human Resources', 'office', 'office', ['HR Officer', 'Payroll Administrator', 'Recruiter', 'HR Manager'], 20],
+  ['Sales', 'office', 'office', ['Account Manager', 'Sales Administrator', 'Key Account Executive'], 30], ['Information Technology', 'office', 'office', ['Systems Administrator', 'Support Technician', 'Developer', 'IT Manager'], 15],
+  ['Management', 'office', 'office', ['General Manager', 'Regional Manager', 'Director'], 10], ['Security', 'security', 'site', ['Security Officer', 'Control Room Operator', 'Security Supervisor'], 30],
+  ['Cleaning', 'cleaner', 'office', ['Cleaner', 'Cleaning Supervisor'], 20], ['Quality', 'day', 'warehouse', ['Quality Inspector', 'Lab Technician'], 10],
+];
+const share = [0.42, 0.34, 0.24]; let seq = 0;
+const makePerson = (dept: string, pattern: Pattern, kind: string, position: string, isContractor = false) => {
+  seq++; const female = chance(0.42); let first = '', last = ''; do { first = pick(female ? FIRST_F : FIRST_M); last = pick(LAST); } while (usedNames.has(first + last)); usedNames.add(first + last);
+  const r = rnd(), ci = r < share[0] ? 0 : r < share[0] + share[1] ? 1 : 2, c = CAMPUSES[ci], list = areasOf.get(c.key)!.filter(a => areaKind.get(a) === (isContractor ? 'yard' : kind)), area = kind === 'site' ? `${c.key} Site` : pick(list);
+  const dob = `${int(1964, 2003)}-${String(int(1, 12)).padStart(2, '0')}-${String(int(1, 28)).padStart(2, '0')}`, no = isContractor ? `C${String(seq - 500).padStart(4, '0')}` : `E${String(seq).padStart(4, '0')}`, card = String(4_000_000 + seq * 37);
+  const dig = dept === 'Information Technology', profile = isContractor ? `${c.key}.contractor` : dept === 'Management' ? 'management' : pattern === 'office' ? (dig ? `${c.key}.it` : chance(0.2) ? `${c.key}.officeLate` : `${c.key}.office`) : pattern === 'security' ? `${c.key}.security` : pattern === 'cleaner' ? `${c.key}.cleaner` : `${c.key}.${pattern === 'rotating' ? 'day' : pattern}`;
+  const company = isContractor ? pick(CONTRACTORS) : 'Demo Logistics (Pty) Ltd', email = `${first}.${last}`.toLowerCase().replace(/[^a-z.]/g, '') + (isContractor ? '@contractor.example' : '@demo-logistics.example'), phone = `+27 ${pick(['82', '83', '72', '76', '61'])} 555 ${String(1000 + seq).slice(-4)}`;
+  const p = svc.savePerson(T, { kind: isContractor ? 'contractor' : 'employee', firstName: first, lastName: last, employeeNo: no, title: female ? pick(['Ms', 'Mrs', 'Dr']) : pick(['Mr', 'Mr', 'Dr']), gender: female ? 'F' : 'M', dateOfBirth: dob,
+    idNumber: dob.slice(2).replace(/-/g, '') + String(int(1000, 9999)) + '08' + int(0, 9), nationality: chance(0.93) ? 'South African' : pick(['Zimbabwean', 'Mozambican', 'Malawian', 'Basotho']), email, phone, company, branch: c.name, department: dept, position, occupation: position,
+    costCentre: `${c.key}-${dept.slice(0, 3).toUpperCase()}`, address: `${int(1, 240)} ${pick(['Main', 'Voortrekker', 'Church', 'Station', 'Long', 'Jan Smuts', 'Nelson Mandela', 'Oak', 'Protea'])} ${pick(['Road', 'Street', 'Avenue'])}, ${['Cape Town', 'Johannesburg', 'Durban'][ci]}`,
+    skills: pattern === 'office' ? undefined : some(['Forklift licence', 'First aid level 1', 'Fire marshal', 'Hazmat handling', 'Reach truck licence', 'PSIRA grade C'], int(0, 2)), payRate: isContractor ? undefined : int(45, 320), mealCode: chance(0.5) ? pick(['STD', 'HAL', 'VEG']) : undefined,
+    tna: pattern !== 'rotating', shiftId: SH[pattern === 'rotating' ? 'day' : pattern], whatsappOptIn: chance(0.3), messaging: chance(0.35) ? [{ app: 'whatsapp', handle: phone }, ...(chance(0.3) ? [{ app: 'telegram', handle: '@' + first.toLowerCase() + seq }] : [])] : undefined,
+    notes: chance(0.05) ? 'Demo record. All details are invented.' : undefined } as any, 'demo-data');
+  svc.setPersonProfile(T, p.id, PR[profile], 'demo-data'); svc.addCredential(T, p.id, { type: 'card', value: card }, 'demo-data');
+  const pin = chance(0.3); if (pin) svc.addCredential(T, p.id, { type: 'pin', value: String(int(100000, 999999)) }, 'demo-data');
+  const e: Emp = { id: p.id, no, name: `${first} ${last}`, campus: c.key, area, pattern, card, pin, clocks: chance(0.4), dept, from: FIRST, until: '9999-12-31', leave: [], lastUse: 0, quirk: rnd(), kind: isContractor ? 'contractor' : 'employee' }; emps.push(e); return e;
+};
+store.tx(() => { for (const [dept, pattern, kind, positions, n] of ROLES) for (let i = 0; i < n; i++) makePerson(dept, pattern, kind, positions[i === 0 ? positions.length - 1 : i % positions.length]); });
+if (emps.length !== 500) throw new Error(`expected 500 employees, made ${emps.length}`);
+store.tx(() => { for (let i = 0; i < 60; i++) makePerson('Contractors', 'contractor', 'yard', pick(['Electrician', 'Forklift Technician', 'Air Conditioning Technician', 'Fire Systems Technician', 'Racking Installer', 'Site Supervisor']), true); });
+const staff = emps.filter(e => e.kind === 'employee'), contractors = emps.filter(e => e.kind === 'contractor');
+const patch = (id: string, change: object) => { const p = store.getPerson(T, id)!; store.savePerson({ ...p, ...change } as any); };
+store.tx(() => { for (const e of emps) patch(e.id, { activeBase: new Date(dayMs(FIRST)).toISOString() }); });   // they have been here since before the 90 days began
+step(`${staff.length} employees and ${contractors.length} contractors`);
+
+// ---- the special cases, so every status and every report has examples
+const pool = some(staff.filter(e => e.pattern !== 'security' && e.pattern !== 'rotating'), 150); let pi = 0; const take = (n: number) => pool.slice(pi, pi += n);
+const joiners = take(15), leavers = take(12), stoppedLong = take(12), handSuspended = take(8), blocked = take(5), onLeaveNow = take(10), leavePast = take(18), leaveNext = take(8), spareCard = take(15), exempt = take(6), quiet = take(10), rotating = staff.filter(e => e.pattern === 'rotating');
+for (const e of joiners) e.from = dates[int(20, 80)];                                                  // joined during the period
+for (const e of leavers) e.until = dates[int(15, 75)];                                                 // left: deleted, record kept
+for (const e of stoppedLong) e.until = dates[int(5, 22)];                                              // just stopped coming: suspended automatically for no activity
+for (const e of handSuspended) e.until = dates[int(40, 85)];
+for (const e of quiet) e.until = dates[DAYS - 1 - int(32, 55)];                                      // no activity for a month or more, not yet long enough to be suspended: the inactive users report
+for (const e of blocked) e.until = dates[int(30, 70)];
+for (const e of onLeaveNow) e.leave.push([addDays(today, -int(1, 8)), addDays(today, int(1, 9))]);
+for (const e of leavePast) { const s = int(8, 70); e.leave.push([dates[s], dates[Math.min(DAYS - 3, s + int(2, 12))]]); }
+for (const e of leaveNext) e.leave.push([addDays(today, int(3, 20)), addDays(today, int(21, 35))]);
+rotating.forEach((e, i) => { e.rotate = i % 3; });
+// contractors: some whose access has ended, some ending soon, the rest later; with permits
+contractors.forEach((e, i) => { const days = i < 8 ? -int(3, 40) : i < 24 ? int(2, 28) : int(40, 300); if (days < 0) e.until = addDays(today, days);
+  patch(e.id, { expiresAt: new Date(at(addDays(today, days), 17 * 60)).toISOString(), activeFrom: new Date(dayMs(FIRST)).toISOString(),
+    permits: [{ type: 'Site induction', expiresAt: addDays(today, int(-20, 200)) }, ...(chance(0.6) ? [{ type: pick(['Working at heights', 'Hot work permit', 'Electrical wireman\'s licence', 'Medical fitness']), expiresAt: addDays(today, int(-10, 150)) }] : [])] }); });
+// hosts: people who may receive visitors
+const hosts = some(staff.filter(e => e.pattern === 'office' && !pool.includes(e)), 30); store.tx(() => { for (const h of hosts) svc.savePerson(T, { ...store.getPerson(T, h.id)!, canHost: true } as any, 'demo-data'); });
+for (const e of exempt) patch(e.id, { apbExempt: true }); for (const e of some(staff, 4)) patch(e.id, { neverAutoSuspend: true });
+
+// =====================================================================================================================
+// 5. Ninety days of transactions
+// =====================================================================================================================
+const counters = new Map<string, number>(); let nEvents = 0; const rows: any[] = [];
+const emit = (ms: number, dev: Dev, type: string, e: Emp | undefined, extra: object = {}) => {
+  if (ms > NOW) return false; const n = (counters.get(dev.id) ?? 0) + 1; counters.set(dev.id, n);
+  rows.push({ deviceId: dev.id, deviceEventId: String(n), time: new Date(ms).toISOString(), type, userId: e?.id, areaId: dev.area, direction: dev.dir, credentialType: e ? (e.pin && chance(0.15) ? 'pin' : 'card') : 'card', ...extra });
+  if (e && type === 'access_granted' && rows[rows.length - 1].credentialType === 'card') e.lastUse = Math.max(e.lastUse, ms); nEvents++; return true;
+};
+const flush = () => { rows.sort((a, b) => a.time < b.time ? -1 : 1); store.tx(() => { for (const r of rows) store.saveEvent(T, r); }); rows.length = 0; };
+const present = (e: Emp, d: string) => d >= e.from && d <= e.until && !e.leave.some(([a, b]) => d >= a && d <= b);
+/** One working day: through the gate, the time clock, the work area, perhaps the canteen, and out again. Times are minutes from local midnight; out may be past 1440. */
+const workDay = (e: Emp, d: string, inMin: number, outMin: number, o: { noOut?: boolean; noIn?: boolean; lunch?: boolean } = {}) => {
+  const site = `${e.campus} Site`, inside = e.area !== site;
+  if (!o.noIn) { emit(at(d, inMin), devOf(site, 'in'), 'access_granted', e); if (e.clocks) emit(at(d, inMin + int(1, 3)), clockOf(e.campus), 'access_granted', e); }
+  if (inside) emit(at(d, inMin + int(3, 9)), devOf(e.area, 'in'), 'access_granted', e);
+  if (o.lunch && outMin - inMin > 300) { const l = inMin + (outMin - inMin) / 2 + int(-25, 25), can = `${e.campus} Canteen`, eat = int(18, 40);
+    if (inside) emit(at(d, l), devOf(e.area, 'out'), 'access_granted', e); emit(at(d, l + 3), devOf(can, 'in'), 'access_granted', e); emit(at(d, l + 3 + eat), devOf(can, 'out'), 'access_granted', e); if (inside) emit(at(d, l + 7 + eat), devOf(e.area, 'in'), 'access_granted', e); }
+  if (o.noOut || at(d, outMin) > NOW) return;                                                             // still inside: this is who the on-site and muster lists show
+  if (inside) emit(at(d, outMin - int(3, 8)), devOf(e.area, 'out'), 'access_granted', e);
+  if (e.clocks && !o.noIn) emit(at(d, outMin - 1), clockOf(e.campus), 'access_granted', e);
+  emit(at(d, outMin), devOf(site, 'out'), 'access_granted', e);
+};
+const SHIFT_TIMES: Record<string, [number, number]> = { office: [8 * 60, 17 * 60], day: [6 * 60, 14 * 60], afternoon: [14 * 60, 22 * 60], night: [22 * 60, 30 * 60], contractor: [7 * 60, 16.5 * 60] };
+const todayIndex = DAYS - 1, nowMin = (NOW - dayMs(today)) / MIN;
+for (let di = 0; di < DAYS; di++) {
+  const d = dates[di], w = dow(d), hol = isHoliday(d), week = Math.floor(di / 7);
+  for (const e of emps) {
+    if (!present(e, d)) continue;
+    let pat: string = e.pattern; if (pat === 'rotating') pat = ['day', 'afternoon', 'night'][(e.rotate! + week) % 3];
+    if (pat === 'security') {                                                                              // four days on, four off, day or night, weekends and holidays included
+      const cyc = (di + Math.floor(e.quirk * 8)) % 8; if (cyc >= 4) continue; const nightGuard = e.quirk > 0.5;
+      workDay(e, d, bell(nightGuard ? 17 * 60 + 50 : 5 * 60 + 50, 6), bell(nightGuard ? 30 * 60 + 5 : 18 * 60 + 5, 8), { lunch: chance(0.5) }); continue;
+    }
+    if (pat === 'cleaner') { if (w === 0 || hol) continue; if (chance(0.04)) continue; workDay(e, d, bell(4 * 60 + 55, 6), bell(8 * 60 + 3, 6)); if (chance(0.8)) workDay(e, d, bell(16 * 60 + 58, 6), bell(20 * 60 + 2, 6)); continue; }
+    const works = pat === 'office' || pat === 'contractor' ? w >= 1 && w <= 5 : pat === 'night' ? w <= 4 : w >= 1 && w <= 6;
+    const [s, f] = SHIFT_TIMES[pat];
+    if (!works || hol) {                                                                                    // rest days and public holidays: a few come in anyway, which is Sunday and holiday pay
+      if (pat === 'contractor' || !chance(hol ? (pat === 'office' ? 0.04 : 0.3) : w === 0 ? 0.03 : 0.06)) continue;
+      workDay(e, d, bell(s + 30, 20), bell(s + int(240, 420), 20), { lunch: chance(0.3) }); continue;
+    }
+    if (pat === 'contractor' && chance(0.3)) continue;                                                      // contractors are not on site every day
+    const habit = e.quirk, r = rnd();
+    if (r < 0.035 + (habit > 0.93 ? 0.08 : 0)) continue;                                                    // absent
+    let inMin = bell(s - 9, 9), outMin = bell(f + 6, 9); const o: { noOut?: boolean; noIn?: boolean; lunch?: boolean } = { lunch: chance(0.45) };
+    if (r < 0.12 + (habit < 0.08 ? 0.25 : 0)) inMin = s + int(7, 55);                                       // late (a few people are habitually late)
+    else if (r < 0.17) outMin = f - int(12, 95);                                                            // early departure
+    else if (r < 0.28) outMin = f + int(35, 190);                                                           // overtime
+    else if (r < 0.30) o.noOut = true;                                                                      // forgot to clock out
+    else if (r < 0.31) o.noIn = true;                                                                       // no clock-in at the gate
+    workDay(e, d, inMin, outMin, o);
+  }
+  // ---- today, around now: enough people on site for the live lists, whatever day and hour this is run
+  if (di === todayIndex) for (const e of some(emps.filter(x => present(x, d)), 90)) { const mins = Math.max(1, nowMin - int(15, 300)); if (!rows.some(r => r.userId === e.id && r.time >= new Date(dayMs(d)).toISOString())) workDay(e, d, mins, nowMin + 600, { lunch: false }); }
+  // ---- things that go wrong at the doors
+  const gates = devs.filter(x => x.kind === 'turnstile' || x.kind === 'gate'), doorsIn = devs.filter(x => x.kind === 'door' && x.dir === 'in'), around = emps.filter(x => present(x, d));
+  for (let i = int(1, 4); i > 0; i--) emit(at(d, int(300, 1300)), pick(gates), 'access_denied', undefined, { reason: 'unknown card', cardNumber: String(int(7_000_000, 7_999_999)) });
+  for (let i = int(1, 3); i > 0; i--) { const e = pick(around.filter(x => x.pattern === 'office')); emit(at(d, int(19 * 60 + 10, 23 * 60)), devOf(e.area, 'in'), 'access_denied', e, { reason: 'outside schedule or group' }); }
+  for (let i = int(0, 2); i > 0; i--) { const e = pick(around.filter(x => x.pattern !== 'security')); emit(at(d, int(8 * 60, 16 * 60)), devOf(`${e.campus} Server Room`, 'in'), 'access_denied', e, { reason: 'outside schedule or group' }); }
+  for (const e of contractors.filter(x => x.until < d && chance(0.12))) emit(at(d, int(6 * 60 + 30, 9 * 60)), devOf(`${e.campus} Site`, 'in'), 'access_denied', e, { reason: 'blocked or expired' });
+  for (const e of [...handSuspended, ...stoppedLong.slice(0, 2)].filter(x => x.until < d && chance(0.07))) emit(at(d, int(6 * 60, 9 * 60)), devOf(`${e.campus} Site`, 'in'), 'access_denied', e, { reason: 'blocked or expired' });
+  for (const e of [...onLeaveNow, ...leavePast].filter(x => x.leave.some(([a, b]) => d >= a && d <= b) && chance(0.05))) emit(at(d, int(7 * 60, 15 * 60)), devOf(`${e.campus} Site`, 'in'), 'access_denied', e, { reason: 'blocked or expired' });
+  // IT staff go into the server room now and then
+  for (const e of around.filter(x => x.dept === 'Information Technology' && w >= 1 && w <= 5 && !hol && chance(0.4))) { const sr = `${e.campus} Server Room`, t = at(d, int(9 * 60 + 30, 15 * 60)); if (emit(t, devOf(sr, 'in'), 'access_granted', e)) emit(t + int(12, 50) * MIN, devOf(sr, 'out'), 'access_granted', e); }
+  // anti-passback: someone goes in twice without leaving (their card was passed back, or they followed someone out)
+  for (let i = int(1, 3); i > 0; i--) { const e = pick(around.filter(x => x.pattern === 'office' || x.pattern === 'day')), site = `${e.campus} Site`, t = at(d, int(9 * 60, 12 * 60)), dev = devOf(site, 'in'), before = rows.filter(r => r.userId === e.id && r.areaId === site && r.direction === 'in' && r.time < new Date(t).toISOString()).pop();
+    if (!before || exempt.includes(e) || !emit(t, dev, 'access_granted', e)) continue; const again = rows[rows.length - 1], prevName = devs.find(x => x.id === before.deviceId)!.id, when = new Date(Date.parse(before.time) + OFF * MIN).toISOString().slice(11, 16);
+    rows.push({ deviceId: dev.id, deviceEventId: `apb:${again.deviceEventId}`, time: again.time, type: 'antipassback', userId: e.id, areaId: site, direction: 'in', credentialType: again.credentialType, reason: `Entered ${site} again without leaving. Previous entry: ${store.listDevices(T).find(x => x.id === prevName)!.name} at ${when}.` }); nEvents++; }
+  for (let i = chance(0.5) ? 1 : 0; i > 0; i--) { const e = pick(around.filter(x => x.pattern === 'afternoon' || x.pattern === 'office')), site = `${e.campus} Site`, mine = rows.filter(r => r.userId === e.id && r.areaId === site && r.direction === 'out').pop(); if (!mine) continue;
+    const dev = devOf(site, 'out'), t = Date.parse(mine.time) + int(2, 9) * MIN; if (!emit(t, dev, 'access_granted', e)) continue; const again = rows[rows.length - 1];
+    rows.push({ deviceId: dev.id, deviceEventId: `apb:${again.deviceEventId}`, time: again.time, type: 'antipassback', userId: e.id, areaId: site, direction: 'out', credentialType: again.credentialType, reason: `Left ${site} twice without entering in between. Previous exit: ${store.listDevices(T).find(x => x.id === mine.deviceId)!.name} at ${new Date(Date.parse(mine.time) + OFF * MIN).toISOString().slice(11, 16)}.` }); nEvents++; }
+  if (di % 10 === 9) flush();
+}
+flush(); step(`${nEvents.toLocaleString('en-ZA')} transactions over ${DAYS} days`);
+
+// =====================================================================================================================
+// 6. Statuses: leave, suspended, block list, deleted but kept, cards not used
+// =====================================================================================================================
+const noon = (d: string) => at(d, 12 * 60);
+for (const e of [...leavePast, ...onLeaveNow, ...leaveNext]) for (const [a, b] of e.leave) lifecycle.addPeriod(T, e.id, { from: a, to: b, reason: pick(['Annual leave', 'Annual leave', 'Sick leave', 'Maternity leave', 'Study leave', 'Family responsibility leave']) }, 'thandi.admin', Math.min(NOW, dayMs(a) - DAY));
+for (const e of handSuspended) { svc.savePerson(T, { ...store.getPerson(T, e.id)!, status: 'suspended', notes: pick(['Suspended pending disciplinary hearing', 'Suspended: medical boarding in progress', 'Suspended at manager\'s request']) } as any, 'sipho.admin'); }
+for (const e of leavers) svc.archivePerson(T, e.id, 30, 'thandi.admin', noon(addDays(e.until, 1)));
+for (const e of blocked) { svc.blockPerson(T, e.id, pick(['Dismissed for theft: not to be allowed on site', 'Threatened a colleague', 'Trespass notice issued', 'Fraudulent use of an access card']), 'sipho.admin'); patch(e.id, { blockedAt: new Date(noon(addDays(e.until, 1))).toISOString() }); }
+// a spare card that was never used, and each person's real last use of their card
+store.tx(() => {
+  for (const e of emps) { const c = store.credentialsOf(T, e.id).find(x => x.type === 'card'); if (c) store.saveCredential({ ...c, usedBase: new Date(dayMs(FIRST)).toISOString(), lastUsedAt: e.lastUse ? new Date(e.lastUse).toISOString() : undefined }); }
+  for (const e of spareCard) { const c = svc.addCredential(T, e.id, { type: 'card', value: String(5_000_000 + int(1, 900_000)) }, 'demo-data'); store.saveCredential({ ...c, usedBase: new Date(dayMs(FIRST)).toISOString() }); }
+});
+lifecycle.setSettings(T, { inactiveDays: 60, methodDays: 45, methods: ['card'], notices: {} }, 'demo-data');
+const swept = lifecycle.sweep(NOW, { full: true, tenant: T }); svc.sweepExpiries(T, NOW);
+step(`leave for ${leavePast.length + onLeaveNow.length + leaveNext.length} people; ${swept.peopleSuspended} suspended automatically for no activity; ${swept.methodsSuspended} unused cards suspended; ${leavers.length} deleted but kept; ${blocked.length} on the block list`);
+
+// ---- alarms: raised by door and terminal events, then dealt with by the guards as a real control room would
+alarms.setSettings(T, { triggers: ['door_forced', 'door_held_open', 'tamper', 'duress', 'power_fail', 'device_offline', 'antipassback'].filter(x => x !== 'antipassback'), issues: [...DEFAULT_ISSUES, 'Delivery in progress', 'Wind blew the door open'] }, 'demo-data');
+const ISSUE: Record<string, string[]> = { door_forced: ['Door forced: checked, area secure', 'False alarm', 'Wind blew the door open', 'Unauthorised person'], door_held_open: ['Door left open, now closed', 'Delivery in progress', 'Tailgating'], tamper: ['Equipment fault: reported to support', 'Test or maintenance'],
+  device_offline: ['Power or network failure', 'Equipment fault: reported to support', 'Test or maintenance'], power_fail: ['Power or network failure'], duress: ['False alarm', 'Other (see notes)'], blocklist: ['Unauthorised person'] };
+let evSeq = 0; const raise = (ms: number, dev: Dev, type: string, extra: object = {}) => svc.ingestEvent(T, { deviceId: dev.id, deviceEventId: `x${++evSeq}`, time: new Date(ms).toISOString(), type, areaId: dev.area, direction: dev.dir, ...extra } as any);
+const guards = ['guard.mandla', 'guard.zanele'];
+for (let i = 0; i < 70; i++) {
+  const di = i < 6 ? DAYS - 1 - (i % 2) : int(0, DAYS - 2), d = dates[di], type = pick(['door_forced', 'door_held_open', 'door_held_open', 'door_held_open', 'tamper', 'device_offline', 'device_offline', 'power_fail', 'duress'].slice(0, i % 9 === 8 ? 9 : 8));
+  const dev = pick(devs.filter(x => type.startsWith('door') ? x.kind === 'door' : true)), t = Math.min(NOW - (i < 6 ? int(3, 170) * MIN : 0), at(d, int(0, 1439)));
+  raise(t, dev, type); if (type === 'door_held_open' && chance(0.4)) raise(t + 2 * MIN, dev, type);
+  if (type === 'device_offline' && chance(0.8) && t + 40 * MIN < NOW) raise(t + int(4, 90) * MIN, dev, 'device_online');
+}
+// people on the block list who came back and tried
+for (const e of blocked) for (let n = int(1, 3); n > 0; n--) { const d = dates[Math.min(DAYS - 1, dates.indexOf(e.until) + int(2, 18))], dev = devOf(`${e.campus} Site`, 'in'); raise(Math.min(NOW - int(10, 600) * MIN, at(d, int(6 * 60, 18 * 60))), dev, 'blocklist', { userId: e.id, reason: 'On the block list', credentialType: 'card' }); }
+const allAlarms = alarms.list(T, {}, 5000).sort((a, b) => a.at < b.at ? -1 : 1);
+allAlarms.forEach((a, i) => { const age = NOW - Date.parse(a.at), g = guards[i % 2], t0 = Date.parse(a.at) + int(1, 14) * MIN;
+  if (age < 3 * HOUR && i % 3 !== 0) return;                                                               // the newest are still waiting
+  alarms.acknowledge(T, a.id, g, undefined, Math.min(NOW, t0)); if (age < 30 * HOUR && i % 4 === 0) return;   // some are acknowledged, not yet closed
+  const issue = pick(ISSUE[a.type] ?? ['False alarm']); alarms.resolve(T, a.id, { issue, notes: /^Other/.test(issue) ? 'Panic button pressed by accident during cleaning. Spoke to the staff member.' : chance(0.5) ? pick(['Checked on camera and in person.', 'Supervisor informed.', 'Technician booked for tomorrow.', 'Reported to the client\'s facilities desk.']) : '' }, g, undefined, Math.min(NOW, t0 + int(3, 55) * MIN)); });
+step(`${allAlarms.length} alarms, most of them acknowledged and closed by the guards`);
+
+// =====================================================================================================================
+// 7. Visitors: hosts, visits in every state, the visitor blacklist
+// =====================================================================================================================
+const VCO = ['Shoprite Supply Chain', 'Pick n Pay Logistics', 'DHL Supply Chain SA', 'Transnet Port Terminals', 'Imperial Fleet', 'Unitrans', 'SARS Customs', 'Department of Labour', 'Makro', 'Woolworths Foods', 'Standard Bank', 'Private'], PURPOSE = ['Supplier meeting', 'Customer audit', 'Job interview', 'Delivery sign-off', 'Site inspection', 'Sales presentation', 'Maintenance quotation', 'Training session', 'Customs inspection'];
+const hostRec = hosts.map(h => store.getPerson(T, h.id)!), visitor = () => { const f = chance(0.45); return { firstName: pick(f ? FIRST_F : FIRST_M), lastName: pick(LAST), company: pick(VCO), phone: `+27 ${pick(['82', '83', '84'])} 555 ${int(1000, 9999)}`, idNumber: `${int(60, 99)}0${int(1, 9)}${int(10, 28)}${int(1000, 9999)}08${int(0, 9)}` }; };
+let vIn = 0, vOut = 0, vNo = 0, vCancel = 0, vFuture = 0;
+const reception = (k: string, dir: 'in' | 'out') => devOf(`${k} Reception`, dir);
+for (let i = 0; i < 190; i++) {
+  const host = hostRec[i % hostRec.length], hEmp = hosts[i % hosts.length], future = i >= 170, liveNow = i >= 160 && i < 170;
+  let di = future ? 0 : liveNow ? DAYS - 1 : int(0, DAYS - 2); while (!future && !liveNow && (dow(dates[di]) === 0 || dow(dates[di]) === 6)) di = int(0, DAYS - 2);
+  const d = future ? addDays(today, int(1, 12)) : dates[di], arrive = liveNow ? NOW - int(10, 150) * MIN : at(d, int(8 * 60, 15 * 60)), stay = int(30, 240) * MIN, contractorVisit = i % 9 === 0;
+  let r: any; try { r = visits.invite(T, { ...visitor(), kind: contractorVisit ? 'contractor' : 'visitor', hostPersonId: host.id, purpose: contractorVisit ? pick(['Air conditioning service', 'Forklift repair', 'Fire equipment inspection']) : pick(PURPOSE),
+    expectedFrom: new Date(arrive - 15 * MIN).toISOString(), expectedTo: new Date(arrive + stay + HOUR).toISOString(), permits: contractorVisit ? [{ type: 'Site induction', expiresAt: addDays(today, int(5, 200)) }] : undefined } as any, pick(['reception.naledi', 'reception.megan', 'host.' + hEmp.no.toLowerCase()]), Math.min(NOW, arrive - int(1, 72) * HOUR)); } catch (err: any) { if (i < 3) console.log('   (a visit was not made: ' + err.message + ')'); continue; }
+  if (future) { vFuture++; continue; }
+  if (i % 19 === 5) { visits.cancel(T, r.visit.id, 'reception.naledi'); vCancel++; continue; }
+  if (i % 17 === 3) { vNo++; continue; }                                                                    // never arrived
+  try { const v = visits.checkIn(T, r.visit.id, {}, 'reception.megan', arrive);
+    if (v.personId) { const k = hEmp.campus; rows.push({ deviceId: reception(k, 'in').id, deviceEventId: `v${i}a`, time: new Date(arrive + 2 * MIN).toISOString(), type: 'access_granted', userId: v.personId, areaId: `${k} Reception`, direction: 'in', credentialType: 'qr' });
+      if (!liveNow) rows.push({ deviceId: reception(k, 'out').id, deviceEventId: `v${i}b`, time: new Date(arrive + stay - 2 * MIN).toISOString(), type: 'access_granted', userId: v.personId, areaId: `${k} Reception`, direction: 'out', credentialType: 'qr' }); }
+    if (liveNow) { vIn++; continue; } visits.checkOut(T, r.visit.id, 'reception.megan', arrive + stay); vOut++;
+  } catch (err: any) { if (vOut + vIn < 2) console.log('   (a check-in was not made: ' + err.message + ')'); }
+}
+flush(); visits.expire(T, NOW);
+for (const [id, why] of [['7503125800086', 'Abusive towards reception staff'], ['8811190234081', 'Attempted to remove stock'], ['9002145111089', 'Banned by client instruction']]) visits.addBlacklist(T, id, why, 'sipho.admin');
+step(`visits: ${vOut} completed, ${vIn} on site now, ${vFuture} expected, ${vNo} did not arrive, ${vCancel} cancelled; 3 people on the visitor blacklist`);
+
+// =====================================================================================================================
+// 8. Time and attendance corrections; roster for the rotating crew; anti-passback as it stands
+// =====================================================================================================================
+let fixes = 0; const lastMonth = dates.slice(DAYS - 45, DAYS - 2);
+for (const dch of [lastMonth.slice(0, 22), lastMonth.slice(22)]) for (const row of tna.timesheet(T, dch[0], dch[dch.length - 1], undefined, NOW).filter(r => r.status === 'incomplete' || r.status === 'missing_out' || r.status === 'missing_in' || r.status === 'absent')) {
+  if (fixes >= 60 || !chance(0.25)) continue;
+  try { if (row.status === 'absent') tna.adjust(T, { personId: row.personId, date: row.date, absent: true, note: pick(['Sick leave: certificate received', 'Unpaid leave agreed with supervisor', 'Family responsibility leave', 'Absent without leave: warning issued']) }, 'thandi.admin', NOW);
+    else tna.adjust(T, { personId: row.personId, date: row.date, lastOut: '17:00', note: 'Forgot to clock out. Confirmed by team leader.' } as any, 'oper.lindiwe', NOW); fixes++; } catch { /* a day that cannot be corrected is left as it is */ }
+}
+const weekStart = (n: number) => addDays(today, n * 7 - ((dow(today) + 6) % 7));                           // the Monday of this week, plus n weeks
+for (const e of rotating) { const key = (n: number) => PR[`${e.campus}.${['day', 'afternoon', 'night'][(e.rotate! + Math.floor((DAYS - 1) / 7) + n) % 3]}`];
+  svc.setPersonProfile(T, e.id, key(0), 'demo-data'); for (const n of [1, 2, 3]) { try { profiles.addRoster(T, e.id, { from: weekStart(n), profileId: key(n) }, 'thandi.admin', NOW); } catch { /* a date that clashes is skipped */ } } }
+store.setSetting(T, 'area.cursor', String(store.eventCursor(T)));                                          // history is not judged again when the app starts
+step(`${fixes} timesheet corrections; a three-week profile roster for ${rotating.length} rotating shift workers`);
+
+// =====================================================================================================================
+// 9. Site maps
+// =====================================================================================================================
+function png(w: number, h: number, draw: (set: (x: number, y: number, c: [number, number, number]) => void) => void): string {
+  const px = Buffer.alloc(w * h * 3, 247); draw((x, y, c) => { if (x >= 0 && y >= 0 && x < w && y < h) { const i = (y * w + x) * 3; px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; } });
+  const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) px.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const body = Buffer.concat([Buffer.from(type), data]), crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body) >>> 0); return Buffer.concat([len, body, crc]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  return 'data:image/png;base64,' + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+const rect = (set: any, x0: number, y0: number, x1: number, y1: number, fill: [number, number, number], line: [number, number, number] = [70, 80, 100]) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set(x, y, x - x0 < 3 || x1 - x < 3 || y - y0 < 3 || y1 - y < 3 ? line : fill); };
+const MW = 1200, MH = 760, COLORS: [number, number, number][] = [[214, 228, 245], [222, 240, 222], [245, 234, 210], [236, 222, 240]];
+const overview = emaps.save(T, { name: 'Demo Logistics: all campuses', image: png(MW, MH, set => { rect(set, 20, 20, MW - 20, MH - 20, [232, 240, 247]); CAMPUSES.forEach((_, i) => rect(set, 80 + i * 370, 240, 370 + i * 370, 520, COLORS[i])); }), items: [] }, 'demo-data');
+const links: any[] = [];
+CAMPUSES.forEach((c, ci) => {
+  const boxes = new Map<string, [number, number, number, number]>(), img = png(MW, MH, set => {
+    rect(set, 20, 20, MW - 20, MH - 20, [238, 242, 236]); rect(set, 20, MH - 110, 330, MH - 20, [225, 225, 225]); boxes.set(`${c.key} Site`, [20, MH - 110, 330, MH - 20]);
+    c.buildings.forEach((b, bi) => { const bw = 270, x0 = 40 + bi * (bw + 18), list = b.floors.flatMap(f => f.areas.map(a => `${c.key} ${a[0]}`)), y0 = 60, bh = 520; rect(set, x0, y0, x0 + bw, y0 + bh, [255, 255, 255], [40, 50, 70]);
+      list.forEach((a, ai) => { const h = Math.floor((bh - 20) / list.length), box: [number, number, number, number] = [x0 + 10, y0 + 10 + ai * h, x0 + bw - 10, y0 + 4 + (ai + 1) * h]; rect(set, ...box, COLORS[(bi + ai) % 4], [150, 160, 175]); boxes.set(a, box); }); });
+  });
+  const items = devs.filter(d => d.area.startsWith(c.key + ' ')).map(d => { const b = boxes.get(d.area)!, same = devs.filter(x => x.area === d.area), i = same.indexOf(d);
+    return { kind: 'device', ref: d.id, x: (b[0] + (b[2] - b[0]) * (i + 1) / (same.length + 1)) / MW, y: (b[1] + (b[3] - b[1]) * (d.kind === 'door' ? 0.5 : 0.55)) / MH, icon: d.kind === 'clock' ? 'clock' : d.kind === 'gate' ? 'gate' : d.kind === 'turnstile' ? 'turnstile' : d.dir === 'out' ? 'exit' : 'door', label: d.kind === 'door' ? d.area.slice(4) + (d.dir === 'in' ? ' in' : ' out') : undefined }; });
+  const m = emaps.save(T, { name: `${c.name}: site plan`, parentId: overview.id, image: img, items }, 'demo-data'); links.push({ kind: 'map', ref: m.id, x: (225 + ci * 370) / MW, y: 0.5, icon: 'building', label: c.name });
+});
+emaps.save(T, { id: overview.id, items: links }, 'demo-data');
+step('4 site maps with every terminal placed on them');
+
+// =====================================================================================================================
+// 10. User accounts: at least two of every user type
+// =====================================================================================================================
+const mail = (u: string) => `${u}@demo-logistics.example`, users: [string, string, string][] = [];
+const mk = async (tenant: string, username: string, role: string, label: string, opts: object = {}) => { await auth.createAdmin(tenant, username, PW, role, 'demo-data', { email: tenant === T ? mail(username) : `${username}@supplier.example`, ...opts } as any); users.push([tenant, username, label]); };
+await mk(T, 'admin', 'admin', 'Account owner (there can be only one)', { owner: true });
+await mk(T, 'sipho.admin', 'admin', 'System admin'); await mk(T, 'thandi.admin', 'admin', 'System admin');
+await mk(T, 'oper.lindiwe', 'operator', 'System operator'); await mk(T, 'oper.johan', 'operator', 'System operator');
+await mk(T, 'reception.naledi', 'receptionist', 'Receptionist'); await mk(T, 'reception.megan', 'receptionist', 'Receptionist');
+await mk(T, 'user.priya', 'viewer', 'System user'); await mk(T, 'user.kagiso', 'viewer', 'System user');
+await mk(T, 'support.riaan', 'support', 'System support'); await mk(T, 'support.ayanda', 'support', 'System support');
+await mk(T, 'guard.mandla', 'guard', 'Security guard'); await mk(T, 'guard.zanele', 'guard', 'Security guard');
+for (const h of hosts.slice(0, 3)) await mk(T, 'host.' + h.no.toLowerCase(), 'host', `Host (${h.name})`, { personId: h.id });
+const hr = roles.save(T, { name: 'HR officer', access: { dashboard: 'v', people: 'vaed', reports: 'v', tna: 'vae' }, extras: ['apbStatus'] }, 'demo-data');
+const dbn = roles.save(T, { name: 'Durban site manager', access: { dashboard: 'v', devices: 'v', people: 'vae', events: 'v', access: 'v', reports: 'v', visitors: 'vae', tna: 'v', emap: 'v', alarms: 'vae' }, areas: areasOf.get('DBN')!.filter(a => devs.some(d => d.area === a)) }, 'demo-data');
+const audit = roles.save(T, { name: 'Auditor (view only)', base: 'viewer', access: { dashboard: 'v', people: 'v', events: 'v', access: 'v', reports: 'v', tna: 'v', alarms: 'v' } }, 'demo-data');
+await mk(T, 'hr.nomsa', hr.id, 'Custom user type: HR officer'); await mk(T, 'hr.pieter', hr.id, 'Custom user type: HR officer');
+await mk(T, 'dbn.rajesh', dbn.id, 'Custom user type: Durban site manager (Durban areas only)'); await mk(T, 'dbn.busisiwe', dbn.id, 'Custom user type: Durban site manager (Durban areas only)');
+await mk(T, 'audit.michelle', audit.id, 'Custom user type: Auditor (view only)'); await mk(T, 'audit.david', audit.id, 'Custom user type: Auditor (view only)');
+// the supplier's own account, for the platform user types (used when the app is started with ACCESSCTL_PLATFORM=supplier)
+await mk(SUP, 'platform.owner', 'admin', 'Platform owner'); await mk(SUP, 'platform.owner2', 'platform-owner', 'Platform owner');
+await mk(SUP, 'platform.admin1', 'platform-admin', 'Platform administrator'); await mk(SUP, 'platform.admin2', 'platform-admin', 'Platform administrator');
+await mk(SUP, 'platform.tech1', 'platform-tech', 'Platform technician'); await mk(SUP, 'platform.tech2', 'platform-tech', 'Platform technician');
+licence.set(T, { level: 'enterprise', maxPeople: 1000, maxDevices: 150, term: 'annual', validTo: addDays(today, 330), ai: true, note: 'Demonstration account' }, 'platform.owner');
+store.setSetting(T, 'self-access.locked', '1');
+step(`${users.length} user accounts`);
+
+// ---- the terminals are simulated and empty at every start: the app sends everyone to them again when it starts in demo mode
+(store.db as any).exec('delete from outbox'); (store.db as any).exec('pragma journal_mode=delete');
+const count = (sql: string) => Number(((store.db as any).prepare(sql).get() as any).n);
+console.log(`\nDone in ${((Date.now() - started) / 1000).toFixed(0)} seconds: ${FILE}`);
+console.log(`  people ${count("select count(*) as n from person where tenant='demo'")}, terminals ${count("select count(*) as n from device where tenant='demo'")}, transactions ${count("select count(*) as n from event where tenant='demo'").toLocaleString('en-ZA')}, alarms ${count("select count(*) as n from alarm")}, visits ${count("select count(*) as n from visit")}`);
+console.log(`\nSign in with any of these. The password of every account is:  ${PW}\n`);
+let lastT = ''; for (const [t, u, label] of users) { if (t !== lastT) { console.log(`  Account "${t}"${t === SUP ? '  (the supplier side: clients and licences)' : ''}`); lastT = t; } console.log(`    ${u.padEnd(20)} ${label}`); }
+console.log(`\nStart the app on this data:\n  ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY=${KEY} ACCESSCTL_DB=${FILE} ACCESSCTL_BACKUP=off node --no-warnings src/main.ts\n`);
+console.log('For demonstrations on your own computer only: the password is the same for every account and is printed above.');
+process.exit(0);

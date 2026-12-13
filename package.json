@@ -1,1 +1,16 @@
-{"name":"accessctl","version": "0.48.0","type":"module","private":true,"scripts":{"test":"node --no-warnings --test test/*.test.ts","typecheck":"tsc -p ."},"devDependencies":{"@types/node":"^22.20.8","typescript":"^5.8.3"}}
+{
+  "name": "accessctl",
+  "version": "0.49.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.ts",
+    "typecheck": "tsc -p .",
+    "demo:data": "node --no-warnings scripts/demo-data.ts",
+    "demo:start": "ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY=demo-data-key-not-a-secret ACCESSCTL_DB=demo-data.db ACCESSCTL_BACKUP=off node --no-warnings src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.8.3"
+  }
+}

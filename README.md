@@ -532,6 +532,30 @@ Options: `--level basic|standard|enterprise|flexible`, `--features a,b,c` (Globa
 
 Limits to be honest about: the check runs inside software the customer controls. A customer with the source code and the will can remove the check; a signed key stops casual changes and copied or edited keys, not a determined programmer. A key without `--install` works on any installation. If the private key is lost, new keys cannot be issued without sending every installation a new public key; if it leaks, anyone can issue keys.
 
+## Demonstration data
+
+A ready-made set of sample data for demonstrations and for trying every screen and report: a made-up logistics company with **3 campuses, 100 simulated terminals, 500 employees, 60 contractors, visitors, and 90 days of transactions that end at the moment the data is built** (about 220 000 of them).
+
+On a Mac: put `scripts/start-demo-mac.command` in a folder of its own and double-click it. It downloads the latest version, builds the data, shows the user names and password, and opens the app on port 8095. It never touches your real database. By hand:
+
+```
+npm run demo:data        # builds demo-data.db (about 10 seconds) and prints the user names and the password
+npm run demo:start       # starts the app on it
+```
+
+What is in it, so that nothing is empty:
+
+- **Places and access**: Corporate > campus > building > floor > area; 9 schedules (office hours, three shifts including one past midnight, five meal-time bands, a split shift, some closed on public holidays and one with its own holiday times); 34 access groups, some picked at campus level; 29 access profiles; a three-week profile roster for 40 rotating shift workers; South African public holidays.
+- **People in every state**: active, on leave now, leave in the past and booked ahead, suspended by hand, suspended automatically for no activity, a spare card suspended for no use, on the block list (with attempts and alarms), deleted but kept on record, joined during the period, contractors whose access has ended or ends soon, with permits. Full masterfile details throughout.
+- **Transactions of every kind**: through the gate, the time clock, the work area and the canteen; late arrivals, early departures, overtime, absences, forgotten clock-outs, weekend and public holiday work; refusals for an unknown card, outside the schedule, the wrong area, an ended contract, a suspended person; anti-passback breaches both ways.
+- **Alarms**: door forced, door held open, tamper, terminal offline, power failure, duress and block-list alarms; most acknowledged and closed by the two guards with an issue from the list, a few still open.
+- **Visitors**: 30 hosts; visits completed, on site now, expected, cancelled and not arrived; contractor visits with permits; a visitor blacklist.
+- **Time and attendance**: seven shifts, timesheet corrections, and data for every T&A report.
+- **Four site maps** with all 100 terminals placed on them.
+- **User accounts**: two of every user type (system admin, system operator, receptionist, system user, system support, security guard, host), two each of three custom user types (one limited to the Durban areas), and on the supplier's account two each of platform owner, platform administrator and platform technician. There is one account owner, because an account can have only one.
+
+Things to know: everything in it is invented. Every account has the same password, printed when the data is built (`DEMO_PASSWORD=...` sets your own), so this is for demonstrations on your own computer and not for a server others can reach. The data is the same on every run except that it always ends "now": build it again on the day, so that people are on site. The terminals are simulated and are loaded again at each start, which makes the first minute a little slow. Entries in the audit trail carry the time the data was built, not the dates of the events. Timesheet reports cover at most 63 days at a time, so the 90 days are read in two parts. People have cards and PINs but no face photos.
+
 ## Public holidays
 
 Public (bank) holidays are recorded once, under **Access > Public holidays**, and used in two places.
