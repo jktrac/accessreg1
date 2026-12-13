@@ -136,6 +136,8 @@ export const COLUMNS = {
   headcount: [['area', 'Area'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors'], ['total', 'Total']],
   muster: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['area', 'Area'], ['since', 'Since'], ['note', 'Note']],
   expiry: [['name', 'Name'], ['kind', 'Type'], ['expiresAt', 'Expires'], ['expired', 'Expired']],
+  compliance: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['kind', 'Type'], ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['item', 'Item'], ['category', 'Kind'], ['ref', 'Reference'], ['issued', 'Issued'], ['expires', 'Expires'], ['daysLeft', 'Days left'], ['status', 'Status'], ['onExpiry', 'When expired']],
+  compliancesummary: [['department', 'Department'], ['people', 'People with items'], ['items', 'Items'], ['valid', 'Valid'], ['due', 'Due to expire'], ['expired', 'Expired'], ['refused', 'People refused access']],
   alarms: [['time', 'Raised'], ['what', 'Alarm'], ['device', 'Terminal'], ['area', 'Area'], ['name', 'Person'], ['count', 'Events'], ['status', 'Status'], ['acknowledgedBy', 'Acknowledged by'], ['acknowledgedAt', 'Acknowledged'], ['resolvedBy', 'Closed by'], ['resolvedAt', 'Closed'], ['issue', 'Issue recorded'], ['notes', 'Notes']],
   apb: [['time', 'Time'], ['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['area', 'Area'], ['device', 'Reader'], ['breach', 'Breach'], ['reason', 'Detail']],
   apbcount: [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['violations', 'Violations'], ['entries', 'Double entries'], ['exits', 'Double exits'], ['last', 'Last violation']],
@@ -156,6 +158,7 @@ export interface ReportParams {
   userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string;
   /** Filters on the person the row is about. */
   personKind?: string; department?: string; company?: string; branch?: string;
+  /** For the certificates and permits reports: valid, due or expired; and one kind by name. */ itemStatus?: string; itemType?: string;
 }
 type Need = 'period' | 'days' | 'now' | 'none';
 const PERSON = ['personKind', 'department', 'company', 'branch'] as const;
@@ -171,6 +174,8 @@ export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: 
   apbcount: { label: 'Anti-passback violations by person', needs: 'period', filters: ['areaId', ...PERSON], group: 'Access' },
   apbstatus: { label: 'Anti-passback status (who is inside, by the rule)', needs: 'now', filters: ['userId', ...PERSON], group: 'Access' },
   alarms: { label: 'Alarms and how they were dealt with', needs: 'period', filters: ['deviceId', 'areaId'], group: 'Access' },
+  compliance: { label: 'Certificates, medicals, inductions and permits', needs: 'none', filters: ['itemStatus', 'itemType', ...PERSON], group: 'Access' },
+  compliancesummary: { label: 'Certificates and permits by department', needs: 'none', filters: ['itemType', ...PERSON], group: 'Access' },
   masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
   'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
   'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
@@ -196,7 +201,7 @@ const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind',
 const PDF_MAX_ROWS = 5000;
 
 export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[] }
-export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService; areas?: AreaMonitor }
+export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService; areas?: AreaMonitor; compliance?: import('./compliance.ts').ComplianceService }
 
 /** The site's clock offset from UTC in minutes (the time & attendance setting; South African time when not set). */
 export function siteOffset(store: Store, tenant: string): number {
@@ -209,7 +214,7 @@ const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase(
 
 /** `limit` narrows a report to the terminals and people a site- or area-limited role may see. */
 export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now(), limit?: { deviceIds: Set<string>; personIds: Set<string> }): ReportResult {
-  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas)) throw new HttpError(404, 'unknown report');
+  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas) || (key.startsWith('compliance') && !ctx.compliance)) throw new HttpError(404, 'unknown report');
   const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
   const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
   // a filter on the person: build one test, and say in words what was applied
@@ -274,6 +279,16 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   else if (key === 'headcount') { rows = rp.headcount(tenant, now, picked, devs); columns = [...COLUMNS.headcount]; }
   else if (key === 'muster') { rows = rp.muster(tenant, now, picked, devs); columns = [...COLUMNS.muster]; }
   else if (key === 'expiry') { rows = rp.upcomingExpiry(tenant, days, now, keep); columns = [...COLUMNS.expiry]; }
+  else if (key === 'compliance' || key === 'compliancesummary') {
+    const WORD: Record<string, string> = { valid: 'Valid', due: 'Due to expire', expired: 'Expired' }, st = has('itemStatus') ? String(p.itemStatus) : undefined, ty = has('itemType') ? String(p.itemType).toLowerCase() : undefined;
+    if (st && !(st in WORD)) throw new HttpError(400, 'status must be valid, due or expired'); if (st) filters.push('Status: ' + WORD[st]); if (ty) filters.push('Item: ' + p.itemType);
+    const items = ctx.compliance!.list(tenant, now).filter(i => (!keep || keep(i.person)) && (!ty || i.type.toLowerCase() === ty));
+    if (key === 'compliance') rows = items.filter(i => !st || i.status === st).sort((a, b) => a.daysLeft - b.daysLeft).map(i => ({ name: `${i.person.firstName} ${i.person.lastName}`.trim(), employeeNo: i.person.employeeNo ?? '', kind: i.person.kind, company: i.person.company ?? '', branch: i.person.branch ?? '', department: i.person.department ?? '',
+      item: i.type, category: i.category, ref: i.ref ?? '', issued: i.issuedAt ?? '', expires: i.expires, daysLeft: i.daysLeft, status: WORD[i.status], onExpiry: i.refuses ? 'Access refused' : 'Warning only' }));
+    else { const by = new Map<string, typeof items>(); for (const i of items) { const d = i.person.department || '(no department)'; by.set(d, [...(by.get(d) ?? []), i]); }
+      rows = [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([department, l]) => ({ department, people: new Set(l.map(i => i.personId)).size, items: l.length, valid: l.filter(i => i.status === 'valid').length, due: l.filter(i => i.status === 'due').length, expired: l.filter(i => i.status === 'expired').length, refused: new Set(l.filter(i => i.status === 'expired' && i.refuses).map(i => i.personId)).size })); }
+    columns = [...COLUMNS[key]];
+  }
   else if (key === 'inactivity') { rows = rp.inactivity(tenant, days, now, keep); columns = [...COLUMNS.inactivity]; }
   else if (key === 'devices') { rows = rp.deviceSuccess(tenant, from, to, now, devs); columns = [...COLUMNS.devices]; }
   else { rows = rp.masterfile(tenant, keep); columns = [...COLUMNS.masterfile]; }

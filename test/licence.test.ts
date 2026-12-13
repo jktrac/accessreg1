@@ -28,7 +28,7 @@ test('licence: levels decide the modules, Global Flexible is ticked per client, 
   let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', ['tna', 'pdf'], 10, 2, 1, false, false]);
   assert.throws(() => lic.require('acme', 'visitors', NOW), /Visitors and contractors is not part of your licence \(Basic\)\. Contact your supplier/);
   lic.set('acme', { level: 'standard' }); s = lic.state('acme', NOW);
-  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports'], null, undefined], 'no limits and no end date unless given');
+  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall'], null, undefined], 'no limits and no end date unless given');
   lic.set('acme', { level: 'enterprise', ai: true }); assert.deepEqual([lic.state('acme', NOW).features.length, lic.state('acme', NOW).ai], [Object.keys(FEATURES).length, true]);
   lic.set('acme', { level: 'enterprise' }); assert.equal(lic.state('acme', NOW).ai, false, 'AI is in the level but the supplier has not switched it on for this client');
   lic.set('acme', { level: 'flexible', features: ['apb', 'tna'], ai: true }); assert.deepEqual([lic.state('acme', NOW).features, lic.state('acme', NOW).ai], [['tna', 'apb'], false], 'AI ticked without the AI module does nothing');
@@ -137,7 +137,7 @@ test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterpr
   const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), areas = new AreaMonitor(svc, reports);
   const has = (f: string) => ['basic', 'standard', 'enterprise'].map(l => lic.levels()[l].includes(f) ? 'Y' : 'n').join('');
   assert.deepEqual(Object.fromEntries(Object.keys(FEATURES).map(f => [f, has(f)])), { visitors: 'nnY', tna: 'YYY', alerts: 'nYY', pdf: 'YYY', schedules: 'nYY', branding: 'nYY', roles: 'nnY', apb: 'nYY', agents: 'nnY', ai: 'nnY',
-    whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY', sso: 'nnY' });
+    whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY', sso: 'nnY', compliance: 'nnY', regions: 'nnY', rollcall: 'nYY', webhooks: 'nnY', api: 'nnY' });
   // a level table saved before the new modules existed: what used to be in every level stays in every level, and what was split off anti-passback follows it
   store.setSetting('*platform', 'levels', JSON.stringify({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb', 'visitors'] }));
   assert.deepEqual(lic.levels(), { basic: ['import', 'dooropen', 'messaging'], standard: ['tna', 'import', 'dooropen', 'messaging'], enterprise: ['visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'] });

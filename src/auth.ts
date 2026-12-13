@@ -18,10 +18,10 @@ const SUPPLIER = '~supplier:', SUPPLIER_VIEW_MS = 30 * 60_000;
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
-  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string; /** The person on file that this user is, so the system knows when someone is changing their own record. */ selfId?: string; /** The single sign-on identity this account is tied to, set at the first such sign-in. */ ssoSubject?: string;
+  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string; /** The person on file that this user is, so the system knows when someone is changing their own record. */ selfId?: string; /** The single sign-on identity this account is tied to, set at the first such sign-in. */ ssoSubject?: string; /** Regions (groups of departments and branches) this user is limited to. Empty: everyone. */ regionIds?: string[];
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
-export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
+export interface Principal { tenant: string; username: string; role: Role; /** Regions this user is limited to (org.ts). */ regionIds?: string[]; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
   /** The fixed user type, when the account has one beyond a plain rank. */ type?: string;
   /** The account owner of this tenant. */ owner?: boolean;
   /** May look at everything an admin can, and change nothing (platform technician). */ readOnly?: boolean;
@@ -238,7 +238,16 @@ export class AuthService {
     if (s.username.startsWith(SUPPLIER)) { const who = s.username.slice(SUPPLIER.length); return { tenant: s.tenant, username: 'supplier:' + who, role: 'admin', roleName: 'Supplier support (view only)', readOnly: true, supplier: who }; }
     const rec = this.store.getAdmin(s.tenant, s.username) as AdminRecord | undefined;
     if (!rec) return undefined;
-    return this.principal(s.tenant, rec);
+    const p = this.principal(s.tenant, rec); if (rec.regionIds?.length && !p.platform && !p.hostPersonId) p.regionIds = rec.regionIds; return p;
+  }
+  /** Limit a user to regions, or lift the limit with an empty list. The account owner is never limited. */
+  setRegions(p: Principal, username: string, ids: unknown, known: string[]) {
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
+    if (Array.isArray(ids) && ids.length && this.ownerOf(p.tenant) === username) throw new HttpError(400, 'the account owner sees everyone and cannot be limited to regions');
+    if (username !== p.username) this.guard(p, rec, 'change');
+    if (!Array.isArray(ids) || !ids.every(x => typeof x === 'string' && known.includes(x))) throw new HttpError(400, 'choose the regions from the list');
+    if (ids.length && this.ownerOf(p.tenant) === username) throw new HttpError(400, 'the account owner sees everyone and cannot be limited to regions');
+    rec.regionIds = ids.length ? [...new Set(ids as string[])] : undefined; this.store.putAdmin(p.tenant, username, rec); this.store.dropSessionsOf(p.tenant, username); this.store.audit(p.tenant, p.username, 'admin.regions', { username, regions: ids.length });
   }
   private principal(tenant: string, rec: AdminRecord): Principal {
     const me = { tenant, username: rec.username }, fixed = rec.type ? fixedType(rec.type) : undefined;
@@ -272,7 +281,7 @@ export class AuthService {
       // `type` is what to select for this account in a list of user types; `typeLabel` is what to call it
       const type = a.roleId ?? (isOwner ? 'owner' : plat ? 'platform-owner' : a.type ?? a.role);
       return { username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, type, typeLabel: a.roleId ? names.get(a.roleId) ?? 'removed user type' : fixedType(type)?.label ?? type,
-        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, sso: !!a.ssoSubject || undefined, selfId: a.selfId, selfName: person(a.selfId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
+        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, regionIds: a.regionIds, sso: !!a.ssoSubject || undefined, selfId: a.selfId, selfName: person(a.selfId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
     });
   }
   /** The user types an account here can be given, for the person asking. */

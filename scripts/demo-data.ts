@@ -425,6 +425,23 @@ await mk(SUP, 'platform.admin1', 'platform-admin', 'Platform administrator'); aw
 await mk(SUP, 'platform.tech1', 'platform-tech', 'Platform technician'); await mk(SUP, 'platform.tech2', 'platform-tech', 'Platform technician');
 licence.set(T, { level: 'enterprise', maxPeople: 1000, maxDevices: 150, term: 'annual', validTo: addDays(today, 330), ai: true, note: 'Demonstration account' }, 'platform.owner');
 store.setSetting(T, 'self-access.locked', '1');
+
+// ---- certificates and medicals with notice periods, managers and supervisors per department, regions, assembly points, privacy requests
+for (const [name, category, noticeDays, onExpiry] of [['Medical fitness', 'medical', 60, 'refuse'], ['Site induction', 'induction', 14, 'refuse'], ['First aid level 1', 'certification', 45, 'warn'], ['Forklift licence', 'licence', 30, 'warn'], ['Working at heights', 'certification', 30, 'warn'], ['Hot work permit', 'permit', 7, 'warn']] as const)
+  svc.compliance.saveType(T, { name, category, noticeDays, onExpiry }, 'demo-data');
+{ let i = 0; for (const e of staff) { const p = store.getPerson(T, e.id); if (!p || p.status === 'deleted') continue; i++;   // most employees hold a medical; some a first aid or forklift ticket; a few are due or have run out
+    const spread = i % 23 === 0 ? int(-20, -1) : i % 9 === 0 ? int(1, 40) : int(70, 700), items = [{ type: 'Medical fitness', expiresAt: addDays(today, spread) + 'T00:00:00.000Z', ref: 'MF-' + (1000 + i), issuedAt: addDays(today, spread - 365) }];
+    if (i % 6 === 0) items.push({ type: 'First aid level 1', expiresAt: addDays(today, i % 30 === 0 ? int(-30, 30) : int(60, 900)) + 'T00:00:00.000Z', ref: 'FA-' + (2000 + i), issuedAt: addDays(today, -200) });
+    if (i % 11 === 0) items.push({ type: 'Forklift licence', expiresAt: addDays(today, int(5, 500)) + 'T00:00:00.000Z', ref: 'FL-' + (3000 + i), issuedAt: addDays(today, -300) });
+    store.savePerson({ ...p, permits: [...(p.permits ?? []), ...items] }); } }
+const orgNow = svc.org.overview(T), activeIn = (kind: 'department' | 'branch', name: string) => store.listPeople(T).filter(p => p.kind === 'employee' && p.status === 'active' && p[kind] === name && p.email);
+for (const u of [...orgNow.departments, ...orgNow.branches]) { const c = activeIn(u.kind as any, u.name); if (c.length >= 3) svc.org.setLeads(T, u.kind, u.name, { managerId: c[0].id, supervisorIds: [c[1].id, c[2].id] }, 'demo-data'); }
+const branchNames = orgNow.branches.map(b => b.name), coastal = svc.org.saveRegion(T, { name: 'Coastal', departments: [], branches: branchNames.filter(b => /cape|durban|cpt|dbn/i.test(b)) }, 'demo-data'), inland = svc.org.saveRegion(T, { name: 'Inland', departments: [], branches: branchNames.filter(b => !/cape|durban|cpt|dbn/i.test(b)) }, 'demo-data');
+await mk(T, 'region.coastal', 'operator', 'Operator limited to the Coastal region'); auth.setRegions({ tenant: T, username: 'admin', role: 'admin', owner: true } as any, 'region.coastal', [coastal.id], [coastal.id, inland.id]);
+await mk(T, 'region.inland', 'operator', 'Operator limited to the Inland region'); auth.setRegions({ tenant: T, username: 'admin', role: 'admin', owner: true } as any, 'region.inland', [inland.id], [coastal.id, inland.id]);
+store.setSetting(T, 'rollcall.points', JSON.stringify(store.listDevices(T).filter(d => /gate|entrance|main/i.test(d.name)).slice(0, 4).map(d => d.id)));
+store.setSetting(T, 'compliance.day', svc.compliance.today(T)); svc.compliance.sweep(T);                         // what is due today counts as already told: nothing is mailed about history when the app starts
+step(`${svc.compliance.types(T).length} kinds of certificate, ${svc.org.get(T).regions.length} regions, managers and supervisors for ${Object.keys(svc.org.get(T).units).length} departments and branches`);
 step(`${users.length} user accounts`);
 
 // ---- the terminals are simulated and empty at every start: the app sends everyone to them again when it starts in demo mode

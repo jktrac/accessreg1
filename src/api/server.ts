@@ -20,6 +20,7 @@ import { getBranding, setBranding } from '../branding.ts';
 import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING } from '../filenames.ts';
 import { SsoError, type SsoService } from '../sso.ts';
 import { publicBase } from '../oauth.ts';
+import { CATEGORIES } from '../compliance.ts';
 import { PRESETS } from '../holidays.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
@@ -34,6 +35,10 @@ import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
+import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
+import type { WebhookService } from '../webhooks.ts';
+import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
+import type { PrivacyService } from '../privacy.ts';
 
 export interface ApiOptions {
   /** bearer token -> tenant id. Tokens are compared in constant time. */
@@ -65,6 +70,7 @@ export interface ApiOptions {
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
+  /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
   mcpOrigins?: string[];
@@ -107,6 +113,8 @@ function principalFor(req: IncomingMessage, opts: ApiOptions): Principal {
     const want = Buffer.from(tok);
     if (want.length === given.length && timingSafeEqual(want, given)) return { tenant, username: `token:${tenant}`, role: 'admin' };
   }
+  const k = opts.apikeys?.authenticate(raw);
+  if (k) return k;
   const p = opts.auth?.authenticate(raw);
   if (p) return p;
   throw new HttpError(401, 'unauthorised');
@@ -219,12 +227,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (m === 'GET') return send(200, cur);
         if (m === 'PUT') {
           if (me.supplier) return send(200, cur);                       // a supplier looking in leaves nothing behind
-          const next = { ...cur }; for (const k of ['dash', 'events', 'reports']) if (body[k] !== undefined) { if (body[k] === null) delete next[k]; else if (typeof body[k] === 'object') next[k] = body[k]; }
+          const next = { ...cur }; for (const k of ['dash', 'events', 'reports', 'people']) if (body[k] !== undefined) { if (body[k] === null) delete next[k]; else if (typeof body[k] === 'object') next[k] = body[k]; }
           const text = JSON.stringify(next); if (text.length > 20_000) throw new HttpError(413, 'too much to remember');
           svc.store.setSetting(tenant, key, text); return send(200, next);
         }
       }
-      if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
+      // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
+      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
       if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
@@ -238,7 +248,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (me.access) enforceAccess(me.access, me.roleName ?? 'custom', m ?? 'GET', a, b, c); // a custom role: its screens narrow what the base role allows
       // A role limited to some sites or areas: anything naming a terminal or person outside them is "not found", wherever the name appears.
-      const scope = isScoped(me.scope) ? new Scope(svc.store, tenant, me.scope) : undefined;
+      // A user may also be limited to regions: the people of some departments and branches, whatever terminals they use.
+      const regionOn = !!me.regionIds?.length && (!opts.licence?.enabled || opts.licence.isPlatform(tenant) || opts.licence.has(tenant, 'regions'));
+      const scope = isScoped(me.scope) || regionOn ? new Scope(svc.store, tenant, me.scope, regionOn ? svc.org.filterFor(tenant, me.regionIds!) : undefined) : undefined;
       if (scope) {
         const qp = (k: string) => url.searchParams.get(k) ?? undefined, str = (v: unknown) => typeof v === 'string' && v ? v : undefined;
         const devs = [a === 'devices' && b !== 'areas' || a === 'sim' ? b : undefined, qp('deviceId'), str(body.deviceId), str(body.fromSwipe?.deviceId)];
@@ -267,7 +279,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
-          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
           if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
@@ -293,7 +305,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const equipment = () => { if (me.type !== 'support') need('admin'); };
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
       if (me.supplier) {                                               // a supplier looking in: nothing that would hand over data in bulk, or secrets
-        if (a === 'backup' || a === 'ai' || a === 'mcp' || (a === 'reports' && REPORT_DEFS[b ?? '']?.admin) || (a === 'reports' && url.searchParams.get('format'))) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.');
+        if (a === 'backup' || a === 'ai' || a === 'mcp' || a === 'privacy' || a === 'apikeys' || a === 'webhooks' || (a === 'reports' && REPORT_DEFS[b ?? '']?.admin) || (a === 'reports' && url.searchParams.get('format'))) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.');
       }
       if (a === 'settings' && b === 'sso' && opts.sso) {                 // single sign-on: the owner and system admins only, as it decides who can get in
         if (!(me.role === 'admin' && !me.access) || me.supplier) throw new HttpError(403, 'only the account owner or a system admin can see or change single sign-on');
@@ -316,6 +328,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
         if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId, email: body.email }); return send(201, { ok: true }); }
+        if (b && c === 'regions' && m === 'POST') { if (lic && (body.regionIds ?? []).length) lic.require(tenant, 'regions'); if (scope) throw new HttpError(403, 'a user limited to a region cannot change who sees what'); opts.auth.setRegions(me, b, body.regionIds ?? [], svc.org.get(tenant).regions.map(r => r.id)); return send(200, { ok: true }); }
         if (b && c === 'sso-reset' && m === 'POST') { opts.auth.ssoReset(me, b); return send(200, { ok: true }); }
         if (b && c === 'email' && m === 'POST') { opts.auth.setEmail(me, b, body.email); return send(200, { ok: true }); }
         if (b && c === 'self' && m === 'POST') { opts.auth.setSelf(me, b, body.ref); return send(200, { ok: true }); }
@@ -429,7 +442,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !!me.supplier || !roleAtLeast(me.role, 'operator') || (!!me.access && !me.access.people?.includes('v')) }).filter(p => !scope || scope.hasPerson(p.id)));
+      if (a === 'people' && !b && m === 'GET') { const now = Date.now(); return send(200, svc.listPeople(tenant, { maskSensitive: !!me.supplier || !roleAtLeast(me.role, 'operator') || (!!me.access && !me.access.people?.includes('v')) }).filter(p => !scope || scope.hasPerson(p.id))
+        .map(p => { if (!p.permits?.length) return p; const it = svc.compliance.of(tenant, p as any, now); return { ...p, items: it.map(({ personId: _x, ...i }) => i), itemsDue: it.filter(i => i.status === 'due').length, itemsExpired: it.filter(i => i.status === 'expired').length, itemsRefuse: !!svc.compliance.blockedBy(tenant, p as any, now) }; })); }
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
         if (scope) {                                                   // a new person must land inside the role's areas, and nowhere else
@@ -574,11 +588,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'dashboard' && !b && m === 'GET' && opts.reports) {
         // One call for the first screen: who is on site, where, recent movement, and whether the system is healthy.
-        const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now, 16, undefined, scope?.deviceIds), fresh = here.filter(x => !x.stale);
+        const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now, 16, undefined, scope?.deviceIds).filter(x => !scope?.byPeople || scope.hasPerson(x.personId)), fresh = here.filter(x => !x.stale);
         const count = (k: string) => fresh.filter(x => x.kind === k).length;
         const devices = (await svc.deviceStatuses(tenant)).filter(d => !scope || scope.hasDevice(d.id)), dn = new Map(svc.store.listDevices(tenant).map(d => [d.id, d.name]));
         const pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
-        const dayStart = new Date(now - 86_400_000).toISOString(), last24 = svc.store.eventsBetween(tenant, dayStart, new Date(now + 60_000).toISOString()).filter(e => !scope || scope.hasDevice(e.deviceId));
+        const dayStart = new Date(now - 86_400_000).toISOString(), last24 = svc.store.eventsBetween(tenant, dayStart, new Date(now + 60_000).toISOString()).filter(e => !scope || (scope.hasDevice(e.deviceId) && (!scope.byPeople || (!!e.userId && scope.hasPerson(e.userId)))));
         const show = (e: any) => ({ time: e.time, device: dn.get(e.deviceId) ?? e.deviceId, area: e.areaId ?? '', person: e.userId ? pn.get(e.userId) ?? '(removed person)' : '', direction: e.direction ?? '', type: e.type,
           reason: (e.reason ?? '') + (e.cardNumber ? ` (card ending ${e.cardNumber.slice(-4)})` : '') });
         const recent = last24.slice().sort((x, y) => x.time < y.time ? 1 : -1);
@@ -600,6 +614,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
             return { open: open.length, new: open.filter(x => x.status === 'new').length, byType: [...m2.entries()].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([what, n]) => ({ what, n })),
               latest: open.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 8).map(x => ({ at: x.at, what: x.what, device: x.deviceName, status: x.status })) }; })() : null,
           // attendance today: of the people due to work today, who is in, who came late, who has not come
+          compliance: !lic || lic.has(tenant, 'compliance') ? (() => { const items = svc.compliance.list(tenant, now).filter(i => (!scope || scope.hasPerson(i.personId)) && i.status !== 'valid'); if (!svc.compliance.types(tenant).length && !items.length) return null;
+            const m2 = new Map<string, { due: number; expired: number }>(); for (const i of items) { const x = m2.get(i.type) ?? { due: 0, expired: 0 }; x[i.status as 'due' | 'expired']++; m2.set(i.type, x); }
+            return { due: items.filter(i => i.status === 'due').length, expired: items.filter(i => i.status === 'expired').length, refused: new Set(items.filter(i => i.status === 'expired' && i.refuses).map(i => i.personId)).size,
+              byType: [...m2.entries()].map(([type, x]) => ({ type, ...x })).sort((x, y) => y.expired + y.due - x.expired - x.due).slice(0, 5),
+              list: items.sort((x, y) => x.daysLeft - y.daysLeft).slice(0, 300).map(({ person: p, ...i }) => ({ name: `${p.firstName} ${p.lastName}`.trim(), department: p.department ?? '', type: i.type, expires: i.expires, daysLeft: i.daysLeft, status: i.status, refuses: i.refuses })) }; })() : null,
           attendance: opts.tna && (!lic || lic.has(tenant, 'tna')) ? (() => {
             const off = siteOffset(svc.store, tenant), date = new Date(now + off * 60_000).toISOString().slice(0, 10), nowMin = Math.floor(((now + off * 60_000) % 86_400_000) / 60_000), mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
             const shifts = new Map(opts.tna!.shifts(tenant).map(s => [s.id, s])), people = new Map(svc.store.listPeople(tenant).map(x => [x.id, x]));
@@ -620,17 +639,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         });
       }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
-        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas };
+        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))));
-          return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+          return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
         if (def.admin) need('admin');                                // full ID numbers: admins only
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
-          type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch') }, Date.now(), limit));
+          type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch'), itemStatus: q('itemStatus'), itemType: q('itemType') }, Date.now(), limit));
         const fmt = q('format'), file = named(b.replace('.', '-'), r.label);
         if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
@@ -694,6 +713,68 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'areas' && opts.areas) {
         if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));
         if (b && !c && m === 'POST') { need('admin'); return send(200, opts.areas.setRule(tenant, b, body, actor)); }
+      }
+      if (a === 'rollcall' && opts.rollcall) {                           // emergency roll call, made for a phone
+        const rc = opts.rollcall, mine = (id: string) => !scope || scope.hasPerson(id);
+        const shape = (r: any) => r && { ...r, entries: r.entries.filter((x: any) => mine(x.personId)) };
+        if (!b && m === 'GET') { const cur = shape(rc.current(tenant));
+          return send(200, { states: ROLL_STATES, current: cur, summary: cur ? summarise(cur) : undefined, canStart: roleAtLeast(me.role, 'operator') && !me.readOnly && !me.supplier, canSetUp: me.role === 'admin' && !me.access,
+            points: rc.points(tenant), history: rc.history(tenant).map(h => summarise(shape(h))), limited: !!scope?.byPeople }); }
+        if (b === 'start' && m === 'POST') return send(201, shape(rc.start(tenant, body, actor)));
+        if (b === 'mark' && c && m === 'POST') { if (me.supplier) throw new HttpError(403, 'not available while looking into a client account'); return send(200, rc.mark(tenant, c, body, actor, mine)); }
+        if (b === 'close' && m === 'POST') return send(200, rc.close(tenant, body, actor));
+        if (b === 'points' && m === 'POST') { need('admin'); return send(200, rc.setPoints(tenant, body.deviceIds, actor)); }
+        if (b === 'history' && c && m === 'GET') { const h = rc.history(tenant).find(x => x.id === c); if (!h) throw new HttpError(404, 'roll call not found'); return send(200, shape(h)); }
+      }
+      if (a === 'webhooks' && opts.webhooks) {                           // telling other systems what happens, as it happens
+        need('admin'); const wh = opts.webhooks;
+        if (!b && m === 'GET') return send(200, wh.view(tenant));
+        if (!b && m === 'POST') return send(body.id ? 200 : 201, await wh.save(tenant, body, actor));
+        if (b && c === 'test' && m === 'POST') return send(200, await wh.test(tenant, b));
+        if (b && c === 'secret' && m === 'POST') return send(200, { secret: wh.newSecret(tenant, b, actor) });
+        if (b && !c && m === 'DELETE') { wh.remove(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'apikeys' && opts.apikeys) {                             // keys for other systems that call this API
+        if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can manage API keys');
+        const regions = svc.org.get(tenant).regions;
+        if (!b && m === 'GET') return send(200, { ranks: KEY_RANKS, keys: opts.apikeys.list(tenant), regions: regions.map(r => ({ id: r.id, name: r.name })) });
+        if (!b && m === 'POST') return send(201, opts.apikeys.create(tenant, body, actor, regions.map(r => r.id)));
+        if (b && !c && m === 'DELETE') { opts.apikeys.revoke(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'reference' && !b && m === 'GET') {                      // the API reference, for whoever is writing the other side
+        need('admin'); let text = ''; try { text = readFileSync(new URL('../../docs/API.md', import.meta.url), 'utf8'); } catch { throw new HttpError(404, 'the API reference is not installed'); }
+        return send(200, { text, base: (opts.publicUrl ?? '') + '/api' });
+      }
+      if (a === 'privacy' && opts.privacy) {                             // requests by people about their own information, a copy of it, and erasure
+        if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can handle privacy requests');
+        const pv = opts.privacy, today = svc.compliance.today(tenant);
+        if (!b && m === 'GET') return send(200, pv.view(tenant, today));
+        if (b === 'settings' && m === 'POST') return send(200, pv.setSettings(tenant, body, actor));
+        if (b === 'requests' && !c && m === 'POST') return send(201, pv.open(tenant, body, actor, today));
+        if (b === 'requests' && c && m === 'PATCH') return send(200, pv.update(tenant, c, body, actor));
+        if (b === 'people' && c && d === 'export' && m === 'GET') {
+          const data = JSON.stringify(pv.bundle(tenant, c, actor, url.searchParams.get('requestId') || undefined), null, 2);
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': disposition(named('personal-information', 'Personal information on file') + '.json'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          return res.end(data);
+        }
+        if (b === 'people' && c && d === 'erase' && m === 'GET') return send(200, pv.preview(tenant, c));
+        if (b === 'people' && c && d === 'erase' && m === 'POST') return send(200, pv.erase(tenant, c, body, actor));
+      }
+      if (a === 'compliance') {                                         // the kinds of certificate, medical, induction and permit, and what is due or expired
+        if (lic && m !== 'GET') lic.require(tenant, 'compliance');
+        if (!b && m === 'GET') { const now = Date.now(), items = svc.compliance.list(tenant, now).filter(i => !scope || scope.hasPerson(i.personId));
+          return send(200, { types: svc.compliance.types(tenant), categories: CATEGORIES, counts: { valid: items.filter(i => i.status === 'valid').length, due: items.filter(i => i.status === 'due').length, expired: items.filter(i => i.status === 'expired').length },
+            attention: items.filter(i => i.status !== 'valid').sort((x, y) => x.daysLeft - y.daysLeft).slice(0, 2000).map(({ person: p, ...i }) => ({ ...i, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', department: p.department ?? '', branch: p.branch ?? '' })) }); }
+        if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only an admin can change the kinds of certificate and permit');
+        if (b === 'types' && !c && m === 'POST') return send(201, svc.compliance.saveType(tenant, body, actor));
+        if (b === 'types' && c && m === 'DELETE') { svc.compliance.removeType(tenant, c, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'org') {                                                // departments, branches, who leads them, and regions
+        if (!b && m === 'GET') return send(200, svc.org.overview(tenant));
+        if (!(me.role === 'admin' && !me.access) || scope) throw new HttpError(403, 'only an admin who is not limited to a region can change this');
+        if (b === 'leads' && m === 'POST') return send(200, svc.org.setLeads(tenant, body.kind, body.name, body, actor));
+        if (b === 'regions' && !c && m === 'POST') { if (lic) lic.require(tenant, 'regions'); return send(201, svc.org.saveRegion(tenant, body, actor)); }
+        if (b === 'regions' && c && m === 'DELETE') { svc.org.removeRegion(tenant, c, actor); return send(200, { ok: true }); }
       }
       if (a === 'holidays') {                                           // the public holiday calendar: one list for access control and for time and attendance
         if (!b && m === 'GET') return send(200, { holidays: svc.holidays.list(tenant), presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, note: p.note })) });
@@ -767,7 +848,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) || undefined, num = (k: string, d: number, max: number) => { const n = Number(q(k) ?? d); return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : d; };
         const when = (k: string) => { const v = q(k); if (v === undefined) return undefined; const t = Date.parse(v); if (Number.isNaN(t)) throw new HttpError(400, `"${k}" is not a date and time`); return new Date(t).toISOString(); };
         // a person is searched by name or number here, so the screen never has to hold everybody to filter
-        const who = q('person')?.trim().toLowerCase(), kind = q('kind'), dep = q('department'), comp = q('company'), byPerson = who !== undefined || !!kind || !!dep || !!comp;
+        const who = q('person')?.trim().toLowerCase(), kind = q('kind'), dep = q('department'), comp = q('company'), byPerson = who !== undefined || !!kind || !!dep || !!comp || !!scope?.byPeople;   // a user limited to a region sees the transactions of their own people only
         const userIds = !byPerson ? undefined : svc.store.listPeople(tenant).filter(p => (!scope || scope.hasPerson(p.id)) && (!kind || p.kind === kind) && (!dep || p.department === dep) && (!comp || p.company === comp)
           && (who === undefined || [`${p.firstName} ${p.lastName}`, p.employeeNo, p.userNo, p.id].some(x => x !== undefined && String(x).toLowerCase().includes(who)))).slice(0, who === undefined ? 5000 : 500).map(p => p.id);
         const dir = q('direction'), found = svc.store.findEvents(tenant, { from: when('from'), to: when('to'), deviceId: q('deviceId'), type: q('type'), userIds, devices: scope ? scope.deviceIds : undefined,

@@ -863,6 +863,85 @@ A host can be told on WhatsApp, beside the email, when their visitor checks in, 
 - PDF reports print the client's logo when they have set one, and the Access Register logo when they have not. The footer always names Access Register. Emails are signed "Access Register".
 - Files: `ui/brand/logo.png` (sign-in page), `mark.png` (header), `favicon.png`, `logo-print.png` (PDFs, on white). To change the artwork, replace those four files.
 
+## Certificates, medicals, inductions and permits
+
+Under **Settings** list the kinds of thing people must hold that run out (Medical fitness, Site induction, First aid,
+Forklift licence, a hot work permit), each with its own **notice period** in days and what happens once it has
+expired: a warning only, or access refused at the terminals. What each person holds goes on their record, with the
+expiry date, a reference number and the date issued.
+
+- From the notice period before the expiry date an item is shown as **due**; after the date as **expired**. Both are
+  highlighted on the People screen (with a filter for "due or expired"), on the dashboard panel and in two reports:
+  *Certificates and permits* (one line per item) and *Certificates and permits by department*. Both reports filter by
+  department, branch, company, kind of item and standing.
+- A notice goes out once when an item comes due and once when it runs out: to the users chosen for that notice under
+  *Automatic suspension and notices*, and to the manager and supervisors of the person's department or branch.
+- Terminals that can show a message when a person transacts are sent a line such as "Medical fitness expires in 12
+  days". This is in place for the simulator; a VIRDI driver will use it when it is built. The Uni-Ubi driver does not.
+- An item of a kind that is not in the list gets a 30-day notice period and only warns.
+
+## Departments, branches, managers, supervisors and regions
+
+The People screen filters by department and branch and can group the list by either. On **Users**, name the manager
+and the supervisors of each department and branch (they are people on file; they do not need a user account).
+
+A **region** is a group of departments and/or branches. A user who is given one or more regions sees and manages only
+the people in them: on People, in Events, on the dashboard, in reports and in a roll call. A user with no region sees
+everyone, and the account owner always does. A region limit can be combined with a user type limited to sites or areas.
+
+## Emergency roll call
+
+**Roll call** in the menu. Starting one takes a snapshot of everyone whose last swipe was in. Marshals open the same
+screen on their phones (the address of the app followed by `#rollcall` opens it straight after sign-in) and mark each
+person *Safe* or *Not on site*; a phone number on the person's record becomes a Call button. Everyone works on the
+same list, which refreshes every five seconds.
+
+- A swipe out during the roll call marks the person *Not on site*; a swipe at a terminal ticked as an **assembly
+  point** marks them *Safe*.
+- Someone at the assembly point who is not on the list (they came in behind somebody else) is added by hand.
+- Starting and closing a roll call needs a user who can make changes; marking people needs only a sign-in.
+- Closing files the roll call with who was never accounted for. The last 12 are kept in full.
+
+The list is only as good as the swipes. It does not replace a head count where the law or the site rules ask for one.
+
+## Webhooks
+
+**Settings → Webhooks**: an https address and the events it wants (access granted or refused, alarms, terminals going
+offline, changes to people, visits, certificates coming due, roll calls). Each message is signed with the endpoint's
+own secret, retried after 30 seconds, 2 minutes, 10 minutes, 1 hour and 6 hours, and sent in order. An endpoint that
+fails 40 times in a row is switched off and says why. What is waiting survives a restart. The format and how to check
+a signature are in [docs/API.md](docs/API.md).
+
+Addresses on private networks are refused where a supplier hosts many clients (`ACCESSCTL_PLATFORM` set) and allowed
+on an installation of your own; `ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE=1` or `=0` sets it either way.
+
+## API keys
+
+**Settings → API keys** makes a key for another system: read only, read and change, or admin; optionally limited to
+regions and with an end date. The key is shown once and kept only as a hash. A key cannot manage users, keys, webhooks
+or settings and cannot erase a person. Each key may make 600 calls a minute. The reference is
+[docs/API.md](docs/API.md), also shown on the Settings screen.
+
+## Privacy requests, a copy of a person's information, and erasure
+
+**Settings → Privacy requests** is a register: who asked, for what (a copy, a correction, deletion, an objection), when
+it was received and the date by which to answer (30 days unless you set another number). Requests are closed as
+completed or refused; a refusal needs its reason.
+
+On a person's record, under *Privacy*:
+
+- **Download everything held about this person**: one file with the record, credentials (card endings only; biometric
+  templates and PINs are named, not reproduced), certificates, visits, attendance adjustments, every swipe and who
+  changed the record.
+- **Erase this person**: after typing the full name and a reason. The record, credentials, biometric data and
+  attendance adjustments are removed and every terminal is told to delete the person. Their swipes stay as door
+  history with nobody attached, and the audit trail keeps what was done with the person's details taken out.
+
+What erasure does not reach: backups made earlier (until they are replaced), reports already exported or emailed, and
+messages already sent. A person on the block list, or one with a user account tied to their record, is not erased
+until that is dealt with. Deciding whether a request must be granted, and what other laws require you to keep, is the
+Information Officer's job; this is a tool for carrying the decision out.
+
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),
 T&A, reports, anti-passback, vendor drivers.

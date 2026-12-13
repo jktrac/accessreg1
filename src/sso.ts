@@ -31,7 +31,7 @@ const MULTI = /login\.microsoftonline\.com\/(common|organizations|consumers)(\/|
 /** Something the person signing in can be told. */ export class SsoError extends Error {}
 
 /** Why this server will not call an address, or undefined. */
-async function hostProblem(u: URL, allowPrivate: boolean): Promise<string | undefined> {
+export async function hostProblem(u: URL, allowPrivate: boolean): Promise<string | undefined> {
   const name = u.hostname.replace(/^\[|\]$/g, ''), found = isIP(name) ? [{ address: name }] : await lookup(name, { all: true }).catch(() => []);
   if (!found.length) return `the name ${name} could not be found`;
   const local = found.map(a => addressProblem(a.address)).find(Boolean);

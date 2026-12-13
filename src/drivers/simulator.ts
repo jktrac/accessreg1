@@ -35,7 +35,7 @@ export class SimulatorDriver implements DeviceDriver {
       credentials: this.opts.credentials ?? ['card', 'pin', 'fingerprint', 'qr'],
       maxUsers: this.opts.maxUsers ?? 1000,
       maxCardsPerUser: this.opts.maxCardsPerUser ?? 2,
-      accessGroups: true, schedules: !this.opts.noSchedules, antiPassback: false,
+      accessGroups: true, schedules: !this.opts.noSchedules, antiPassback: false, userMessage: true,
       remoteDoorOpen: true, realtimeEvents: true, logPull: true, userValidity: true,
     };
   }
@@ -80,7 +80,7 @@ export class SimulatorDriver implements DeviceDriver {
     this.emit({
       type: ok ? 'access_granted' : 'access_denied', userId: u?.userId, credentialType: kind,
       reason: ok ? undefined : !u ? 'unknown card' : !groupOk ? 'outside schedule or group' : 'blocked or expired', time,
-      cardNumber: !u && kind === 'card' ? card : undefined,
+      cardNumber: !u && kind === 'card' ? card : undefined, message: u?.message,
     });
   }
 

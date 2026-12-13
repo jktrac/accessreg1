@@ -1,3 +1,7 @@
+import { RollCallService } from './rollcall.ts';
+import { WebhookService } from './webhooks.ts';
+import { ApiKeyService } from './apikeys.ts';
+import { PrivacyService } from './privacy.ts';
 import { Store } from './store.ts';
 import { readFileSync } from 'node:fs';
 import { AccessService } from './service.ts';
@@ -96,7 +100,7 @@ const areas = new AreaMonitor(svc, reports);
 const licencePublic = [process.env.ACCESSCTL_LICENCE_PUBLIC_KEY ?? '', (() => { try { return readFileSync(process.env.ACCESSCTL_LICENCE_PUBLIC_KEY_FILE ?? new URL('../licence-public.pem', import.meta.url), 'utf8'); } catch { return ''; } })()].filter(Boolean);
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM, { publicKeys: licencePublic });
 if (licence.keyMode) console.log(`licensed by signed keys; installation ID ${licence.installId()}`);
-const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
+const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance }, t => !!alerts.mailSettings(t));
 if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
 lifecycle.mailReady = t => !!alerts.mailSettings(t); if (licence.enabled) lifecycle.licensed = (t, mod) => licence.has(t, mod); telegram.licensed = t => licence.isPlatform(t) || licence.has(t, 'telegram');
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
@@ -112,7 +116,16 @@ try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: 
 const sso = process.env.ACCESSCTL_SSO === 'off' ? undefined : new SsoService(store, auth, { allowPrivate: process.env.ACCESSCTL_SSO_ALLOW_PRIVATE ? process.env.ACCESSCTL_SSO_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients must not be pointed at its own network by one of them
 if (sso && licence.enabled) sso.licensed = t => licence.isPlatform(t) || licence.has(t, 'sso');
 const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
+// Emergency roll call, webhooks, API keys and privacy requests.
+const rollcall = new RollCallService(svc, reports), webhooks = new WebhookService(svc, { allowPrivate: process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE ? process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients keeps their webhooks off its own network
+const apikeys = new ApiKeyService(store), privacy = new PrivacyService(svc);
+privacy.accountsOf = (t, id) => (store.listAdmins(t) as any[]).filter(a => a.personId === id || a.selfId === id).map(a => a.username); privacy.unlead = (t, id) => svc.org.forget(t, id);
+rollcall.onChange = (t, what, r) => { webhooks.emit(t, 'rollcall.' + what, r); };
+svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ? 'certificate.expired' : 'certificate.due', { person: { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo, department: p.department, branch: p.branch }, item: i.type, category: i.category, expires: i.expires, daysLeft: i.daysLeft, accessRefused: i.status === 'expired' && i.refuses }); };
+if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
+webhooks.start(store.tenants());
 const server = createApi(svc, {
+  rollcall, webhooks, apikeys, privacy,
   tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
@@ -165,6 +178,11 @@ setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
 setInterval(() => { profiles.applyAll(); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
+// certificates and permits: once a day, tell terminals and people what has come due or run out. Managers and supervisors hear about their own people.
+svc.compliance.mail = (t, subject, text, extraTo, now) => { lifecycle.notify(t, 'compliance', subject, text, extraTo, now); };
+if (licence.enabled) svc.compliance.licensed = t => licence.isPlatform(t) || licence.has(t, 'compliance');
+const complianceTick = () => svc.compliance.tick(store.tenants(), Date.now(), t => p => { const l = svc.org.leadsOf(t, p); return [...l.managers, ...l.supervisors]; });
+setTimeout(complianceTick, 20_000).unref(); setInterval(complianceTick, 10 * 60_000).unref();
 setInterval(() => { try { lifecycle.sweep(); } catch (e) { console.error('suspension sweep error', e); } }, 5 * 60_000).unref(); // leave starts and ends; people and methods without activity once an hour
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
 setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();
@@ -172,5 +190,5 @@ setInterval(() => { alerts.checkDevices().catch(e => console.error('device check
 // background sync loop + graceful shutdown
 const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
 server.listen(port, () => console.log(`accessctl listening on :${port}${demo ? ' (DEMO MODE: simulated devices)' : ''}`));
-const stop = () => { clearInterval(timer); server.close(() => process.exit(0)); };
+const stop = () => { clearInterval(timer); webhooks.stop(); server.close(() => process.exit(0)); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);

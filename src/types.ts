@@ -34,7 +34,8 @@ export interface Person {
   /** Visitors/contractors: only a keyed hash (for blacklist matching) and the last 4 characters are kept, never the full ID number. */
   idHash?: string;
   idLast4?: string;
-  permits?: { type: string; expiresAt: string }[];
+  /** Certificates, medicals, inductions, permits and licences this person holds, each with the day it runs out (compliance.ts). */
+  permits?: { type: string; expiresAt: string; ref?: string; issuedAt?: string }[];
   /** Set once the expiry sweep has re-pushed this person after their expiry date passed. */
   expiryHandled?: boolean;
   /** Time & attendance link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
@@ -170,6 +171,8 @@ export interface DeviceUser {
   validTo?: string;
   accessGroupIds: string[];
   blocked: boolean;
+  /** A short line to show when this person transacts, on terminals that can (Capabilities.userMessage). */
+  message?: string;
   /** For terminals that hold only daily time windows: when this person may pass today, in minutes from midnight. null: no restriction. Absent: not worked out (leave the terminal as it is). */
   dayBands?: [number, number][] | null;
   /** Leave biometric data already on the terminal alone when the core has none of its own for this person. */
@@ -213,6 +216,8 @@ export interface AccessEvent {
   userId?: string;
   credentialType?: CredentialType;
   reason?: string;
+  /** What the terminal showed the person, where it can show a message (a certificate about to expire, say). */
+  message?: string;
   /**
    * The number of a card that matched nobody, kept so an admin can assign that card to a person by swiping it.
    * Never sent to the screen (only its last four digits), removed once assigned, and removed anyway after 7 days.
@@ -229,6 +234,8 @@ export interface Capabilities {
   schedules: boolean;
   antiPassback: boolean;
   remoteDoorOpen: boolean;
+  /** The terminal can show a short message to a person when they transact. */
+  userMessage?: boolean;
   realtimeEvents: boolean;
   logPull: boolean;
   userValidity: boolean;

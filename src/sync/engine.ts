@@ -83,6 +83,8 @@ export class SyncEngine {
     }
     return n;
   }
+  /** Why a person must be refused although active (a certificate that must be valid has run out), and a line to show them at the terminal. Set by the service. */
+  blockedBy?: (tenantId: string, p: Person) => string | undefined; messageFor?: (tenantId: string, p: Person) => string | undefined;
   /** The account's public holiday dates, for schedules. Set by the service. */ calendar?: (tenantId: string) => string[];
   /** Today's times changed (a holiday was added, a schedule edited): terminals that hold each person's times for the day get them again. */
   refreshDay(tenantId: string) { const devices = this.store.listDevices(tenantId).filter(d => d.enforceSchedules); if (!devices.length) return; const people = this.store.listPeople(tenantId); this.store.tx(() => { for (const d of devices) for (const p of people) this.store.enqueue(tenantId, d.id, 'upsertUser', p.id); }); }
@@ -162,6 +164,8 @@ export class SyncEngine {
               else {
                 const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
                 const caps = driver.capabilities();
+                if (this.blockedBy?.(row.tenantId, person)) user.blocked = true;
+                if (caps.userMessage) user.message = this.messageFor?.(row.tenantId, person);
                 if (device.enforceSchedules && caps.dailyWindows) {          // a terminal that knows only "these times, every day" is told today's times
                   const all = this.store.listSchedules(row.tenantId), mine = groupsFor(device, groups).filter(g => person.accessGroupIds.includes(g.id));
                   const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId), (set => (d: string) => set.has(d))(new Set(this.calendar?.(row.tenantId) ?? [])));

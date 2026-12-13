@@ -442,8 +442,43 @@ export class Store {
     return (this.db.prepare('select json from event where tenant=? order by time desc limit ?').all(tenant, limit) as any[]).map(r => JSON.parse(r.json));
   }
 
+  // ---- privacy: finding and removing what is held about one person
+  /** Every event of one person, oldest first. */
+  eventsOfPerson(tenant: string, personId: string): AccessEvent[] {
+    return (this.db.prepare('select json from event where tenant=? and json like ? order by time asc').all(tenant, `%${personId}%`) as any[]).map(r => this.eventOut(r.json)).filter(e => e.userId === personId);
+  }
+  /** Take a person's identity off their events: the swipe stays (door, time, result) for counts and investigations, with nobody attached. */
+  scrubEvents(tenant: string, personId: string): number {
+    const rows = this.db.prepare('select device, dev_event_id, json from event where tenant=? and json like ?').all(tenant, `%${personId}%`) as any[]; let n = 0;
+    for (const r of rows) {
+      const e = JSON.parse(r.json); if (e.userId !== personId) continue;
+      delete e.userId; delete e.cardNumber; delete e.cardEnding; delete e.message; e.erased = true;
+      this.db.prepare('update event set json=? where tenant=? and device=? and dev_event_id=?').run(JSON.stringify(e), tenant, r.device, r.dev_event_id); n++;
+    }
+    return n;
+  }
+  /** Audit entries that mention a person's record. */
+  auditOfPerson(tenant: string, personId: string): { at: string; actor: string; action: string; detail: string }[] {
+    return this.db.prepare('select at, actor, action, detail from audit where tenant=? and detail like ? order by id asc').all(tenant, `%${personId}%`) as any[];
+  }
+  /** Take names and other personal details out of the audit entries about a person. The entries stay: who did what, and when, is still on record. */
+  scrubAudit(tenant: string, personId: string, words: string[]): number {
+    const rows = this.db.prepare('select id, detail from audit where tenant=? and detail like ?').all(tenant, `%${personId}%`) as any[]; let n = 0;
+    const clean = (v: any): any => {
+      if (typeof v === 'string') { let t = v; for (const w of words) if (w.length > 2) t = t.split(w).join('(erased)'); return t; }
+      if (Array.isArray(v)) return v.map(clean);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => !['name', 'personName', 'email', 'phone', 'idNumber', 'employeeNo'].includes(k)).map(([k, x]) => [k, clean(x)]));
+      return v;
+    };
+    for (const r of rows) { let d: any; try { d = JSON.parse(r.detail); } catch { continue; } const next = JSON.stringify(clean(d)); if (next !== r.detail) { this.db.prepare('update audit set detail=? where id=?').run(next, r.id); n++; } }
+    return n;
+  }
+  adjustsOfPerson(tenant: string, personId: string): any[] { return (this.db.prepare('select json from tna_adjust where tenant=? and person=? order by date').all(tenant, personId) as any[]).map(r => JSON.parse(r.json)); }
+  deleteAdjustsOf(tenant: string, personId: string): number { return Number(this.db.prepare('delete from tna_adjust where tenant=? and person=?').run(tenant, personId).changes ?? 0); }
+  /** Told of every entry written to the audit trail (webhooks listen here for changes to people and visits). */ onAudit?: (tenant: string, actor: string, action: string, detail: unknown) => void;
   audit(tenant: string, actor: string, action: string, detail: unknown) {
     this.db.prepare('insert into audit(tenant,at,actor,action,detail) values(?,?,?,?,?)')
       .run(tenant, new Date().toISOString(), actor, action, JSON.stringify(detail));
+    try { this.onAudit?.(tenant, actor, action, detail); } catch (e) { console.error('audit listener error', e); }
   }
 }

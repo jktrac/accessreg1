@@ -22,9 +22,10 @@ export const NOTICES: Record<string, string> = {
   unused_methods: 'Cards and other methods suspended automatically for no use',
   leave: 'Planned suspensions (leave) that start or end',
   blocklist_use: 'A person on the block list uses, or tries to use, a terminal',
+  compliance: 'Certificates, medicals, inductions and permits that are due to expire or have expired',
 };
 /** The licence module each notice belongs to. */
-export const NOTICE_MODULE: Record<string, string> = { suspended_use: 'lifecycle', inactive_people: 'lifecycle', unused_methods: 'lifecycle', leave: 'lifecycle', blocklist_use: 'blocklist' };
+export const NOTICE_MODULE: Record<string, string> = { suspended_use: 'lifecycle', inactive_people: 'lifecycle', unused_methods: 'lifecycle', leave: 'lifecycle', blocklist_use: 'blocklist', compliance: 'compliance' };
 export const METHODS: Record<string, string> = { card: 'Card', pin: 'PIN', face: 'Face', fingerprint: 'Fingerprint', qr: 'QR code' };
 export interface LifecycleSettings {
   /** Suspend a person after this many days without a granted transaction. null: off. */ inactiveDays: number | null;
@@ -71,6 +72,11 @@ export class LifecycleService {
     const to = this.recipients(tenant, notice); if (!to.length) return false;
     this.store.queueEmail(tenant, { to, subject, text: text + `\n\n--\nAutomatic notice from Access Register: "${NOTICES[notice]}". An administrator chooses who receives it under Settings.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now);
     return true;
+  }
+  /** Send one of the automatic notices: to the users who chose it, and to any other addresses given (a manager, say). */
+  notify(tenant: string, notice: string, subject: string, text: string, extraTo: string[], now = Date.now()) {
+    if (!extraTo.length) return this.mail(tenant, notice, subject, text, now);
+    this.store.queueEmail(tenant, { to: extraTo, subject, text: text + `\n\n--\nAutomatic notice from Access Register: "${NOTICES[notice]}". You receive it as a manager or supervisor of these people.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now); return true;
   }
   private today(tenant: string, now: number) { return new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 10); }
   private localTime(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 16).replace('T', ' '); }

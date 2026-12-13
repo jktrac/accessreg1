@@ -49,7 +49,8 @@ export function personFields(body: any): Record<string, unknown> {
   if (body.accessGroupIds !== undefined) { if (!Array.isArray(body.accessGroupIds) || !body.accessGroupIds.every((g: unknown) => typeof g === 'string')) throw new HttpError(400, 'accessGroupIds must be a list'); out.accessGroupIds = body.accessGroupIds; }
   if (body.permits !== undefined) {
     if (!Array.isArray(body.permits) || !body.permits.every((x: any) => x && typeof x.type === 'string' && typeof x.expiresAt === 'string' && Number.isFinite(Date.parse(x.expiresAt)))) throw new HttpError(400, 'permits must be a list of { type, expiresAt }');
-    out.permits = body.permits.map((x: any) => ({ type: x.type, expiresAt: x.expiresAt }));
+    if (body.permits.length > 60) throw new HttpError(400, 'at most 60 certificates and permits per person');
+    out.permits = body.permits.map((x: any) => ({ type: String(x.type).trim().slice(0, 60), expiresAt: new Date(Date.parse(x.expiresAt)).toISOString(), ...(typeof x.ref === 'string' && x.ref.trim() ? { ref: x.ref.trim().slice(0, 60) } : {}), ...(typeof x.issuedAt === 'string' && /^\d{4}-\d\d-\d\d$/.test(x.issuedAt) ? { issuedAt: x.issuedAt } : {}) })).filter((x: any) => x.type);
   }
   return out;
 }

@@ -1,3 +1,5 @@
+import { OrgService } from './org.ts';
+import { ComplianceService } from './compliance.ts';
 import { HolidayService } from './holidays.ts';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Place, PlaceType, AccessEvent, AccessGroup, AccessProfile, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
@@ -51,10 +53,13 @@ export class AccessService {
   private listeners = new Set<(tenantId: string, e: AccessEvent) => void>();
 
   /** The account's public holiday calendar. */ readonly holidays: HolidayService;
+  /** Departments, branches, their managers and supervisors, and regions. */ readonly org: OrgService; /** Certificates, medicals, inductions and permits. */ readonly compliance: ComplianceService;
   constructor(store: Store, host: DriverHost, backoffMs?: number[]) {
     this.store = store;
     this.host = new EventingHost(host, (t, e) => this.ingestEvent(t, e));
     this.engine = new SyncEngine(store, this.host, backoffMs);
+    this.org = new OrgService(store); this.compliance = new ComplianceService(store); this.compliance.onChange = (t, id) => this.pushPerson(t, id); this.compliance.leads = t => p => { const l = this.org.leadsOf(t, p); return [...l.managers, ...l.supervisors]; };
+    this.engine.blockedBy = (t, p) => this.compliance.blockedBy(t, p); this.engine.messageFor = (t, p) => this.compliance.messageFor(t, p);
     this.holidays = new HolidayService(store); this.engine.calendar = t => this.holidays.dates(t, 'access', [new Date().getUTCFullYear(), new Date().getUTCFullYear() + 1]);
     this.holidays.onChange = t => { this.engine.configChanged(t); this.engine.refreshDay(t); };
   }
