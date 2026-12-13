@@ -513,6 +513,26 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## Access groups, access profiles, the access chart and the profile roster
+
+All on the **Access** screen; in every licence level for now.
+
+**Access groups** are a set of areas with a schedule. They can now be edited, and **cloned**: Clone asks for a new name, makes a copy with the same areas and schedule, and opens the copy for editing. The original is not touched.
+
+**Access profiles** are several access groups combined. A person with a profile has every group in it, on top of any groups given to them by hand ("access groups of their own" on the person's record). Changing a profile changes it at once for everyone who has it. Profiles can be edited and **cloned** the same way. Deleting a profile leaves its people with only the groups of their own. Where two groups in a profile open the same area at different times, the person is allowed during either.
+
+**Access chart.** Pick a group or a profile (or press Chart on its row). For each area it opens, with the terminals in that area, there is one bar per day of the week, midnight to midnight, green where access is allowed. A band that runs past midnight shows its late part on the day it starts and its early part on the next day. For a profile, each area says which groups open it. Hovering over a bar gives the exact times, holidays are listed underneath, and **Print** prints the chart alone.
+
+**Profile roster**, for shift work. From a date, a person changes to another profile (or to none) and stays on it until their next roster entry.
+
+- For a team: tick the people in the roster list (search by name, number, department or current profile), choose the date and the profile, and press Add to roster. Admins only.
+- For one person: on their record under People, which also shows their profile now and the changes coming. Anyone who may edit people.
+- An entry for today takes effect at once; a later one at midnight on its date (site time), checked every minute. Entries that have done their work are dropped.
+- A profile set by hand after a roster entry took effect is left alone until the next entry's date.
+- Changes made by the roster are in the audit log with actor "roster".
+
+The same limit applies as for schedules: a terminal enforces times only if its driver sends schedules to it.
+
 ## Schedules (access time zones)
 
 A schedule is an access time zone: the times at which people may transact. Access groups are linked to a schedule. On the Access screen an admin adds, edits and deletes schedules.

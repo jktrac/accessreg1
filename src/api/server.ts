@@ -24,6 +24,7 @@ import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
 import { EMAP_ICONS, type EmapService } from '../emap.ts';
 import { ALARM_EVENTS, type AlarmService } from '../alarms.ts';
+import type { ProfileService } from '../profiles.ts';
 import { NOTICES, NOTICE_MODULE, METHODS, type LifecycleService } from '../lifecycle.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
@@ -54,7 +55,7 @@ export interface ApiOptions {
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
   /** Site maps with terminals on them, and the alarm panel. */
-  emaps?: EmapService; alarms?: AlarmService; lifecycle?: LifecycleService;
+  emaps?: EmapService; alarms?: AlarmService; lifecycle?: LifecycleService; profiles?: ProfileService;
   /** WhatsApp notices to hosts. */
   whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
@@ -625,6 +626,23 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'schedules' && b && m === 'DELETE') { need('admin'); svc.deleteSchedule(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'groups' && !b && m === 'GET') return send(200, scope ? svc.store.listGroups(tenant).filter(g => scope.touches(g)).map(g => ({ ...g, assignable: scope.assignable(g) })) : svc.store.listGroups(tenant));
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
+      if (a === 'groups' && b && c === 'clone' && m === 'POST') { need('admin'); return send(201, svc.cloneGroup(tenant, b, body.name, actor)); }
+      if (a === 'groups' && b && !c && m === 'POST') { need('admin'); if (!svc.store.listGroups(tenant).some(g => g.id === b)) throw new HttpError(404, 'access group not found'); const { tenantId: _t, ...safe } = body; return send(200, svc.saveGroup(tenant, { ...safe, id: b }, actor)); }
+      if (a === 'profiles') {
+        // access profiles: named sets of access groups. Everyone who sees the Access screen may read them; changing them is for admins.
+        if (!b && m === 'GET') return send(200, svc.listProfiles(tenant).map(x => ({ ...x, people: svc.store.listPeople(tenant).filter(p => p.profileId === x.id && p.status !== 'deleted').length })));
+        if (b === 'chart' && m === 'GET' && opts.profiles) return send(200, opts.profiles.chart(tenant, url.searchParams.get('kind') ?? 'group', url.searchParams.get('id') ?? ''));
+        if (b === 'roster' && m === 'GET' && opts.profiles) return send(200, opts.profiles.roster(tenant, scope ? p => scope.hasPerson(p.id) : undefined));
+        need('admin');
+        if (b === 'roster' && m === 'POST' && opts.profiles) return send(200, opts.profiles.addRosterMany(tenant, body.personIds, body, actor));
+        if (!b && m === 'POST') return send(201, svc.saveProfile(tenant, { name: body.name, groupIds: body.groupIds }, actor));
+        if (b && c === 'clone' && m === 'POST') return send(201, svc.cloneProfile(tenant, b, body.name, actor));
+        if (b && !c && m === 'POST') return send(200, svc.saveProfile(tenant, { id: b, name: body.name, groupIds: body.groupIds }, actor));
+        if (b && !c && m === 'DELETE') return send(200, { ok: true, ...svc.deleteProfile(tenant, b, actor) });
+      }
+      if (a === 'people' && b && c === 'profile' && m === 'POST') { const { idHash: _h, ...p } = svc.setPersonProfile(tenant, b, body.profileId ? String(body.profileId) : null, actor); return send(200, p); }
+      if (a === 'people' && b && c === 'roster' && !d && m === 'POST' && opts.profiles) { const { idHash: _h, ...p } = opts.profiles.addRoster(tenant, b, body, actor); return send(201, p); }
+      if (a === 'people' && b && c === 'roster' && d && m === 'DELETE' && opts.profiles) { const { idHash: _h, ...p } = opts.profiles.removeRoster(tenant, b, d, actor); return send(200, p); }
       if (a === 'groups' && b && m === 'DELETE') { need('admin'); svc.deleteGroup(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'devices' && b && !c && m === 'PATCH') { equipment(); const { options: _o, ...dev } = svc.updateDevice(tenant, b, body, actor); return send(200, dev); }
       if (a === 'devices' && b && !c && m === 'DELETE') { need('admin'); return send(200, await svc.deleteDevice(tenant, b, { removePeople: url.searchParams.get('removePeople') === '1' }, actor)); }

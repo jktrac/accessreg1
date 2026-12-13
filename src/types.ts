@@ -15,7 +15,16 @@ export interface Person {
   status: PersonStatus;
   activeFrom?: string; // ISO
   expiresAt?: string; // ISO
+  /** Every access group this person has: those given by hand plus those of their access profile. This is what terminals and reports go by. */
   accessGroupIds: string[];
+  /** The groups given by hand. Absent on a person who never had a profile: then `accessGroupIds` is exactly that. */
+  ownGroupIds?: string[];
+  /** The access profile (a named set of access groups) in force now. */
+  profileId?: string;
+  /** Dated changes of profile, for shift work: from each date the person has that profile (null: none) until the next entry. Dates are the site's own. */
+  profileRoster?: { id: string; from: string; profileId: string | null }[];
+  /** The roster entry last put into force, so a profile set by hand afterwards is not undone. */
+  rosterApplied?: string;
   antiPassback?: boolean;
   /** This person is left out of anti-passback: their swipes are never reported as breaches. */
   apbExempt?: boolean;
@@ -106,6 +115,8 @@ export interface Credential {
 export interface TimeWindow { days: number[]; start: string; end: string } // days 0=Sun, "HH:MM"
 export interface Schedule { id: string; tenantId: string; name: string; windows: TimeWindow[]; holidays?: string[] }
 export interface AccessGroup { id: string; tenantId: string; name: string; scheduleId?: string; areaIds: string[] }
+/** A named set of access groups. A person with the profile has every group in it. */
+export interface AccessProfile { id: string; name: string; groupIds: string[] }
 
 export interface Device {
   id: string;

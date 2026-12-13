@@ -21,6 +21,7 @@ import { WhatsAppService } from './whatsapp.ts';
 import { EmapService } from './emap.ts';
 import { AlarmService, ALARM_EVENTS } from './alarms.ts';
 import { LifecycleService } from './lifecycle.ts';
+import { ProfileService } from './profiles.ts';
 import { OAuthService, checkPublicUrl } from './oauth.ts';
 import { dirname, join } from 'node:path';
 
@@ -77,7 +78,7 @@ const alerts = new AlertService(svc, { publicOnly: process.env.ACCESSCTL_SMTP_PU
 visits.onNotify = (t, n) => alerts.visitorNotice(t, n);
 visits.mailReady = t => !!alerts.mailSettings(t);
 // site maps and the alarm panel
-const emaps = new EmapService(store), alarmPanel = new AlarmService(svc), lifecycle = new LifecycleService(svc);
+const emaps = new EmapService(store), alarmPanel = new AlarmService(svc), lifecycle = new LifecycleService(svc), profiles = new ProfileService(svc);
 // WhatsApp notices to hosts: through the account's own sender, or the supplier's
 const whatsapp = new WhatsAppService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM });
 visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
@@ -98,7 +99,7 @@ let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
 const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthService(store, ai, auth, { publicUrl, documents: process.env.ACCESSCTL_OAUTH_CIMD !== 'off' });
 const server = createApi(svc, {
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, emaps, alarms: alarmPanel, lifecycle, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
@@ -143,6 +144,7 @@ setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }
 setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
+setInterval(() => { profiles.applyAll(); }, 60_000).unref();            // roster entries whose date has come
 setInterval(() => { try { lifecycle.sweep(); } catch (e) { console.error('suspension sweep error', e); } }, 5 * 60_000).unref(); // leave starts and ends; people and methods without activity once an hour
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
 setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();

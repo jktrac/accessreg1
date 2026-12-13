@@ -45,6 +45,13 @@
   .tile .n { font-size:28px; font-weight:650; line-height:1.1; font-variant-numeric:tabular-nums; } .tile .l { font-size:12.5px; color:var(--mute); margin-top:4px; }
   .tile.warn { border-color:var(--bad); } .tile.warn .n { color:var(--bad); }
   .tile button { margin-top:8px; }
+  /* access chart: one row per area, seven day columns, each a 24-hour bar with the allowed times filled in */
+  .ac-grid { display:grid; grid-template-columns:minmax(150px, 1.4fr) repeat(7, minmax(70px, 1fr)); gap:6px 8px; align-items:center; min-width:760px; }
+  .ac-head { font-size:12px; font-weight:600; color:var(--mute); text-align:center; } .ac-area { font-size:13.5px; line-height:1.3; } .ac-area small { display:block; color:var(--mute); font-size:12px; }
+  .ac-bar { position:relative; height:22px; background:rgba(120,130,150,.16); border-radius:4px; overflow:hidden; } .ac-bar i { position:absolute; top:0; bottom:0; background:#1a7f37; }
+  .ac-bar::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(255,255,255,.55) calc(25% - 1px) 25%); pointer-events:none; }
+  .ac-scale { display:flex; justify-content:space-between; font-size:10.5px; color:var(--mute); }
+  @media print { header, #nav, .no-print { display:none !important; } .card { border:none; } .ac-bar { -webkit-print-color-adjust:exact; print-color-adjust:exact; } body.print-chart #view > *:not(#ac-card) { display:none; } }
   /* e-map: a picture with terminals on it; green is well, red needs attention */
   .em-wrap { display:grid; grid-template-columns:230px 1fr; gap:14px; align-items:start; } @media (max-width:820px) { .em-wrap { grid-template-columns:1fr; } }
   .em-tree button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; margin:2px 0; } .em-tree button.on { font-weight:600; }
@@ -171,6 +178,7 @@ async function alarmBadge() {
   if (!document.getElementById('nav-alarms') || !token) return;
   try { alCounts = await api('GET', 'alarms/count'); alarmPaint(); } catch { /* not now */ }
 }
+let acPick = '', roFilter = '', gEdit = null, prEdit = null;              // Access: the group or profile charted; the roster search; the group and the profile being edited
 let peopleDeleted = false;                                             // People: also list people who were deleted but kept on record
 let visitFlash = null; // the visit just booked, shown once above the list
 let evF = { offset: 0 }, auF = { offset: 0 }; // the filters and page of the Events and Audit screens: kept while you move between screens
@@ -318,7 +326,7 @@ const views = {
         h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ...(has('devices', 'e') ? [h('button', { onclick: () => check(d) }, 'Check users'), ...(licensed('dooropen') ? [h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')] : [])] : []))]))), dedit, chk];
   },
   async people() {
-    const [list, groups, pset, delPol] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} })), api('GET', 'settings/deleted-people').catch(() => ({ keepRecords: false, bioDays: 0 }))]);
+    const [list, groups, pset, delPol, profs] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} })), api('GET', 'settings/deleted-people').catch(() => ({ keepRecords: false, bioDays: 0 })), api('GET', 'profiles').catch(() => [])]);
     const keeps = delPol.keepRecords && licensed('keeprecords'), STATUS = { blacklist: 'block list' };
     const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
     const f = h('input', { placeholder: 'First name' }), l = h('input', { placeholder: 'Last name' }), c = h('input', { placeholder: 'Card number (optional)' });
@@ -373,7 +381,21 @@ const views = {
       if (st.value !== p.status) { st.append(h('option', { value: p.status }, p.status)); st.value = p.status; }
       const ex = inp('expires', p.expiresAt ? p.expiresAt.slice(0, 10) : '', { type: 'date' });
       const gs = h('select', { id: 'ed-groups', multiple: '', size: String(Math.min(4, Math.max(2, groups.length))) }, groups.map(gopt));
-      [...gs.options].forEach(o => { o.selected = p.accessGroupIds.includes(o.value); });
+      [...gs.options].forEach(o => { o.selected = (p.ownGroupIds || p.accessGroupIds).includes(o.value); });   // the groups given by hand; a profile's groups come on top
+      const profBox = h('div', { id: 'ed-prof' });
+      const drawProf = () => {
+        if (isNew || !profs.length || p.kind === 'visitor') return profBox.replaceChildren();
+        const pname = id => (profs.find(x => x.id === id) || {}).name || 'removed profile', today = new Date().toISOString().slice(0, 10), may = has('people', 'e');
+        const took = q => { Object.assign(p, q, { credentials: p.credentials }); drawProf(); };
+        const sel = h('select', { id: 'ed-profile' }, [h('option', { value: '' }, 'No profile'), ...profs.map(x => h('option', { value: x.id }, x.name))]); sel.value = p.profileId || ''; sel.disabled = !may;
+        sel.onchange = async () => { try { took(await api('POST', `people/${p.id}/profile`, { profileId: sel.value || null })); } catch (e) { warn(e); drawProf(); } };
+        const rf = h('input', { type: 'date', id: 'ed-rosfrom', min: today }), rp = h('select', { id: 'ed-rosprof' }, [...profs.map(x => h('option', { value: x.id }, x.name)), h('option', { value: '' }, 'No profile')]), msg = h('span', { id: 'ed-rosmsg', class: 'bad' });
+        const coming = (p.profileRoster || []).filter(r => r.id !== p.rosterApplied);
+        const viaProf = p.profileId ? (profs.find(x => x.id === p.profileId) || { groupIds: [] }).groupIds.map(g => gname[g]).filter(Boolean) : [];
+        profBox.replaceChildren(h('div', { class: 'row', style: rowS }, fld('Access profile now', sel), viaProf.length ? h('span', { class: 'mute', id: 'ed-profgroups', style: 'font-size:13px;white-space:normal' }, 'Gives: ' + viaProf.join(', ')) : ''),
+          coming.length ? table(['From', 'Profile', ''], coming.map(r => [r.from, r.profileId ? pname(r.profileId) : 'No profile', may ? h('button', { class: 'ed-rosdel', onclick: async () => { try { took(await api('DELETE', `people/${p.id}/roster/${r.id}`)); } catch (e) { warn(e); } } }, 'Remove') : ''])) : '',
+          may ? h('div', { class: 'row', style: rowS }, fld('Change profile from', rf), fld('To', rp), h('button', { id: 'ed-rosadd', onclick: async () => { msg.textContent = ''; try { took(await api('POST', `people/${p.id}/roster`, { from: rf.value, profileId: rp.value || null })); } catch (e) { msg.textContent = e.message; } } }, 'Add to roster'), msg) : '');
+      };
       const cards = p.credentials.filter(x => x.type === 'card' && !x.revokedAt);
       const card = inp('card', '', { placeholder: cards.length ? 'Leave empty to keep the current card' : 'Card number', autocomplete: 'off' });
       const rm = h('input', { type: 'checkbox', id: 'ed-nocard' });
@@ -494,7 +516,8 @@ const views = {
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
         h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
         sect('Access'),
-        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
+        (drawProf(), profBox),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld(profs.length ? 'Access groups of their own' : 'Access groups', gs), fld(cards.length ? 'Replace card with' : 'Card number', card),
           cards.length ? h('label', { style: 'font-size:13px' }, rm, ' Take the card away') : ''),
         ...(isNew ? [h('p', { class: 'mute', style: 'margin-top:10px' }, 'After saving you can add a photo, a PIN, or scan a card at a terminal from Edit.')] : [
         h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('span', { style: 'font-size:13px' }, 'At a terminal:'), term, h('button', { id: 'ed-scan', onclick: scan }, 'Scan card at terminal'), h('button', { id: 'ed-face', onclick: face }, 'Enrol face at terminal'), scanAct),
@@ -666,7 +689,8 @@ const views = {
       s.warnings.length ? table(['Device', 'Person', 'Warning'], s.warnings.map(w => [w.deviceId, w.personId, w.message])) : h('p', { class: 'mute' }, 'No warnings.'))];
   },
   async access() {
-    const [schedules, groups, zones] = await Promise.all([api('GET', 'schedules'), api('GET', 'groups'), api('GET', 'areas').catch(() => [])]);
+    const [schedules, groups, zones, profs, roster] = await Promise.all([api('GET', 'schedules'), api('GET', 'groups'), api('GET', 'areas').catch(() => []), api('GET', 'profiles').catch(() => []), api('GET', 'profiles/roster').catch(() => [])]);
+    const admin = role === 'admin' && !readOnly;
     const areaCard = h('div', { class: 'card', id: 'ar-card' }, h('h3', {}, 'Areas: anti-passback and occupancy limit'),
       h('p', { class: 'mute' }, 'Terminals decide at the door and report afterwards, so these rules cannot stop someone at the door. A breach is recorded within about 20 seconds as an event of its own, shows on the dashboard and in reports, and can send an email (Settings, Email alerts).'),
       zones.length ? table(['Area', 'Readers', 'Inside now', 'Anti-passback', 'Forget position after', 'Occupancy limit', ''], zones.map(z => {
@@ -713,10 +737,67 @@ const views = {
         h('p', { class: 'mute', style: 'font-size:13px' }, `A schedule is an access time zone: the times at which people may transact. Each day of the week has up to ${MAXB} time bands, each a start and an end time. A band whose end time is earlier than its start runs past midnight into the next day, for example 22:00–06:00 for a night shift. Access groups are linked to a schedule.`),
         role === 'admin' ? [h('div', { class: 'row' }, sn, hol), bandBox, h('div', { class: 'row', style: 'margin-top:8px' }, scSave, scCancel, scMsg)] : '',
         table(['Name', 'Time bands', 'Holidays', ''], schedules.map(x => [x.name, h('span', { style: 'white-space:normal' }, x.windows.length ? scShow(x) : 'No access at any time'), (x.holidays || []).join(', '), role === 'admin' ? h('span', { class: 'acts' }, h('button', { class: 'sc-edit', onclick: () => scLoad(x) }, 'Edit'), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')) : '']))),
-      h('div', { class: 'card' }, h('h3', {}, 'Access groups'),
-        h('div', { class: 'row' }, gn, ga, gs, h('button', { class: 'primary', onclick: async () => { try {
-          await api('POST', 'groups', { name: gn.value, areaIds: ga.value.split(',').map(x => x.trim()).filter(Boolean), scheduleId: gs.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add group')),
-        table(['Name', 'Areas', 'Schedule', ''], groups.map(g => [g.name, g.areaIds.join(', '), sname[g.scheduleId] || 'always', h('button', { onclick: del('groups/' + g.id, g.name) }, 'Delete')]))),
+      (() => {   // ---- access groups: add, edit, clone
+        const areaNames = [...new Set([...zones.map(z => z.areaId), ...groups.flatMap(g => g.areaIds)])].sort(), cur = gEdit ? groups.find(g => g.id === gEdit) : null; if (gEdit && !cur) gEdit = null;
+        gn.id = 'gr-name'; ga.id = 'gr-areas'; gs.id = 'gr-sched'; gn.value = cur ? cur.name : ''; ga.value = cur ? cur.areaIds.join(', ') : ''; gs.value = cur ? cur.scheduleId || '' : ''; ga.setAttribute('list', 'gr-arealist'); ga.style.minWidth = '260px';
+        const msg = h('span', { id: 'gr-msg', class: 'bad' });
+        const clone = async (path, name) => { const nm = prompt(`Name for the copy of "${name}":`, name + ' (copy)'); if (nm === null) return null; try { return await api('POST', path, { name: nm }); } catch (e) { warn(e); return null; } };
+        return h('div', { class: 'card', id: 'gr-card' }, h('h3', {}, 'Access groups'), h('p', { class: 'mute', style: 'font-size:13px' }, 'An access group is a set of areas with a schedule. Clone one to start a new group from it.'),
+          admin ? h('div', { class: 'row' }, gn, ga, h('datalist', { id: 'gr-arealist' }, areaNames.map(a => h('option', { value: a }))), gs, h('button', { class: 'primary', id: 'gr-save', onclick: async () => { try {
+              await api('POST', cur ? 'groups/' + cur.id : 'groups', { name: gn.value, areaIds: ga.value.split(',').map(x => x.trim()).filter(Boolean), scheduleId: gs.value || undefined }); gEdit = null; render(); } catch (e) { msg.textContent = e.message; } } }, cur ? 'Save group' : 'Add group'),
+            cur ? h('button', { id: 'gr-cancel', onclick: () => { gEdit = null; render(); } }, 'Cancel') : '', msg) : '',
+          table(['Name', 'Areas', 'Schedule', ''], groups.map(g => [g.name, h('span', { style: 'white-space:normal' }, g.areaIds.join(', ')), sname[g.scheduleId] || 'always', h('span', { class: 'acts' },
+            h('button', { class: 'gr-chart', onclick: () => { acPick = 'group:' + g.id; render().then(() => $('ac-card')?.scrollIntoView({ behavior: 'smooth' })); } }, 'Chart'),
+            ...(admin ? [h('button', { class: 'gr-edit', onclick: () => { gEdit = g.id; render().then(() => $('gr-name')?.focus()); } }, 'Edit'), h('button', { class: 'gr-clone', onclick: async () => { const made = await clone(`groups/${g.id}/clone`, g.name); if (made) { gEdit = made.id; render(); } } }, 'Clone'), h('button', { onclick: del('groups/' + g.id, g.name) }, 'Delete')] : []))])));
+      })(),
+      (() => {   // ---- access profiles: several groups combined
+        const cur = prEdit ? profs.find(x => x.id === prEdit) : null; if (prEdit && !cur) prEdit = null;
+        const nm = h('input', { id: 'pr-name', placeholder: 'Profile name, e.g. Day shift operator', value: cur ? cur.name : '', style: 'min-width:240px' }), msg = h('span', { id: 'pr-msg', class: 'bad' });
+        const ticks = groups.map(g => { const c = h('input', { type: 'checkbox', class: 'pr-g' }); c.dataset.v = g.id; c.checked = !!cur && cur.groupIds.includes(g.id); return h('label', { style: 'display:inline-flex;align-items:center;gap:6px;margin:3px 16px 3px 0;font-size:13.5px' }, c, g.name); });
+        const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
+        return h('div', { class: 'card', id: 'pr-card' }, h('h3', {}, 'Access profiles'), h('p', { class: 'mute', style: 'font-size:13px' }, 'An access profile is several access groups combined. A person with the profile has every group in it, on top of any groups of their own. Changing a profile changes it for everyone who has it. Clone one to start a new profile from it.'),
+          admin ? (groups.length ? [h('div', { class: 'row' }, nm), h('div', { style: 'margin:6px 0' }, ticks), h('div', { class: 'row' }, h('button', { class: 'primary', id: 'pr-save', onclick: async () => { try {
+              await api('POST', cur ? 'profiles/' + cur.id : 'profiles', { name: nm.value, groupIds: ticks.map(l => l.firstChild).filter(c => c.checked).map(c => c.dataset.v) }); prEdit = null; render(); } catch (e) { msg.textContent = e.message; } } }, cur ? 'Save profile' : 'Add profile'),
+            cur ? h('button', { id: 'pr-cancel', onclick: () => { prEdit = null; render(); } }, 'Cancel') : '', msg)] : h('p', { class: 'mute' }, 'Add an access group first.')) : '',
+          profs.length ? table(['Name', 'Access groups', 'People', ''], profs.map(x => [x.name, h('span', { style: 'white-space:normal' }, x.groupIds.map(g => gname[g] || 'removed group').join(', ')), String(x.people), h('span', { class: 'acts' },
+            h('button', { class: 'pr-chart', onclick: () => { acPick = 'profile:' + x.id; render().then(() => $('ac-card')?.scrollIntoView({ behavior: 'smooth' })); } }, 'Chart'),
+            ...(admin ? [h('button', { class: 'pr-edit', onclick: () => { prEdit = x.id; render().then(() => $('pr-name')?.focus()); } }, 'Edit'),
+              h('button', { class: 'pr-clone', onclick: async () => { const n2 = prompt(`Name for the copy of "${x.name}":`, x.name + ' (copy)'); if (n2 === null) return; try { const made = await api('POST', `profiles/${x.id}/clone`, { name: n2 }); prEdit = made.id; render(); } catch (e) { warn(e); } } }, 'Clone'),
+              h('button', { onclick: async () => { if (!confirm(`Delete the profile "${x.name}"?` + (x.people ? ` ${x.people} ${x.people === 1 ? 'person has' : 'people have'} it and will keep only the groups of their own.` : ''))) return; try { await api('DELETE', 'profiles/' + x.id); render(); } catch (e) { warn(e); } } }, 'Delete')] : []))])) : h('p', { class: 'mute' }, 'No profiles yet.'));
+      })(),
+      await (async () => {   // ---- the access chart: what a group or a profile allows
+        const opts = [...profs.map(x => ['profile:' + x.id, 'Profile: ' + x.name]), ...groups.map(g => ['group:' + g.id, 'Group: ' + g.name])];
+        if (!opts.some(o => o[0] === acPick)) acPick = opts.length ? opts[0][0] : '';
+        const pick = h('select', { id: 'ac-pick', class: 'no-print' }, opts.map(([v, t]) => h('option', { value: v }, t))); pick.value = acPick; pick.onchange = () => { acPick = pick.value; render(); };
+        const head = h('div', { class: 'row', style: 'align-items:center;margin-bottom:8px' }, h('h3', { style: 'margin:0 auto 0 0' }, 'Access chart'), pick, h('button', { id: 'ac-print', class: 'no-print', onclick: () => { document.body.classList.add('print-chart'); window.print(); setTimeout(() => document.body.classList.remove('print-chart'), 500); } }, 'Print'));
+        if (!acPick) return h('div', { class: 'card', id: 'ac-card' }, head, h('p', { class: 'mute' }, 'Add an access group to see what it allows.'));
+        const [kind, id] = acPick.split(':'); let c; try { c = await api('GET', `profiles/chart?kind=${kind}&id=${encodeURIComponent(id)}`); } catch (e) { return h('div', { class: 'card', id: 'ac-card' }, head, h('p', { class: 'bad' }, e.message)); }
+        const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'), ORD = [1, 2, 3, 4, 5, 6, 0];
+        const bar = bands => { const b = h('div', { class: 'ac-bar', title: bands.length ? bands.map(([x, y]) => hm(x) + '–' + (y === 1440 ? '24:00' : hm(y))).join(', ') : 'No access' }); for (const [x, y] of bands) b.append(h('i', { style: `left:${x / 14.4}%;width:${(y - x) / 14.4}%` })); return b; };
+        const scale = () => h('div', { class: 'ac-scale' }, ['00', '06', '12', '18', '24'].map(x => h('span', {}, x)));
+        return h('div', { class: 'card', id: 'ac-card' }, head,
+          h('p', { id: 'ac-title', style: 'margin:0 0 4px' }, h('strong', {}, (c.kind === 'profile' ? 'Access profile: ' : 'Access group: ') + c.name), `  ·  ${c.people} ${c.people === 1 ? 'person' : 'people'}`),
+          c.kind === 'profile' ? h('p', { class: 'mute', style: 'font-size:13px;margin:0 0 8px' }, 'Groups: ' + c.groups.map(g => `${g.name} (${g.schedule})`).join('; ')) : h('p', { class: 'mute', style: 'font-size:13px;margin:0 0 8px' }, 'Schedule: ' + c.groups[0].schedule),
+          c.areas.length ? h('div', { style: 'overflow-x:auto' }, h('div', { class: 'ac-grid', id: 'ac-grid' }, h('span', { class: 'ac-head', style: 'text-align:left' }, 'Area and terminals'), ...ORD.map(d => h('span', { class: 'ac-head' }, DAYS[d], scale())),
+            ...c.areas.flatMap(a => [h('span', { class: 'ac-area' }, h('strong', {}, a.areaId), a.always ? h('span', { class: 'pill ok', style: 'margin-left:6px;font-size:11px' }, 'always') : '', h('small', {}, a.terminals.length ? a.terminals.join(', ') : 'no terminal in this area yet'), c.kind === 'profile' ? h('small', {}, 'via ' + a.via.join(', ')) : ''), ...ORD.map(d => bar(a.days[d]))]))) : h('p', { class: 'mute' }, 'No areas: nothing is opened.'),
+          h('p', { class: 'mute', style: 'font-size:12.5px;margin:8px 0 0' }, 'Green is when access is allowed. Each bar is one day, midnight to midnight; the marks are every six hours. Hover over a bar for the exact times.' + (c.holidays.length ? ' Closed all day on: ' + c.holidays.join(', ') + ' (for the groups whose schedule lists them).' : '')));
+      })(),
+      (() => {   // ---- the profile roster: who is on which profile, and changes on set dates
+        if (!profs.length) return '';
+        const today = new Date().toISOString().slice(0, 10), find = h('input', { id: 'ro-find', type: 'search', placeholder: 'Search name, number or department…', value: roFilter, style: 'min-width:260px' }), holder = h('div', { id: 'ro-list' }), picked = new Set();
+        const from = h('input', { type: 'date', id: 'ro-from', min: today, value: today }), to = h('select', { id: 'ro-prof' }, [...profs.map(x => h('option', { value: x.id }, x.name)), h('option', { value: '' }, 'No profile')]), msg = h('span', { id: 'ro-msg', class: 'mute' }), count = h('span', { id: 'ro-count', class: 'mute' });
+        const draw = () => {
+          const words = roFilter.toLowerCase().split(/\s+/).filter(Boolean), shown = roster.filter(r => { const t = [r.name, r.employeeNo, r.department, r.profile].join(' ').toLowerCase(); return words.every(w => t.includes(w)); });
+          const all = h('input', { type: 'checkbox', id: 'ro-all', 'aria-label': 'Tick everyone shown' }); all.checked = shown.length > 0 && shown.every(r => picked.has(r.id)); all.onchange = () => { for (const r of shown) all.checked ? picked.add(r.id) : picked.delete(r.id); draw(); };
+          count.textContent = `${picked.size} ticked`;
+          holder.replaceChildren(shown.length ? table([admin ? all : '', 'Name', 'Employee no.', 'Department', 'Profile now', 'Coming changes'], shown.slice(0, 500).map(r => { const c = h('input', { type: 'checkbox', class: 'ro-tick', 'aria-label': 'Tick ' + r.name }); c.checked = picked.has(r.id); c.onchange = () => { c.checked ? picked.add(r.id) : picked.delete(r.id); count.textContent = `${picked.size} ticked`; };
+            return [admin ? c : '', r.name, r.employeeNo, r.department, r.profile || h('span', { class: 'mute' }, 'none'), h('span', { style: 'white-space:normal' }, r.upcoming.map(u => `${u.from}: ${u.profile}`).join('; '))]; })) : h('p', { class: 'mute' }, 'Nobody matches.'));
+        };
+        find.oninput = () => { roFilter = find.value; holdRefresh = true; draw(); }; draw();
+        return h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'Profile roster'), h('p', { class: 'mute', style: 'font-size:13px' }, 'For shift work: from a date, the people ticked change to another profile, and stay on it until their next roster entry. An entry for today takes effect at once. One person\'s roster can also be set on their record under People.'),
+          h('div', { class: 'row', style: 'align-items:flex-end' }, find, ...(admin ? [fldG('From', from), fldG('Change to', to), h('button', { class: 'primary', id: 'ro-add', onclick: async () => { if (!picked.size) { msg.textContent = 'Tick the people first.'; msg.className = 'bad'; return; } try {
+              const r = await api('POST', 'profiles/roster', { personIds: [...picked], from: from.value, profileId: to.value || null }); await render(); $('ro-msg').textContent = `Added for ${r.added} ${r.added === 1 ? 'person' : 'people'}` + (r.skipped.length ? `; ${r.skipped.length} skipped (${r.skipped[0].why})` : '') + '.'; $('ro-msg').className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Add to roster'), count] : []), msg), holder);
+      })(),
       h('p', { class: 'mute' }, 'Times are the site\u2019s local time. A device only holds people whose groups cover its area; devices with no area hold everyone.')];
   },
   async sites() {

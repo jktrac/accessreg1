@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { AccessEvent, AccessGroup, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
+import type { AccessEvent, AccessGroup, AccessProfile, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
 import { isTimeZone, zoneOffsetMinutes } from './time.ts';
 import { applyNewPersonSettings, getPeopleSettings, missingRequired } from './people-settings.ts';
@@ -202,10 +202,75 @@ export class AccessService {
   }
   deleteGroup(tenantId: string, id: string, actor = 'system') {
     this.store.deleteGroup(tenantId, id);
+    const profs = this.listProfiles(tenantId); if (profs.some(x => x.groupIds.includes(id))) this.store.setSetting(tenantId, 'access.profiles', JSON.stringify(profs.map(x => ({ ...x, groupIds: x.groupIds.filter(g => g !== id) }))));
     for (const p of this.store.listPeople(tenantId)) // nobody keeps a dangling group
-      if (p.accessGroupIds.includes(id)) this.store.savePerson({ ...p, accessGroupIds: p.accessGroupIds.filter(x => x !== id) });
+      if (p.accessGroupIds.includes(id) || p.ownGroupIds?.includes(id)) this.store.savePerson({ ...p, accessGroupIds: p.accessGroupIds.filter(x => x !== id), ownGroupIds: p.ownGroupIds?.filter(x => x !== id) });
     this.store.audit(tenantId, actor, 'group.delete', { id });
     this.engine.configChanged(tenantId);
+  }
+
+  /** A copy of a group under a new name, to change from there. */
+  cloneGroup(tenantId: string, id: string, name: unknown, actor = 'system'): AccessGroup {
+    const g = this.store.listGroups(tenantId).find(x => x.id === id); if (!g) throw new HttpError(404, 'access group not found');
+    const nm = this.freshName(name, this.store.listGroups(tenantId).map(x => x.name), 'access group');
+    const made = this.saveGroup(tenantId, { name: nm, areaIds: [...g.areaIds], scheduleId: g.scheduleId }, actor);
+    this.store.audit(tenantId, actor, 'group.clone', { from: g.name, to: nm }); return made;
+  }
+  private freshName(name: unknown, taken: string[], what: string): string {
+    const nm = typeof name === 'string' ? name.trim() : ''; if (!nm || nm.length > 80) throw new HttpError(400, `give the ${what} a name (up to 80 characters)`);
+    if (taken.some(t => t.toLowerCase() === nm.toLowerCase())) throw new HttpError(409, `there is already an ${what} called "${nm}"`);
+    return nm;
+  }
+
+  // ---- access profiles: named sets of access groups
+  listProfiles(tenantId: string): AccessProfile[] { try { const v = JSON.parse(this.store.getSetting(tenantId, 'access.profiles') ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+  profileGroupIds(tenantId: string, profileId?: string | null): string[] { return profileId ? this.listProfiles(tenantId).find(x => x.id === profileId)?.groupIds ?? [] : []; }
+  saveProfile(tenantId: string, input: any, actor = 'system'): AccessProfile {
+    const all = this.listProfiles(tenantId), cur = input?.id ? all.find(x => x.id === input.id) : undefined; if (input?.id && !cur) throw new HttpError(404, 'access profile not found');
+    const name = this.freshName(input?.name, all.filter(x => x.id !== cur?.id).map(x => x.name), 'access profile');
+    const known = new Set(this.store.listGroups(tenantId).map(g => g.id)), ids = input?.groupIds;
+    if (!Array.isArray(ids) || !ids.every((g: unknown) => typeof g === 'string' && known.has(g))) throw new HttpError(400, 'choose the access groups of this profile from the list');
+    if (!ids.length) throw new HttpError(400, 'a profile needs at least one access group');
+    if (!cur && all.length >= 500) throw new HttpError(400, 'at most 500 access profiles');
+    const prof: AccessProfile = { id: cur?.id ?? randomUUID(), name, groupIds: [...new Set(ids as string[])] };
+    this.store.setSetting(tenantId, 'access.profiles', JSON.stringify([...all.filter(x => x.id !== prof.id), prof].sort((a, b) => a.name.localeCompare(b.name))));
+    this.store.audit(tenantId, actor, cur ? 'profile.update' : 'profile.create', { id: prof.id, name, groups: prof.groupIds.length });
+    if (cur) this.reapplyProfile(tenantId, prof.id);                 // everyone who has it gets the new set
+    return prof;
+  }
+  cloneProfile(tenantId: string, id: string, name: unknown, actor = 'system'): AccessProfile {
+    const src = this.listProfiles(tenantId).find(x => x.id === id); if (!src) throw new HttpError(404, 'access profile not found');
+    const made = this.saveProfile(tenantId, { name, groupIds: src.groupIds }, actor);
+    this.store.audit(tenantId, actor, 'profile.clone', { from: src.name, to: made.name }); return made;
+  }
+  /** Remove a profile. People who have it lose it (and the groups it gave them); roster entries for it are dropped. */
+  deleteProfile(tenantId: string, id: string, actor = 'system'): { people: number } {
+    const all = this.listProfiles(tenantId), hit = all.find(x => x.id === id); if (!hit) throw new HttpError(404, 'access profile not found');
+    this.store.setSetting(tenantId, 'access.profiles', JSON.stringify(all.filter(x => x.id !== id)));
+    let n = 0;
+    for (const p of this.store.listPeople(tenantId)) {
+      const had = p.profileId === id, inRoster = p.profileRoster?.some(r => r.profileId === id); if (!had && !inRoster) continue;
+      const own = p.ownGroupIds ?? p.accessGroupIds;
+      this.store.savePerson({ ...p, profileId: had ? undefined : p.profileId, ownGroupIds: own, accessGroupIds: had ? [...own] : p.accessGroupIds, profileRoster: p.profileRoster?.filter(r => r.profileId !== id) });
+      if (had) { n++; this.engine.personChanged(tenantId, p.id); }
+    }
+    this.store.audit(tenantId, actor, 'profile.delete', { id, name: hit.name, people: n });
+    return { people: n };
+  }
+  /** Work a profile's groups into everyone who has it, after the profile changed. */
+  private reapplyProfile(tenantId: string, profileId: string) {
+    const groups = this.profileGroupIds(tenantId, profileId);
+    for (const p of this.store.listPeople(tenantId)) if (p.profileId === profileId) { const own = p.ownGroupIds ?? p.accessGroupIds; this.store.savePerson({ ...p, ownGroupIds: own, accessGroupIds: [...new Set([...own, ...groups])] }); this.engine.personChanged(tenantId, p.id); }
+  }
+  /** Give a person a profile now (null: none). Their own groups stay. `quiet` is for the roster, which writes its own audit line. */
+  setPersonProfile(tenantId: string, id: string, profileId: string | null, actor = 'system', extra: Partial<Person> = {}): Person {
+    const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
+    if (p.status === 'deleted') throw new HttpError(409, 'this person is deleted: restore them first');
+    const prof = profileId ? this.listProfiles(tenantId).find(x => x.id === profileId) : undefined; if (profileId && !prof) throw new HttpError(400, 'unknown access profile');
+    const own = p.ownGroupIds ?? p.accessGroupIds, next: Person = { ...p, ...extra, profileId: prof?.id, ownGroupIds: own, accessGroupIds: [...new Set([...own, ...(prof?.groupIds ?? [])])] };
+    this.store.savePerson(next); this.store.audit(tenantId, actor, 'person.profile', { id, profile: prof?.name ?? null });
+    this.engine.personChanged(tenantId, id);
+    return next;
   }
 
   /** The last answer from each terminal, so a screen never waits on one that is not answering. */
@@ -292,6 +357,19 @@ export class AccessService {
     if (counts(p) && !counts(existing)) this.limits?.person(tenantId);
     if (existing?.status === 'deleted') throw new HttpError(409, 'this person is deleted: restore them before changing anything');
     if (!Array.isArray(p.accessGroupIds)) throw new HttpError(400, 'accessGroupIds must be a list');
+    // Access groups: those given by hand, plus those of the access profile. A caller may hand in either list; work out which one changed.
+    if (p.profileId && !this.listProfiles(tenantId).some(x => x.id === p.profileId)) throw new HttpError(400, 'unknown access profile');
+    if (p.profileId || existing?.ownGroupIds || input.ownGroupIds) {
+      const same = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x));
+      const exOwn = existing ? existing.ownGroupIds ?? existing.accessGroupIds : [];
+      let own: string[];
+      if (!existing) own = input.ownGroupIds ?? input.accessGroupIds ?? [];
+      else if (input.ownGroupIds && !same(input.ownGroupIds, exOwn)) own = input.ownGroupIds;
+      else if (input.accessGroupIds && !same(input.accessGroupIds, existing.accessGroupIds)) { const fromProfile = this.profileGroupIds(tenantId, existing.profileId).filter(g => !exOwn.includes(g)); own = input.accessGroupIds.filter(g => !fromProfile.includes(g)); }
+      else own = exOwn;
+      if (!Array.isArray(own)) throw new HttpError(400, 'ownGroupIds must be a list');
+      p.ownGroupIds = [...new Set(own)]; p.accessGroupIds = [...new Set([...own, ...this.profileGroupIds(tenantId, p.profileId)])];
+    }
     if (p.shiftId && !this.store.listShifts(tenantId).some(s => s.id === p.shiftId)) throw new HttpError(400, 'unknown shift');
     const known = new Set(this.store.listGroups(tenantId).map(g => g.id));
     const bad = p.accessGroupIds.find(g => !known.has(g));
