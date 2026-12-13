@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { AccessEvent, AccessGroup, AccessProfile, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
+import type { Place, PlaceType, AccessEvent, AccessGroup, AccessProfile, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
 import { isTimeZone, zoneOffsetMinutes } from './time.ts';
 import { applyNewPersonSettings, getPeopleSettings, missingRequired } from './people-settings.ts';
@@ -41,6 +41,7 @@ class EventingHost implements DriverHost {
 }
 
 /** Application service: the only thing the API (or a future UI/CLI) talks to. */
+const PLACE_RANK: Record<string, number> = { campus: 1, building: 2, floor: 3 };
 const BIOMETRIC = ['face', 'fingerprint', 'iris'];
 export class AccessService {
   store: Store;
@@ -195,6 +196,12 @@ export class AccessService {
     if (input.areaIds !== undefined && (!Array.isArray(input.areaIds) || !input.areaIds.every(a => typeof a === 'string' && a))) throw new HttpError(400, 'areaIds must be a list of names');
     if (input.scheduleId && !this.store.listSchedules(tenantId).some(x => x.id === input.scheduleId)) throw new HttpError(400, 'unknown schedule');
     const g: AccessGroup = { areaIds: [], ...input, id: input.id ?? randomUUID(), tenantId } as AccessGroup;
+    if (input.placeIds !== undefined) {                              // places picked at a higher level: the group opens every area under them
+      const known = new Set(this.places(tenantId).nodes.map(n => n.id));
+      if (!Array.isArray(input.placeIds) || !input.placeIds.every(x => typeof x === 'string' && known.has(x))) throw new HttpError(400, 'choose the places from the list');
+      g.placeIds = [...new Set(input.placeIds)]; if (!g.placeIds.length) { delete g.placeIds; delete g.ownAreaIds; }
+    }
+    if (g.placeIds?.length) { g.ownAreaIds = [...new Set(input.areaIds ?? g.ownAreaIds ?? [])]; g.areaIds = this.groupAreas(tenantId, g); }
     this.store.saveGroup(g);
     this.store.audit(tenantId, actor, 'group.save', { id: g.id, name: g.name, areaIds: g.areaIds, scheduleId: g.scheduleId });
     this.engine.configChanged(tenantId);
@@ -209,11 +216,66 @@ export class AccessService {
     this.engine.configChanged(tenantId);
   }
 
+  // ---- where things are: Corporate > campus > building > floor > area. Any level may be skipped.
+  places(tenantId: string): { nodes: Place[]; areas: Record<string, string> } {
+    try { const v = JSON.parse(this.store.getSetting(tenantId, 'places') ?? '{}'); return { nodes: Array.isArray(v.nodes) ? v.nodes : [], areas: v.areas && typeof v.areas === 'object' ? v.areas : {} }; } catch { return { nodes: [], areas: {} }; }
+  }
+  /** Every area name in use: on a terminal, in a group, or placed in the tree. */
+  areaNames(tenantId: string): string[] {
+    return [...new Set([...this.store.listDevices(tenantId).map(d => d.areaId), ...this.store.listGroups(tenantId).flatMap(g => g.ownAreaIds ?? g.areaIds), ...Object.keys(this.places(tenantId).areas)].filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b));
+  }
+  private savePlaces(tenantId: string, v: { nodes: Place[]; areas: Record<string, string> }) {
+    this.store.setSetting(tenantId, 'places', JSON.stringify(v));
+    // groups that pick places follow the tree
+    let changed = false;
+    for (const g of this.store.listGroups(tenantId)) { if (!g.placeIds?.length) continue; const live = g.placeIds.filter(id => v.nodes.some(n => n.id === id)), next = { ...g, placeIds: live }; next.areaIds = this.groupAreas(tenantId, next);
+      if (live.length !== g.placeIds.length || next.areaIds.length !== g.areaIds.length || next.areaIds.some(a => !g.areaIds.includes(a))) { this.store.saveGroup(next); changed = true; } }
+    if (changed) this.engine.configChanged(tenantId);
+  }
+  /** The areas under a place, at any depth. */
+  areasUnder(tenantId: string, placeId: string): string[] {
+    const { nodes, areas } = this.places(tenantId), inside = new Set([placeId]);
+    for (let grew = true; grew;) { grew = false; for (const n of nodes) if (n.parentId && inside.has(n.parentId) && !inside.has(n.id)) { inside.add(n.id); grew = true; } }
+    return Object.entries(areas).filter(([, p]) => inside.has(p)).map(([a]) => a).sort();
+  }
+  private groupAreas(tenantId: string, g: Pick<AccessGroup, 'placeIds' | 'ownAreaIds' | 'areaIds'>): string[] {
+    return [...new Set([...(g.ownAreaIds ?? g.areaIds ?? []), ...(g.placeIds ?? []).flatMap(p => this.areasUnder(tenantId, p))])];
+  }
+  /** Add, rename or move a place. A place sits under a place of a higher level (a floor under a building or a campus), or directly under Corporate. */
+  savePlace(tenantId: string, input: any, actor = 'system'): Place {
+    const v = this.places(tenantId), cur = input?.id ? v.nodes.find(n => n.id === input.id) : undefined; if (input?.id && !cur) throw new HttpError(404, 'place not found');
+    const type: PlaceType = cur?.type ?? input?.type; if (!(type in PLACE_RANK)) throw new HttpError(400, 'choose campus, building or floor');
+    const name = typeof input?.name === 'string' ? input.name.trim() : ''; if (!name || name.length > 80) throw new HttpError(400, 'give it a name (up to 80 characters)');
+    const parentId: string | undefined = input?.parentId ? String(input.parentId) : undefined, parent = parentId ? v.nodes.find(n => n.id === parentId) : undefined;
+    if (parentId && !parent) throw new HttpError(400, 'the place it belongs to was not found');
+    if (parent && PLACE_RANK[parent.type] >= PLACE_RANK[type]) throw new HttpError(400, `a ${type} cannot go under a ${parent.type}: it belongs under ${type === 'campus' ? 'Corporate' : type === 'building' ? 'a campus, or Corporate' : 'a building, a campus, or Corporate'}`);
+    if (v.nodes.some(n => n.id !== cur?.id && n.type === type && (n.parentId ?? '') === (parentId ?? '') && n.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `there is already a ${type} called "${name}" there`);
+    if (!cur && v.nodes.length >= 2000) throw new HttpError(400, 'at most 2000 places');
+    const node: Place = { id: cur?.id ?? randomUUID(), name, type, parentId };
+    this.savePlaces(tenantId, { nodes: [...v.nodes.filter(n => n.id !== node.id), node], areas: v.areas });
+    this.store.audit(tenantId, actor, cur ? 'place.update' : 'place.create', { id: node.id, type, name, under: parent?.name ?? 'Corporate' });
+    return node;
+  }
+  /** Remove a place. What was under it moves up to where it stood. */
+  deletePlace(tenantId: string, id: string, actor = 'system') {
+    const v = this.places(tenantId), hit = v.nodes.find(n => n.id === id); if (!hit) throw new HttpError(404, 'place not found');
+    const up = hit.parentId, areas = Object.fromEntries(Object.entries(v.areas).flatMap(([a, p]) => p !== id ? [[a, p]] : up ? [[a, up]] : []));
+    this.savePlaces(tenantId, { nodes: v.nodes.filter(n => n.id !== id).map(n => n.parentId === id ? { ...n, parentId: up } : n), areas });
+    this.store.audit(tenantId, actor, 'place.delete', { id, type: hit.type, name: hit.name });
+  }
+  /** Say where an area is: on a floor, in a building, on a campus, or (null) directly under Corporate. */
+  placeArea(tenantId: string, areaId: unknown, parentId: unknown, actor = 'system') {
+    const v = this.places(tenantId), area = typeof areaId === 'string' ? areaId.trim() : ''; if (!area || !this.areaNames(tenantId).includes(area)) throw new HttpError(404, 'area not found');
+    const areas = { ...v.areas }; if (parentId) { if (!v.nodes.some(n => n.id === parentId)) throw new HttpError(400, 'the place it belongs to was not found'); areas[area] = String(parentId); } else delete areas[area];
+    this.savePlaces(tenantId, { nodes: v.nodes, areas });
+    this.store.audit(tenantId, actor, 'place.area', { area, under: parentId ? v.nodes.find(n => n.id === parentId)!.name : 'Corporate' });
+  }
+
   /** A copy of a group under a new name, to change from there. */
   cloneGroup(tenantId: string, id: string, name: unknown, actor = 'system'): AccessGroup {
     const g = this.store.listGroups(tenantId).find(x => x.id === id); if (!g) throw new HttpError(404, 'access group not found');
     const nm = this.freshName(name, this.store.listGroups(tenantId).map(x => x.name), 'access group');
-    const made = this.saveGroup(tenantId, { name: nm, areaIds: [...g.areaIds], scheduleId: g.scheduleId }, actor);
+    const made = this.saveGroup(tenantId, { name: nm, areaIds: [...(g.ownAreaIds ?? g.areaIds)], placeIds: g.placeIds ? [...g.placeIds] : undefined, scheduleId: g.scheduleId }, actor);
     this.store.audit(tenantId, actor, 'group.clone', { from: g.name, to: nm }); return made;
   }
   private freshName(name: unknown, taken: string[], what: string): string {

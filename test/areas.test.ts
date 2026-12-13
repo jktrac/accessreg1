@@ -175,7 +175,7 @@ test('anti-passback reports and the status API', async t => {
   const call = async (tok: string, m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
   const boss = await login('boss'), oper = await login('oper');
   assert.equal((await call(oper, 'GET', `people/${ann.id}/apb`)).json[0].status, 'outside');
-  assert.equal((await call(oper, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'inside' })).status, 403, 'only an admin changes the status');
+  assert.equal((await call(oper, 'POST', `people/${ann.id}/apb`, { areaId: 'nowhere', status: 'inside' })).status !== 403, true, 'any user may correct the status (JK, Dec 2026)');
   assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'inside' })).json.status, 'inside');
   assert.equal((await call(boss, 'GET', `people/${ann.id}/apb`)).json[0].reader, '(set by admin)');
   assert.equal((await call(boss, 'POST', `people/${ann.id}/apb`, { areaId: 'yard', status: 'gone' })).status, 400); assert.equal((await call(boss, 'GET', 'people/nobody/apb')).status, 404);
@@ -185,7 +185,7 @@ test('anti-passback reports and the status API', async t => {
   assert.equal((await call(oper, 'POST', 'people', { firstName: 'X', lastName: 'Y', apbExempt: true })).status, 403);
   assert.equal((await call(boss, 'PATCH', `people/${ann.id}`, { apbExempt: true })).json.apbExempt, true); assert.equal((await call(boss, 'PATCH', `people/${ann.id}`, { apbExempt: 'yes' })).status, 400);
   assert.equal((await call(oper, 'PATCH', `people/${ann.id}`, { apbExempt: false })).status, 403, 'nor may an operator put her back under the rule');
-  assert.deepEqual([(await call(boss, 'GET', 'me')).json.can, (await call(oper, 'GET', 'me')).json.can], [{ apbExempt: true, apbStatus: true }, { apbExempt: false, apbStatus: false }]);
+  assert.deepEqual([(await call(boss, 'GET', 'me')).json.can, (await call(oper, 'GET', 'me')).json.can], [{ apbExempt: true, apbStatus: true }, { apbExempt: false, apbStatus: true }]);
   assert.equal((await call(boss, 'PATCH', 'devices/in2', { excludeFromApb: true })).json.excludeFromApb, true);
   assert.equal((await call(boss, 'GET', 'devices')).json.find((d: any) => d.id === 'in2').excludeFromApb, true);
   const rep = await call(oper, 'GET', `reports/apb?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}`); assert.equal(rep.json.rows.length, 3);
@@ -220,7 +220,7 @@ test('anti-passback: status set in bulk, with a count first, for whoever holds t
   const login = async (u: string) => ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: T, username: u, password: PW }) })).json()) as any).token as string;
   const call = async (tok: string, m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
   const boss = await login('boss'), oper = await login('oper'), s = await login('sup');
-  assert.equal((await call(oper, 'POST', 'apb/bulk', { areaId: 'yard', status: 'outside' })).status, 403);
+  assert.equal((await call(oper, 'POST', 'apb/bulk', { areaId: 'nowhere', status: 'outside' })).status !== 403, true, 'any user may reset in bulk too');
   assert.deepEqual((await call(s, 'GET', 'apb/areas')).json.map((x: any) => x.areaId), ['yard']);
   // the supervisor may only view People, yet holds the status right: single and bulk changes both work, the "left out" tick does not
   assert.deepEqual((await call(s, 'POST', 'apb/bulk', { areaId: 'yard', status: 'inside', department: 'stores', dryRun: true })).json, { count: 2, changed: false });

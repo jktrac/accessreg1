@@ -16,7 +16,7 @@ export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
-  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string;
+  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string; /** The person on file that this user is, so the system knows when someone is changing their own record. */ selfId?: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
 export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
@@ -131,6 +131,24 @@ export class AuthService {
   }
 
   private emailOf(v: unknown): string | undefined { if (v === undefined || v === null || v === '') return undefined; const s = String(v).trim(); if (!EMAIL.test(s) || s.length > 200) throw new HttpError(400, `"${s.slice(0, 60)}" is not an email address`); return s; }
+  /** Which person on file this user is. `ref` is that person's employee number, user number or email address; empty takes the link away. */
+  setSelf(p: Principal, username: string, ref: unknown) {
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
+    if (username !== p.username) this.guard(p, rec, 'change');
+    const r = typeof ref === 'string' ? ref.trim().toLowerCase() : '';
+    if (!r) rec.selfId = undefined;
+    else { const hits = this.store.listPeople(p.tenant).filter(x => x.kind !== 'visitor' && x.status !== 'deleted' && [x.employeeNo, x.userNo, x.email, x.id].some(v => v && v.toLowerCase() === r));
+      if (!hits.length) throw new HttpError(404, 'nobody on file has that employee number, user number or email address'); if (hits.length > 1) throw new HttpError(409, 'more than one person matches: use the employee number');
+      rec.selfId = hits[0].id; }
+    this.store.putAdmin(p.tenant, username, rec); this.store.audit(p.tenant, p.username, 'admin.self', { username, personId: rec.selfId ?? null });
+  }
+  /** The person on file a user is: the one linked to the account, a host account's person, or the one person with the account's email address. */
+  selfOf(tenant: string, username: string): string | undefined {
+    const rec = this.store.getAdmin(tenant, username) as AdminRecord | undefined; if (!rec) return undefined;
+    if (rec.selfId || rec.personId) return rec.selfId ?? rec.personId;
+    if (!rec.email) return undefined; const e = rec.email.toLowerCase(), hits = this.store.listPeople(tenant).filter(x => x.email?.toLowerCase() === e && x.status !== 'deleted');
+    return hits.length === 1 ? hits[0].id : undefined;
+  }
   /** The address automatic notices for this user go to. Empty takes it away. */
   setEmail(p: Principal, username: string, email: unknown) {
     const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
@@ -216,7 +234,7 @@ export class AuthService {
       // `type` is what to select for this account in a list of user types; `typeLabel` is what to call it
       const type = a.roleId ?? (isOwner ? 'owner' : plat ? 'platform-owner' : a.type ?? a.role);
       return { username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, type, typeLabel: a.roleId ? names.get(a.roleId) ?? 'removed user type' : fixedType(type)?.label ?? type,
-        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
+        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, selfId: a.selfId, selfName: person(a.selfId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
     });
   }
   /** The user types an account here can be given, for the person asking. */

@@ -123,7 +123,8 @@ test('records and block list over the API: the setting, Delete that keeps, Resto
   svc.ingestEvent(T, { deviceId: 'gate', deviceEventId: 'x1', time: new Date().toISOString(), type: 'access_denied', userId: d.id });
   const al = (await call(boss, 'GET', 'alarms')).json; assert.deepEqual([al.counts, al.alarms[0].what, al.alarms[0].personName], [{ open: 1, new: 1 }, 'Block-listed person at a terminal', 'Dan Test']);
   assert.deepEqual(Object.keys((await call(boss, 'GET', 'lifecycle/settings')).json.notices).includes('blocklist_use'), true);
-  assert.deepEqual([(await call(oper, 'POST', `people/${d.id}/unblock`)).json.status, status(d.id)], ['suspended', 'suspended']);
+  assert.equal((await call(oper, 'POST', `people/${d.id}/unblock`)).status, 403, 'anyone who edits people can block; only an admin takes someone off the list');
+  assert.deepEqual([(await call(boss, 'POST', `people/${d.id}/unblock`)).json.status, status(d.id)], ['suspended', 'suspended']);
   // Global Flexible with only the block list: its notice is offered, the suspension rules and their notices are not
   lic.set(T, { level: 'flexible', features: ['blocklist'] });
   const fx = (await call(boss, 'GET', 'lifecycle/settings')).json; assert.deepEqual([Object.keys(fx.notices), fx.rules], [['blocklist_use'], false]);

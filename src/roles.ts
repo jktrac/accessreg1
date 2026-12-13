@@ -61,7 +61,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'events': return { areas: ['events'], need };
     case 'sync': return { areas: ['sync'], need };
     case 'groups': return { areas: ['access'], need, lookup: get && !b };
-    case 'schedules': case 'holidays': case 'areas': case 'profiles': return { areas: ['access'], need };
+    case 'schedules': case 'holidays': case 'areas': case 'profiles': case 'places': return { areas: ['access'], need };
     case 'reports': return { areas: b?.startsWith('tna.') ? ['reports', 'tna'] : ['reports'], need };
     case 'visits': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };  // a new visit is an add; check-in, check-out and cancel are edits
     case 'blacklist': case 'notifications': case 'permits': return { areas: ['visitors'], need };

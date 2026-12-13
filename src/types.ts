@@ -114,7 +114,18 @@ export interface Credential {
 
 export interface TimeWindow { days: number[]; start: string; end: string } // days 0=Sun, "HH:MM"
 export interface Schedule { id: string; tenantId: string; name: string; windows: TimeWindow[]; holidays?: string[] }
-export interface AccessGroup { id: string; tenantId: string; name: string; scheduleId?: string; areaIds: string[] }
+export interface AccessGroup {
+  id: string; tenantId: string; name: string; scheduleId?: string;
+  /** Every area this group opens: those picked by hand plus every area under the places picked. Terminals and reports go by this. */
+  areaIds: string[];
+  /** Places picked at a higher level (campus, building, floor): the group opens every area under them, including areas added there later. */
+  placeIds?: string[];
+  /** The areas picked by hand. Absent on a group with no places: then `areaIds` is exactly that. */
+  ownAreaIds?: string[];
+}
+/** Where things are: Corporate (the client) > campus > building > floor > area > terminal. Any level may be skipped. */
+export type PlaceType = 'campus' | 'building' | 'floor';
+export interface Place { id: string; name: string; type: PlaceType; /** The place it belongs to; none: directly under Corporate. */ parentId?: string }
 /** A named set of access groups. A person with the profile has every group in it. */
 export interface AccessProfile { id: string; name: string; groupIds: string[] }
 

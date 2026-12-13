@@ -444,7 +444,7 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 | WhatsApp notices to hosts | | | yes |
 | Social media and messaging contacts per person | | | yes |
 | Occupancy limits per area | | | yes |
-| Anti-passback reports | | | yes |
+| Anti-passback reports | | yes | yes |
 | E-map and alarm panel | | | yes |
 | Automatic suspension, planned suspension (leave) and their notices | | | yes |
 | Deleted people stay on record, with biometric data kept for a set time | | | yes |
@@ -512,6 +512,25 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - **Audit**: filter by from/to time, who, what (one action, or a whole group such as all "person" actions) and any text in the entry. Paged the same way. "Download CSV" gives every matching entry (up to 50,000), and the download is itself recorded as `audit.export`.
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
+
+## Locations: Corporate, campus, building, floor, area
+
+On the **Access** screen, the Locations card holds where things are. Corporate is the client itself (one per client) and is the top of the tree. Under it come campuses, buildings and floors, and under those the areas that terminals are in. **Any level can be skipped**: a building can sit straight under Corporate, a floor straight under a campus, an area straight under a building or under Corporate. A place can only go under a place of a higher level.
+
+- Add a campus, building or floor with its name and what it belongs under. Rename and Remove are on each row; removing a place moves what was under it up one level and deletes no terminal or area.
+- Each area has a pick-list saying where it is. A terminal's area is still set under Devices.
+- **An access group can pick whole campuses, buildings or floors**, as well as single areas. It then opens every area under them, and follows the tree: an area added to the building later is opened without touching the group, and one moved out is closed. The group list shows what was picked and the areas that opens.
+
+## Users and their own access
+
+On the **Users** screen:
+
+- **Users cannot change their own access rights** (a tick, for the account owner or a system admin to set). With it on, a user cannot change their own access groups, access profile, roster or end date. The account owner and system admins still can, and a colleague with the right can do it for them. Everything else on their own record stays editable.
+- **Own record**: which person on file a user is. Set it with Link (employee number, user number or email address). Without a link, the system goes by an email address on the account that matches exactly one person on file; a host account is its host.
+- Anyone who may edit people can put someone on the block list; only admins can take them off.
+- Any user who can see a person may correct their anti-passback status, singly or in bulk.
+
+**Scheduled reports** can be sent to user accounts (ticked on the schedule, delivered to the email address on each account) as well as to typed addresses.
 
 ## Access groups, access profiles, the access chart and the profile roster
 

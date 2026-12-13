@@ -253,7 +253,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
 
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
-      const may = (right: string) => me.access ? !!me.extras?.includes(right) : me.role === 'admin';
+      const may = (right: string) => right === 'apbStatus' ? true : me.access ? !!me.extras?.includes(right) : me.role === 'admin';   // any user who can see a person may correct their anti-passback status
+      // An option: nobody changes their own access rights, except a top admin (the account owner or a system admin).
+      const topAdmin = me.role === 'admin' && !me.access;
+      const notOwnAccess = (personId: string) => { if (topAdmin || svc.store.getSetting(tenant, 'access.selfLock') !== 'on' || !opts.auth) return; if (opts.auth.selfOf(tenant, actor) === personId) throw new HttpError(403, 'You cannot change your own access rights. Ask a system admin to do it.'); };
+      if (a === 'settings' && b === 'self-access' && m === 'GET') return send(200, { locked: svc.store.getSetting(tenant, 'access.selfLock') === 'on' });
+      if (a === 'settings' && b === 'self-access' && m === 'POST') { if (!topAdmin) throw new HttpError(403, 'only the account owner or a system admin can change this'); svc.store.setSetting(tenant, 'access.selfLock', body.locked === true ? 'on' : 'off'); svc.store.audit(tenant, actor, 'access.self_lock', { locked: body.locked === true }); return send(200, { locked: body.locked === true }); }
       const mustMay = (right: string) => { if (!may(right)) throw new HttpError(403, `Your role${me.roleName ? ` (${me.roleName})` : ''} may not do this: ${EXTRAS[right].toLowerCase()}. An admin can give a role that right under Users.`); };
 
       /** Changing a terminal's settings or clock: a full admin, or System support, whose job is the equipment. Removing a terminal stays with admins. */
@@ -269,6 +274,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId, email: body.email }); return send(201, { ok: true }); }
         if (b && c === 'email' && m === 'POST') { opts.auth.setEmail(me, b, body.email); return send(200, { ok: true }); }
+        if (b && c === 'self' && m === 'POST') { opts.auth.setSelf(me, b, body.ref); return send(200, { ok: true }); }
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role, body.personId); return send(200, { ok: true }); }
         if (b && c === 'owner' && m === 'POST') { opts.auth.transferOwner(me, b); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
@@ -394,6 +400,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
         const fields = personFields(body);
+        if (fields.accessGroupIds) { const now = new Set(cur.accessGroupIds), own = new Set(cur.ownGroupIds ?? cur.accessGroupIds), next = fields.accessGroupIds as string[], same = (s: Set<string>) => s.size === next.length && next.every(g => s.has(g)); if (!same(now) && !same(own)) notOwnAccess(b); }
+        if (fields.expiresAt !== undefined && fields.expiresAt !== (cur.expiresAt ?? '') && fields.expiresAt !== cur.expiresAt) notOwnAccess(b);
         if (opts.lifecycle && fields.status === 'active' && cur.status !== 'active') { const on = opts.lifecycle.currentPeriod(tenant, cur); if (on) throw new HttpError(409, `${cur.firstName} ${cur.lastName} is on a planned suspension until ${on.to}. Remove that suspension to bring them back early.`); }
         if (fields.apbExempt !== undefined && !!fields.apbExempt !== !!cur.apbExempt) mustMay('apbExempt'); // only a change needs the right: saving the form as it was does not
         if (scope && fields.accessGroupIds) {
@@ -410,7 +418,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'settings' && b === 'deleted-people' && m === 'GET') return send(200, svc.deletedPolicy(tenant));
       if (a === 'settings' && b === 'deleted-people' && m === 'POST') { need('admin'); return send(200, svc.setDeletedPolicy(tenant, body, actor)); }
       if (a === 'people' && b && c === 'block' && m === 'POST') { const { idHash: _h, ...p } = svc.blockPerson(tenant, b, body.reason, actor); return send(200, p); }
-      if (a === 'people' && b && c === 'unblock' && m === 'POST') { const { idHash: _h, ...p } = svc.unblockPerson(tenant, b, actor); return send(200, p); }
+      if (a === 'people' && b && c === 'unblock' && m === 'POST') { need('admin'); const { idHash: _h, ...p } = svc.unblockPerson(tenant, b, actor); return send(200, p); }
       if (a === 'people' && b && c === 'restore' && m === 'POST') { const { idHash: _h, ...p } = svc.restorePerson(tenant, b, actor); return send(200, p); }
       if (a === 'people' && b && !c && m === 'DELETE') {
         if (scope) { const cur = svc.store.getPerson(tenant, b); if (cur && !cur.accessGroupIds.every(id => { const g = scope.group(id); return !g || scope.assignable(g); })) throw new HttpError(403, 'This person also has access outside your areas. Take away their access groups for your areas instead, or ask an admin to delete them.'); }
@@ -626,6 +634,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'schedules' && b && m === 'DELETE') { need('admin'); svc.deleteSchedule(tenant, b, actor); return send(200, { ok: true }); }
       if (a === 'groups' && !b && m === 'GET') return send(200, scope ? svc.store.listGroups(tenant).filter(g => scope.touches(g)).map(g => ({ ...g, assignable: scope.assignable(g) })) : svc.store.listGroups(tenant));
       if (a === 'groups' && !b && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, svc.saveGroup(tenant, safe, actor)); }
+      if (a === 'places') {
+        // where things are: Corporate (the client) > campus > building > floor > area. Reading: anyone with the Access screen. Changing: admins.
+        if (!b && m === 'GET') { const v = svc.places(tenant); return send(200, { nodes: v.nodes, areas: svc.areaNames(tenant).map(x => ({ areaId: x, parentId: v.areas[x] ?? null, terminals: svc.store.listDevices(tenant).filter(d => d.areaId === x).map(d => d.name) })), types: { campus: 'Campus', building: 'Building', floor: 'Floor' } }); }
+        need('admin');
+        if (!b && m === 'POST') return send(201, svc.savePlace(tenant, { name: body.name, type: body.type, parentId: body.parentId }, actor));
+        if (b === 'area' && m === 'POST') { svc.placeArea(tenant, body.areaId, body.parentId, actor); return send(200, { ok: true }); }
+        if (b && !c && m === 'POST') return send(200, svc.savePlace(tenant, { id: b, name: body.name, parentId: body.parentId }, actor));
+        if (b && !c && m === 'DELETE') { svc.deletePlace(tenant, b, actor); return send(200, { ok: true }); }
+      }
       if (a === 'groups' && b && c === 'clone' && m === 'POST') { need('admin'); return send(201, svc.cloneGroup(tenant, b, body.name, actor)); }
       if (a === 'groups' && b && !c && m === 'POST') { need('admin'); if (!svc.store.listGroups(tenant).some(g => g.id === b)) throw new HttpError(404, 'access group not found'); const { tenantId: _t, ...safe } = body; return send(200, svc.saveGroup(tenant, { ...safe, id: b }, actor)); }
       if (a === 'profiles') {
@@ -634,12 +651,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'chart' && m === 'GET' && opts.profiles) return send(200, opts.profiles.chart(tenant, url.searchParams.get('kind') ?? 'group', url.searchParams.get('id') ?? ''));
         if (b === 'roster' && m === 'GET' && opts.profiles) return send(200, opts.profiles.roster(tenant, scope ? p => scope.hasPerson(p.id) : undefined));
         need('admin');
-        if (b === 'roster' && m === 'POST' && opts.profiles) return send(200, opts.profiles.addRosterMany(tenant, body.personIds, body, actor));
+        if (b === 'roster' && m === 'POST' && opts.profiles) { if (Array.isArray(body.personIds)) for (const id of body.personIds) notOwnAccess(String(id)); return send(200, opts.profiles.addRosterMany(tenant, body.personIds, body, actor)); }
         if (!b && m === 'POST') return send(201, svc.saveProfile(tenant, { name: body.name, groupIds: body.groupIds }, actor));
         if (b && c === 'clone' && m === 'POST') return send(201, svc.cloneProfile(tenant, b, body.name, actor));
         if (b && !c && m === 'POST') return send(200, svc.saveProfile(tenant, { id: b, name: body.name, groupIds: body.groupIds }, actor));
         if (b && !c && m === 'DELETE') return send(200, { ok: true, ...svc.deleteProfile(tenant, b, actor) });
       }
+      if (a === 'people' && b && (c === 'profile' || c === 'roster') && m !== 'GET') notOwnAccess(b);
       if (a === 'people' && b && c === 'profile' && m === 'POST') { const { idHash: _h, ...p } = svc.setPersonProfile(tenant, b, body.profileId ? String(body.profileId) : null, actor); return send(200, p); }
       if (a === 'people' && b && c === 'roster' && !d && m === 'POST' && opts.profiles) { const { idHash: _h, ...p } = opts.profiles.addRoster(tenant, b, body, actor); return send(201, p); }
       if (a === 'people' && b && c === 'roster' && d && m === 'DELETE' && opts.profiles) { const { idHash: _h, ...p } = opts.profiles.removeRoster(tenant, b, d, actor); return send(200, p); }

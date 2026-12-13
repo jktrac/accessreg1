@@ -19,7 +19,7 @@ export const FEATURES: Record<string, string> = {
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen'], enterprise: Object.keys(FEATURES) };
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports'], enterprise: Object.keys(FEATURES) };
 /** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
 const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
 /** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,

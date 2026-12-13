@@ -75,7 +75,7 @@ test('user types: view, add, edit and delete are separate rights, enforced on ev
   assert.equal((await call(boss, 'POST', 'admins', { username: 'recep', password: PW, role: rid })).status, 201);
   assert.equal((await call(boss, 'POST', 'admins', { username: 'nobody', password: PW, role: 'made-up-id' })).status, 400);
   const rec = await login('recep'), me = (await call(rec, 'GET', 'me')).json;
-  assert.deepEqual([me.role, me.roleName, me.access.visitors, me.access.people, me.access.events, me.can], ['operator', 'Reception', 'vae', 'va', '', { apbExempt: false, apbStatus: false }]);
+  assert.deepEqual([me.role, me.roleName, me.access.visitors, me.access.people, me.access.events, me.can], ['operator', 'Reception', 'vae', 'va', '', { apbExempt: false, apbStatus: true }]);
   assert.equal((await call(rec, 'GET', 'visits')).status, 200);
   assert.equal((await call(rec, 'POST', 'blacklist', { idNumber: '1', reason: 'x' })).status, 403, 'admin-only parts of a screen stay admin-only');
   assert.equal((await call(rec, 'GET', `people/${ann.id}/credentials`)).status !== 403, true);

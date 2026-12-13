@@ -4,6 +4,12 @@ import type { Store } from './store.ts';
 import { getNaming, fileBase } from './filenames.ts';
 import { HttpError } from './service.ts';
 import { EMAIL } from './mail.ts';
+
+/** Each user account with the address its notices and reports go to: the account's own, or that of the person on file it is linked to. */
+export function accountEmails(store: Store, tenant: string): { username: string; email?: string }[] {
+  return (store.listAdmins(tenant) as any[]).map(a => { const own = typeof a.email === 'string' && EMAIL.test(a.email) ? a.email : undefined, p = a.selfId || a.personId ? store.getPerson(tenant, a.selfId ?? a.personId) : undefined;
+    return { username: a.username, email: own ?? (p?.email && EMAIL.test(p.email) ? p.email : undefined) }; });
+}
 import { REPORT_DEFS, runReport, reportPdf, reportXlsx, reportCsvLocal, reportSubtitle, siteOffset, type ReportContext, type ReportParams } from './reports.ts';
 
 const DAY = 86_400_000, MAX_ATTACH = 10 * 1024 * 1024;
@@ -14,7 +20,7 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 export interface ReportSchedule {
   id: string; name: string; report: string; params: ReportParams; period?: string;
   frequency: 'daily' | 'weekly' | 'monthly'; time: string; weekday?: number; monthDay?: number;
-  format: 'pdf' | 'csv' | 'xlsx' | 'both'; recipients: string[]; skipEmpty: boolean; enabled: boolean;
+  format: 'pdf' | 'csv' | 'xlsx' | 'both'; recipients: string[]; /** User accounts that receive it, at the address on each account. */ users?: string[]; skipEmpty: boolean; enabled: boolean;
   nextRunAt?: string; lastRunAt?: string; lastResult?: string;
 }
 
@@ -73,12 +79,14 @@ export class ReportScheduler {
     if (frequency === 'monthly' && !(Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 28)) throw new HttpError(400, 'the day of the month must be 1 to 28');
     const format = input.format ?? 'pdf'; if (!['pdf', 'csv', 'xlsx', 'both'].includes(format)) throw new HttpError(400, 'choose PDF, Excel, CSV, or PDF and CSV');
     const recipients = [...new Set((Array.isArray(input.recipients) ? input.recipients : String(input.recipients ?? '').split(/[,;\s]+/)).map((x: any) => String(x).trim().toLowerCase()).filter(Boolean))] as string[];
-    if (!recipients.length) throw new HttpError(400, 'add at least one email address');
+    const names = new Set((this.store.listAdmins(tenant) as any[]).map(a => a.username)), users = [...new Set(Array.isArray(input.users) ? input.users.map((u: unknown) => String(u)) : [])] as string[];
+    const gone = users.find(u => !names.has(u)); if (gone) throw new HttpError(400, `there is no user "${gone}"`);
+    if (!recipients.length && !users.length) throw new HttpError(400, 'add at least one email address, or tick at least one user');
     if (recipients.length > 20) throw new HttpError(400, 'at most 20 addresses');
     const bad = recipients.find(r => !EMAIL.test(r)); if (bad) throw new HttpError(400, `"${bad}" is not an email address`);
     if (!old && all.length >= 20) throw new HttpError(400, 'at most 20 scheduled reports');
     const s: ReportSchedule = { id: old?.id ?? randomUUID(), name, report: input.report, params, period, frequency, time, weekday: frequency === 'weekly' ? weekday : undefined, monthDay: frequency === 'monthly' ? monthDay : undefined,
-      format, recipients, skipEmpty: !!input.skipEmpty, enabled: input.enabled !== false, lastRunAt: old?.lastRunAt, lastResult: old?.lastResult };
+      format, recipients, users: users.length ? users : undefined, skipEmpty: !!input.skipEmpty, enabled: input.enabled !== false, lastRunAt: old?.lastRunAt, lastResult: old?.lastResult };
     s.nextRunAt = new Date(nextRun(s, now, siteOffset(this.store, tenant))).toISOString();
     this.put(tenant, [...all.filter(x => x.id !== s.id), s].sort((a, b) => a.name.localeCompare(b.name)));
     this.store.audit(tenant, actor, old ? 'report.schedule.update' : 'report.schedule.create', { name, report: s.report, recipients: recipients.length });
@@ -111,8 +119,10 @@ export class ReportScheduler {
     }
     const text = [`${r.label}: ${s.name}`, ...reportSubtitle(r, off), `${r.rows.length} row(s).` + (r.truncated ? ' The report was cut off at its row limit.' : ''), '',
       r.rows.length ? 'The report is attached.' : 'There is nothing to report for this period. The attached report is empty.', note.trim(), '', 'This email was sent automatically by Access Register.'].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
-    this.store.queueEmail(tenant, { to: s.recipients, subject: `${s.name} (${stamp})`, text, rule: 'Report: ' + s.name, at: new Date(now).toISOString(), files: files.map(f => f.filename), attachments: files }, now);
-    return `Queued for ${s.recipients.length} recipient(s): ${r.rows.length} row(s).`;
+    const to = [...new Set([...s.recipients, ...accountEmails(this.store, tenant).filter(u => u.email && s.users?.includes(u.username)).map(u => u.email!.toLowerCase())])];
+    if (!to.length) return 'Not sent: none of the users chosen has an email address. Add one under Users.';
+    this.store.queueEmail(tenant, { to, subject: `${s.name} (${stamp})`, text, rule: 'Report: ' + s.name, at: new Date(now).toISOString(), files: files.map(f => f.filename), attachments: files }, now);
+    return `Queued for ${to.length} recipient(s): ${r.rows.length} row(s).`;
   }
   private finish(tenant: string, id: string, now: number, result: string, advance: boolean) {
     const all = this.list(tenant), s = all.find(x => x.id === id); if (!s) return;

@@ -14,6 +14,7 @@ import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import { EMAIL } from './mail.ts';
 import { siteOffset } from './reports.ts';
+import { accountEmails } from './schedules.ts';
 
 export const NOTICES: Record<string, string> = {
   suspended_use: 'A suspended person, or a suspended card, is used at a terminal',
@@ -63,8 +64,7 @@ export class LifecycleService {
   }
   /** The user accounts with the address a notice would go to: the account's own, or that of the person on file it belongs to. */
   users(tenant: string): { username: string; email?: string }[] {
-    return (this.store.listAdmins(tenant) as any[]).map(a => { const own = typeof a.email === 'string' && EMAIL.test(a.email) ? a.email : undefined, p = a.personId ? this.store.getPerson(tenant, a.personId) : undefined;
-      return { username: a.username, email: own ?? (p?.email && EMAIL.test(p.email) ? p.email : undefined) }; });
+    return accountEmails(this.store, tenant);
   }
   private recipients(tenant: string, notice: string): string[] { const want = new Set(this.settings(tenant).notices[notice] ?? []); return [...new Set(this.users(tenant).filter(u => want.has(u.username) && u.email).map(u => u.email!))]; }
   private mail(tenant: string, notice: string, subject: string, text: string, now: number) {
