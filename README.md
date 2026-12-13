@@ -3,7 +3,7 @@ Vendor-neutral access control core. Run tests: `npm test` (Node 22.18+, no depen
 - src/types.ts        domain model (tenant-scoped), normalised events, driver capabilities
 - src/drivers/        DeviceDriver contract, registry, host (local now; remote site-agent later), simulator
 - src/sync/engine.ts  per-device outbox, capability-aware push, backoff retries
-- src/store.ts        SQLite store (maps to PostgreSQL for SaaS)
+- src/store.ts        the store: SQLite by default, PostgreSQL when ACCESSCTL_DATABASE_URL is set (src/pg.ts, src/pg-wire.ts)
 Planned drivers: VIRDI/UBio, uFace (Union Community), Hikvision (ISAPI).
 
 ## Run
@@ -531,6 +531,34 @@ Options: `--level basic|standard|enterprise|flexible`, `--features a,b,c` (Globa
 - Only the account owner or a system admin can enter a key. Every key entered is written to the audit log.
 
 Limits to be honest about: the check runs inside software the customer controls. A customer with the source code and the will can remove the check; a signed key stops casual changes and copied or edited keys, not a determined programmer. A key without `--install` works on any installation. If the private key is lost, new keys cannot be issued without sending every installation a new public key; if it leaks, anyone can issue keys.
+
+## PostgreSQL
+
+By default the data is in one SQLite file, which suits a single site well. For a hosted service, or where the customer's IT department wants the data in a database server they already run and back up, Access Register can keep its data in **PostgreSQL** instead. It has been tested on PostgreSQL 16 only; other recent versions should behave the same but have not been tried.
+
+```
+ACCESSCTL_DATABASE_URL=postgres://user:password@host:5432/database
+```
+
+- Nothing extra is installed: the PostgreSQL client is part of Access Register. The tables are created at the first start. The database user needs rights to create tables in the database (or in the schema named below).
+- **Encryption of the connection**: for any host other than the same machine, the connection must be encrypted or the app does not start (`sslmode=require` is the default). `?sslmode=verify-full&sslrootcert=/path/ca.pem` also checks the server's certificate and name, which is what to use over the internet (for Amazon RDS, download Amazon's certificate bundle and name it there). `?sslmode=disable` switches encryption off, for a private network you trust. The start-up log says whether the connection is encrypted.
+- **Sign-in to the database**: SCRAM-SHA-256 (PostgreSQL's default), MD5 or a plain password. A password with characters such as `@ / : #` must be percent-encoded in the address, or leave it out of the address and set `ACCESSCTL_DATABASE_PASSWORD`.
+- `?schema=name` keeps all tables in a schema of that name instead of `public`.
+- `ACCESSCTL_SECRET_KEY` works exactly as with SQLite: card numbers, PINs, photos, ID numbers and terminal passwords are encrypted by the app before they reach the database.
+- **Backups**: the built-in daily backup is for the SQLite file only. With PostgreSQL, back the database up with `pg_dump` or the hosting service's snapshots; the Settings screen says so.
+- **One running copy of the app per database.** The app keeps some data in memory and assumes it is the only writer. Do not point two running copies at the same database (or schema).
+
+**Moving an existing installation from SQLite to PostgreSQL.** Stop the app, then:
+
+```
+node scripts/sqlite-to-postgres.ts /path/accessctl.db "postgres://user:password@host:5432/database"
+```
+
+Everything is copied as it is, in one transaction, and the row counts are compared at the end. The SQLite file is only read. Then start the app with `ACCESSCTL_DATABASE_URL` and the **same** `ACCESSCTL_SECRET_KEY` as before; with another key the app refuses to start. Keep the SQLite file until you have checked the result.
+
+How it is built, and its limits: the app's statements are written once, for SQLite, and rewritten for PostgreSQL as they are used (`src/pg.ts`). The connection runs on its own thread and the app waits for each answer, so there is one connection and one statement at a time; a slow statement holds up everything else for its duration. That is the same behaviour as with SQLite and is fine for the sizes tested, but it has not been load-tested with tens of thousands of people or millions of events. If the database server restarts, the app connects again at the next statement; a change that was in progress at that moment fails and is not saved.
+
+For developers: `ACCESSCTL_TEST_PG=postgres://... npm test` runs the whole test suite against PostgreSQL (every test store gets a schema of its own, named `t_...`; drop them afterwards). CI does this on every push.
 
 ## Backups
 

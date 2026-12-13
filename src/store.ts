@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { PgDb, isPgUrl } from './pg.ts';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import type { AccessEvent, AccessGroup, Credential, Device, Person, Schedule } from './types.ts';
 
@@ -17,6 +18,7 @@ const PERSON_SEALED = ['idNumber', 'passportNumber', 'dateOfBirth', 'address'] a
 /** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
 export class Store {
   db: DatabaseSync;
+  /** Set when the data is in PostgreSQL instead of an SQLite file. */ readonly pg?: PgDb;
   private key?: Buffer;
   /**
    * With a secret, the sensitive values are encrypted before they reach the disk (AES-256-GCM): card numbers, PINs, face photos
@@ -25,6 +27,10 @@ export class Store {
    */
   constructor(path = ':memory:', secret?: string) {
     if (secret) this.key = scryptSync(secret, 'accessctl-at-rest-v1', 32);
+    // Tests can be run against PostgreSQL: every in-memory store then gets a schema of its own in that database.
+    const testPg = path === ':memory:' ? process.env.ACCESSCTL_TEST_PG : undefined;
+    if (testPg) path = `${testPg}${testPg.includes('?') ? '&' : '?'}schema=t_${randomBytes(8).toString('hex')}`;
+    if (isPgUrl(path)) { this.pg = new PgDb(path); this.db = this.pg as unknown as DatabaseSync; } else
     this.db = new DatabaseSync(path);
     this.db.exec(`
       create table if not exists person(id text, tenant text, json text, primary key(tenant,id));
@@ -63,7 +69,7 @@ export class Store {
     const mark = this.getSetting('', 'keycheck');
     if (mark) this.open(mark); else if (this.key) this.setSetting('', 'keycheck', this.seal('ok') as string);
     // databases created before the seq column existed
-    if (!(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
+    if (!this.pg && !(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
   }
 
   private seal<T>(v: T): T | string {
@@ -90,9 +96,10 @@ export class Store {
     if (!this.key) return 0;
     let n = 0;
     const each = (table: string, hit: (j: any) => boolean, fix: (j: any) => unknown) => {
-      for (const r of this.db.prepare(`select rowid as id, json from ${table}`).all() as any[]) {
+      const rid = this.pg ? 'ctid' : 'rowid';                           // each database's own name for "this very row"
+      for (const r of this.db.prepare(`select ${rid} as id, json from ${table}`).all() as any[]) {
         const j = JSON.parse(r.json); if (!hit(j)) continue;
-        this.db.prepare(`update ${table} set json=? where rowid=?`).run(JSON.stringify(fix(j)), r.id); n++;
+        this.db.prepare(`update ${table} set json=? where ${rid}=?`).run(JSON.stringify(fix(j)), r.id); n++;
       }
     };
     const plain = (v: unknown) => typeof v === 'string' && v !== '' && !v.startsWith(SEALED);
@@ -343,7 +350,7 @@ export class Store {
   /** Queue a change for a device. One pending row per (device, person): latest op wins. */
   enqueue(tenant: string, device: string, op: OutboxOp, person: string) {
     this.db.prepare(`insert into outbox(tenant,device,op,person) values(?,?,?,?)
-      on conflict(tenant,device,person) do update set op=excluded.op, attempts=0, next_at=0, last_error=null, seq=seq+1`)
+      on conflict(tenant,device,person) do update set op=excluded.op, attempts=0, next_at=0, last_error=null, seq=outbox.seq+1`)
       .run(tenant, device, op, person);
   }
   due(now: number): OutboxRow[] {

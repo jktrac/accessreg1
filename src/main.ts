@@ -16,6 +16,7 @@ import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
+import { isPgUrl } from './pg.ts';
 import { LicenceService } from './licence.ts';
 import { AiService } from './ai.ts';
 import { WhatsAppService } from './whatsapp.ts';
@@ -31,7 +32,8 @@ import { dirname, join } from 'node:path';
 // Configuration comes from the environment. No default token outside demo mode.
 const demo = process.env.ACCESSCTL_DEMO === '1';
 const port = Number(process.env.PORT ?? 8080);
-const dbPath = process.env.ACCESSCTL_DB ?? ':memory:';
+// Where the data is kept: an SQLite file (ACCESSCTL_DB=/path/file.db), or PostgreSQL (ACCESSCTL_DATABASE_URL=postgres://user:password@host:5432/database).
+const dbPath = process.env.ACCESSCTL_DATABASE_URL ?? process.env.ACCESSCTL_DB ?? ':memory:', onPg = isPgUrl(dbPath);
 const tokens: Record<string, string> = {};
 for (const pair of (process.env.ACCESSCTL_TOKENS ?? '').split(',').filter(Boolean)) {
   const [tok, tenant] = pair.split(':'); if (tok && tenant) tokens[tok] = tenant;
@@ -52,6 +54,7 @@ if (!secret) {
 let store: Store;
 try { store = new Store(dbPath, process.env.ACCESSCTL_SECRET_KEY || undefined); } // demo mode without a key stores plainly
 catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
+if (store.pg) { const c = store.pg.config, i = store.pg.info(); console.log(`database: PostgreSQL ${i.version} at ${c.host}:${c.port}/${c.database}${c.schema ? ' (schema ' + c.schema + ')' : ''}, connection ${i.encrypted ? 'encrypted' : 'NOT encrypted'}${i.encrypted && c.ssl !== 'verify-full' ? ' (the server\'s certificate is not checked: use sslmode=verify-full for that)' : ''}`); }
 try { const n = store.encryptExisting(); if (n) console.log(`Encrypted ${n} stored value(s) that were saved before encryption was on.`); }
 catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
 const hub = new AgentHub(store);
@@ -98,7 +101,9 @@ if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedule
 lifecycle.mailReady = t => !!alerts.mailSettings(t); if (licence.enabled) lifecycle.licensed = (t, mod) => licence.has(t, mod); telegram.licensed = t => licence.isPlatform(t) || licence.has(t, 'telegram');
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
-const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
+// With PostgreSQL the built-in backup does not apply: back the database up with PostgreSQL's own tools (pg_dump, or the host's snapshots).
+const backup = new BackupJob(onPg ? ':memory:' : dbPath, onPg ? '' : process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, !onPg && process.env.ACCESSCTL_BACKUP !== 'off');
+if (onPg) console.log('backups: the built-in daily backup is for SQLite only. Back this database up with pg_dump or your host\'s snapshots.');
 
 const ai = new AiService(store, licence);
 // Assistants that sign in rather than hold a key. ACCESSCTL_OAUTH=off removes it; ACCESSCTL_PUBLIC_URL is the address the world reaches this server at.

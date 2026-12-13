@@ -16,3 +16,26 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # The same tests again with PostgreSQL as the database.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: artest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+        env:
+          ACCESSCTL_TEST_PG: postgres://postgres:ci-only-password@localhost:5432/artest

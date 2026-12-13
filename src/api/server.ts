@@ -384,7 +384,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (m === 'GET') return send(200, out(getBranding(svc.store, tenant)));
         if (m === 'POST') { need('admin'); return send(200, out(setBranding(svc.store, tenant, { name: body.name, logo: body.logo }, actor))); }
       }
-      if (a === 'backup' && !b && m === 'GET') { need('admin'); return send(200, opts.backup?.status() ?? { enabled: false }); } // when the last backup was made; never where it is or what is in it
+      if (a === 'backup' && !b && m === 'GET') { need('admin'); return send(200, { ...(opts.backup?.status() ?? { enabled: false }), postgres: !!svc.store.pg || undefined }); } // when the last backup was made; never where it is or what is in it
       if (a === 'roles') {
         need('admin'); const rs = new RoleService(svc.store);
         if (!b && m === 'GET') { const dv = svc.store.listDevices(tenant), uniq = (k: 'siteId' | 'areaId') => [...new Set(dv.map(x => x[k]).filter(Boolean))].sort(); return send(200, { roles: rs.list(tenant), areas: AREAS, rightsFor: RIGHTS_FOR, rightWords: RIGHT_WORDS, extras: EXTRAS, scopeSites: uniq('siteId'), scopeAreas: uniq('areaId') }); }

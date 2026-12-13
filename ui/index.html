@@ -1409,11 +1409,12 @@ const views = {
         w.log.length ? [h('h3', { style: 'margin-top:14px;font-size:14px' }, 'Recent messages'), table(['Queued', 'To', 'Message', 'Result'], w.log.map(x => [fmt(x.queuedAt), x.to, h('span', { style: 'white-space:normal' }, x.text), x.sentAt ? h('span', { class: 'ok' }, 'sent') : x.givenUp ? h('span', { class: 'bad', style: 'white-space:normal' }, 'not sent: ' + x.error) : h('span', { class: 'mute', style: 'white-space:normal' }, x.error ? 'will retry: ' + x.error : 'waiting')]))] : ''));
     } }
     if (admin) { const bk = await api('GET', 'backup').catch(() => null); if (bk) cards.push(h('div', { class: 'card', id: 'bk-status' }, h('h3', {}, 'Database backup'),
-      !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
+      bk.postgres ? h('p', { id: 'bk-pg' }, 'This system keeps its data in PostgreSQL. The built-in daily backup does not apply: the database must be backed up with PostgreSQL\'s own tools (pg_dump, or the snapshots of the hosting service). Ask whoever runs the server to confirm that this is in place.')
+      : !bk.enabled ? h('p', { class: 'mute' }, 'Automatic backups are switched off on this server, or it is running without a database file (demo).')
       : bk.error ? h('p', { class: 'bad' }, 'The last backup failed: ' + bk.error)
       : bk.lastAt ? h('p', { class: (Date.now() - Date.parse(bk.lastAt) > 36 * 3600e3) ? 'bad' : '' }, `Last backup: ${fmt(bk.lastAt)} (${Math.max(1, Math.round(bk.lastBytes / 1024))} KB). ${bk.kept} kept.`)
       : h('p', { class: 'mute' }, 'No backup yet. The first one is made about half a minute after the app starts.'),
-      h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
+      bk.postgres ? '' : h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
     if (admin && (licensed('alerts') || licensed('schedules') || licensed('lifecycle') || licensed('blocklist') || licensed('telegram'))) {   // the mail server serves both alerts and scheduled reports
       const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), licensed('alerts') ? api('GET', 'alerts') : { rules: [], triggers: {} }, api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
       const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));
