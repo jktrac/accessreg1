@@ -214,6 +214,16 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const named = (plain: string, label: string) => fileBase(getNaming(svc.store, tenant), { plain, label, by: actor, now: Date.now(), offset: siteOffset(svc.store, tenant) });
       const need = (role: Role) => { if (!roleAtLeast(me.role, role)) throw new HttpError(403, 'forbidden'); };
       need('viewer');
+      if (a === 'prefs' && !b) {                                        // each user's own view of the screens: dashboard order, last filters. Anyone may keep theirs, whatever their rights.
+        const key = 'prefs:' + actor, cur = (() => { try { return JSON.parse(svc.store.getSetting(tenant, key) ?? '{}'); } catch { return {}; } })();
+        if (m === 'GET') return send(200, cur);
+        if (m === 'PUT') {
+          if (me.supplier) return send(200, cur);                       // a supplier looking in leaves nothing behind
+          const next = { ...cur }; for (const k of ['dash', 'events', 'reports']) if (body[k] !== undefined) { if (body[k] === null) delete next[k]; else if (typeof body[k] === 'object') next[k] = body[k]; }
+          const text = JSON.stringify(next); if (text.length > 20_000) throw new HttpError(413, 'too much to remember');
+          svc.store.setSetting(tenant, key, text); return send(200, next);
+        }
+      }
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
       // a platform technician looks at everything and changes nothing
       if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
@@ -579,8 +589,16 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           onSite: { total: fresh.length, employee: count('employee'), contractor: count('contractor'), visitor: count('visitor'), stale: here.length - fresh.length },
           areas: (lim => rp.headcount(tenant, now, undefined, scope?.deviceIds).map(x => ({ ...x, limit: lim[x.area]?.maxOccupancy ?? null })))(opts.areas?.rules(tenant) ?? {}),
           people: here.slice(0, 1000).map(({ personId: _p, ...x }) => x),
-          movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 14).map(show),
-          refusals: recent.filter(e => e.type === 'access_denied').slice(0, 8).map(show),
+          movements: recent.filter(e => e.type === 'access_granted' && e.userId && (e.direction === 'in' || e.direction === 'out')).slice(0, 40).map(show),
+          refusals: recent.filter(e => e.type === 'access_denied').slice(0, 40).map(show),
+          // the day in pictures: movement hour by hour (site time), why people were refused, and the alarms that are open
+          hours: (() => { const off = siteOffset(svc.store, tenant), start = Math.floor((now - 23 * 3_600_000 + off * 60_000) / 3_600_000), out = Array.from({ length: 24 }, (_, i) => ({ hour: ((start + i) % 24 + 24) % 24, in: 0, out: 0, refused: 0 }));
+            for (const e of last24) { const i = Math.floor((Date.parse(e.time) + off * 60_000) / 3_600_000) - start; if (i < 0 || i > 23) continue; if (e.type === 'access_denied') out[i].refused++; else if (e.type === 'access_granted' && e.direction === 'in') out[i].in++; else if (e.type === 'access_granted' && e.direction === 'out') out[i].out++; }
+            return out; })(),
+          reasons: (() => { const m2 = new Map<string, number>(); for (const e of last24) if (e.type === 'access_denied') { const r = e.reason || 'refused'; m2.set(r, (m2.get(r) ?? 0) + 1); } return [...m2.entries()].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([reason, n]) => ({ reason, n })); })(),
+          alarms: opts.alarms && (!lic || lic.has(tenant, 'emap')) ? (() => { const open = opts.alarms!.list(tenant, { open: true, devices: scope?.deviceIds }, 2000), m2 = new Map<string, number>(); for (const x of open) m2.set(x.what, (m2.get(x.what) ?? 0) + 1);
+            return { open: open.length, new: open.filter(x => x.status === 'new').length, byType: [...m2.entries()].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([what, n]) => ({ what, n })),
+              latest: open.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 8).map(x => ({ at: x.at, what: x.what, device: x.deviceName, status: x.status })) }; })() : null,
           last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length, passback: last24.filter(e => e.type === 'antipassback').length },
           devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online && !d.checking).length, checking: devices.filter(d => d.checking).length,
             problems: devices.filter(d => !d.checking && (!d.online || (d.issues ?? []).length)).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
@@ -736,10 +754,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) || undefined, num = (k: string, d: number, max: number) => { const n = Number(q(k) ?? d); return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : d; };
         const when = (k: string) => { const v = q(k); if (v === undefined) return undefined; const t = Date.parse(v); if (Number.isNaN(t)) throw new HttpError(400, `"${k}" is not a date and time`); return new Date(t).toISOString(); };
         // a person is searched by name or number here, so the screen never has to hold everybody to filter
-        const who = q('person')?.trim().toLowerCase();
-        const userIds = who === undefined ? undefined : svc.store.listPeople(tenant).filter(p => (!scope || scope.hasPerson(p.id))
-          && [`${p.firstName} ${p.lastName}`, p.employeeNo, p.userNo, p.id].some(x => x !== undefined && String(x).toLowerCase().includes(who))).slice(0, 500).map(p => p.id);
-        const found = svc.store.findEvents(tenant, { from: when('from'), to: when('to'), deviceId: q('deviceId'), type: q('type'), userIds, devices: scope ? scope.deviceIds : undefined }, num('limit', 100, 500), num('offset', 0, 10_000_000));
+        const who = q('person')?.trim().toLowerCase(), kind = q('kind'), dep = q('department'), comp = q('company'), byPerson = who !== undefined || !!kind || !!dep || !!comp;
+        const userIds = !byPerson ? undefined : svc.store.listPeople(tenant).filter(p => (!scope || scope.hasPerson(p.id)) && (!kind || p.kind === kind) && (!dep || p.department === dep) && (!comp || p.company === comp)
+          && (who === undefined || [`${p.firstName} ${p.lastName}`, p.employeeNo, p.userNo, p.id].some(x => x !== undefined && String(x).toLowerCase().includes(who)))).slice(0, who === undefined ? 5000 : 500).map(p => p.id);
+        const dir = q('direction'), found = svc.store.findEvents(tenant, { from: when('from'), to: when('to'), deviceId: q('deviceId'), type: q('type'), userIds, devices: scope ? scope.deviceIds : undefined,
+          areaId: q('areaId'), direction: dir === 'in' || dir === 'out' ? dir : undefined, method: q('method'), reason: q('reason')?.trim().slice(0, 80) || undefined }, num('limit', 100, 500), num('offset', 0, 10_000_000));
         const rows = found.rows.map(({ cardNumber, ...e }) => {
           // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
           if (!cardNumber) return e;

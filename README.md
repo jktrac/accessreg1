@@ -532,6 +532,18 @@ Options: `--level basic|standard|enterprise|flexible`, `--features a,b,c` (Globa
 
 Limits to be honest about: the check runs inside software the customer controls. A customer with the source code and the will can remove the check; a signed key stops casual changes and copied or edited keys, not a determined programmer. A key without `--install` works on any installation. If the private key is lost, new keys cannot be issued without sending every installation a new public key; if it leaks, anyone can issue keys.
 
+## The dashboard, and views that are remembered
+
+**Dashboard.** Everything is on one screen, as panels that each draw a picture: who is on site by type, movement hour by hour over the last 24 hours, head count by area (against the occupancy limit where one is set), open alarms, terminal health, refusals by reason, visitors, the in/out board, and changes waiting for terminals. **Double-click a panel** (or press its Detail button, or Enter when it has the focus) for the full list behind it, with a button to the screen it belongs to. The detail stays open until closed; the dashboard refreshes again afterwards.
+
+**Each user's own order.** *Arrange* lets a user move panels forward or back and hide the ones they do not need. The arrangement belongs to that user and is kept on the server, so it follows them to any computer. Until they arrange it, the order suits their user type: a security guard starts with alarms and terminals, a receptionist with visitors. Panels for screens a user may not open are left out.
+
+**Events.** The filters are: from, to, terminal, area, event, direction, method, person type, department, company, person and reason. Clicking a terminal, area, event, person or reason in the list shows only that, so a question can be narrowed step by step. *Today*, *Last 24 hours* and *Last 7 days* set the period in one click. The filters are remembered for each user.
+
+**Reports.** The last report a user ran comes back with its filters at the next visit.
+
+**Wide tables.** The screen uses the full width of the window. Where a table is still wider than the window, the buttons at the end of each row stay in view while the rest scrolls sideways. On the People screen a double-click on a row opens that person.
+
 ## Demonstration data
 
 A ready-made set of sample data for demonstrations and for trying every screen and report: a made-up logistics company with **3 campuses, 100 simulated terminals, 500 employees, 60 contractors, visitors, and 90 days of transactions that end at the moment the data is built** (about 220 000 of them).

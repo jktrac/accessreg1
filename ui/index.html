@@ -29,11 +29,34 @@
   button { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
   button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   input, select { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; min-width:0; }
-  main { padding:16px; max-width:1100px; margin:0 auto; }
+  main { padding:16px; max-width:1760px; margin:0 auto; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:14px; overflow-x:auto; }
   table { border-collapse:collapse; width:100%; }
   th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--mute); font-weight:600; font-size:13px; }
+  /* the buttons at the end of a row stay in view when a table is wider than the screen */
+  td:last-child:has(button), .acts-col { position:sticky; right:0; background:var(--card); box-shadow:-10px 0 10px -10px rgba(0,0,0,.35); }
+  td.wrap { white-space:normal; min-width:200px; max-width:420px; } tr.dbl { cursor:pointer; } tr.dbl:hover td { background:rgba(120,140,170,.08); }
+  button.lnk { border:0; background:none; padding:0; color:inherit; text-align:left; cursor:pointer; border-bottom:1px dotted var(--mute); border-radius:0; } button.lnk:hover { color:var(--accent); } button.lnk.ok { color:var(--ok); } button.lnk.bad { color:var(--bad); }
+  /* dashboard: every panel on one screen, each a picture; double-click a panel for the detail */
+  .db-top { display:flex; gap:10px; align-items:center; justify-content:flex-end; flex-wrap:wrap; margin:-6px 0 8px; font-size:12.5px; } .db-top button { padding:2px 10px; font-size:12.5px; }
+  .db-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); grid-auto-rows:minmax(0, 1fr); grid-auto-flow:dense; gap:10px; }
+  .db-p { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+  .db-p.w2 { grid-column:span 2; } .db-p.warn { border-color:var(--bad); } .db-p:focus-visible { outline:2px solid var(--accent2); }
+  .db-h { display:flex; align-items:center; gap:6px; margin-bottom:6px; } .db-h h3 { font-size:13px; margin:0 auto 0 0; color:var(--mute); font-weight:600; } .db-h button { padding:1px 8px; font-size:12px; }
+  .db-b { flex:1; min-height:0; display:flex; flex-direction:column; gap:7px; overflow:hidden; }
+  .db-n { font-size:34px; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; } .db-n small { font-size:13px; font-weight:400; color:var(--mute); margin-left:8px; } .db-n.bad { color:var(--bad); }
+  .db-stack { display:flex; height:14px; border-radius:7px; overflow:hidden; background:rgba(120,130,150,.18); flex:none; } .db-stack i { display:block; }
+  .db-leg { display:flex; flex-wrap:wrap; gap:3px 14px; font-size:12.5px; } .db-leg b { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
+  .db-hb { display:grid; grid-template-columns:minmax(0, 44%) 1fr auto; gap:8px; align-items:center; font-size:12.5px; } .db-hl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .db-ht { height:9px; background:rgba(120,130,150,.18); border-radius:5px; overflow:hidden; } .db-ht i { display:block; height:100%; background:var(--accent); } .db-ht i.bad { background:var(--bad); } .db-hn { font-variant-numeric:tabular-nums; }
+  .db-flow { flex:1; min-height:50px; display:flex; gap:3px; align-items:stretch; } .db-fh { flex:1; display:flex; flex-direction:column; min-width:0; } .db-fb { flex:1; display:flex; align-items:flex-end; gap:1px; }
+  .db-fb i { flex:1; display:block; border-radius:2px 2px 0 0; min-height:1px; } .db-fb i.in { background:var(--accent); } .db-fb i.out { background:#8a97ab; } .db-fh small { font-size:10px; color:var(--mute); text-align:center; height:13px; }
+  .db-donut { width:88px; height:88px; border-radius:50%; flex:none; display:grid; place-items:center; } .db-donut span { width:66px; height:66px; border-radius:50%; background:var(--card); display:grid; place-items:center; font-weight:650; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  .db-list { font-size:12.5px; display:grid; gap:4px; overflow:hidden; } .db-list div { display:flex; gap:8px; white-space:nowrap; overflow:hidden; } .db-list div > :last-child { overflow:hidden; text-overflow:ellipsis; }
+  .db-three { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; } .db-three div { font-size:12px; color:var(--mute); } .db-three strong { display:block; font-size:26px; line-height:1.1; color:var(--ink); font-variant-numeric:tabular-nums; } .db-three strong.bad { color:var(--bad); }
+  #db-detail { position:fixed; inset:0; background:rgba(5,12,24,.6); z-index:50; display:grid; place-items:center; padding:20px; } #db-detail > .card { width:min(1150px, 100%); max-height:88vh; overflow:auto; margin:0; }
+  @media (max-width:900px) { .db-grid { grid-template-columns:1fr 1fr; height:auto !important; } .db-p { min-height:190px; } td:last-child:has(button) { position:static; box-shadow:none; } }
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
   .pill { padding:2px 8px; border-radius:99px; font-size:12px; border:1px solid currentColor; }
   .ok { color:var(--ok); } .bad { color:var(--bad); } .mute { color:var(--mute); }
@@ -102,6 +125,16 @@ const licensed = f => !licence || licence.features.includes(f); // can: special 
 // May this account do v(iew), a(dd), e(dit) or d(elete) on a screen? Built-in roles: viewers view, operators and admins do all.
 const has = (area, right) => readOnly ? right === 'v' : access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
+// What each user has set up for themselves, kept on the server so it follows them to any computer: dashboard order, last filters.
+let prefs = {}, dashArr = null;                                         // dashArr: the order being arranged, while "Arrange" is on
+function savePrefs(patch) { Object.assign(prefs, patch); if (!token || supplierView) return; fetch('/api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(patch) }).catch(() => {}); }
+function closeDetail() { const x = document.getElementById('db-detail'); if (x) { x.remove(); holdRefresh = false; } }
+function showDetail(title, nodes, links) {
+  closeDetail(); holdRefresh = true;
+  const box = h('div', { id: 'db-detail', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', { style: 'margin:0 auto 0 0' }, title), links || '', h('button', { id: 'db-close', onclick: closeDetail }, 'Close')), nodes));
+  box.onclick = e => { if (e.target === box) closeDetail(); }; box.onkeydown = e => { if (e.key === 'Escape') closeDetail(); };
+  document.body.append(box); box.querySelector('#db-close').focus();
+}
 const $ = id => document.getElementById(id);
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -193,40 +226,75 @@ let camStop; // turns the camera off; called whenever the screen changes so the 
 
 const views = {
   async dashboard() {
-    const d = await api('GET', 'dashboard');
-    const go = t => () => { tab = t; render(); };
-    const tile = (n, label, opts = {}) => h('div', { class: 'tile' + (opts.warn ? ' warn' : '') }, h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, label), opts.to ? h('button', { onclick: go(opts.to) }, opts.link) : '');
-    const dev = d.devices, devWarn = dev.offline + dev.attention > 0;
-    const tiles = h('div', { class: 'tiles', id: 'dash-tiles' },
-      tile(d.onSite.total, 'On site now'), tile(d.onSite.employee, 'Employees'), tile(d.onSite.contractor, 'Contractors'), tile(d.onSite.visitor, 'Visitors'),
-      tile(`${dev.online}/${dev.total}`, devWarn ? `Terminals healthy (${dev.offline} offline, ${dev.attention} need attention)` : 'Terminals healthy', { warn: devWarn, to: 'devices', link: 'Open Devices' }),
-      tile(d.sync.pending, d.sync.notAccepted ? `Changes waiting (${d.sync.notAccepted} not accepted)` : 'Changes waiting for terminals', { warn: d.sync.notAccepted > 0, to: 'sync', link: 'Open Sync' }),
-      tile(d.visitors.expectedToday, d.visitors.overstay ? `Visitors expected (${d.visitors.overstay} overstaying)` : 'Visitors still expected today', { warn: d.visitors.overstay > 0 }),
-      tile(d.last24.denied, `Refusals in 24 hours (${d.last24.granted} granted` + (d.last24.passback ? `, ${d.last24.passback} anti-passback` : '') + ')'));
-    // who is on site, with filters that survive the refresh
-    const areas = [...new Set(d.people.map(p => p.area || ''))].sort();
-    if (dashArea && !areas.includes(dashArea)) dashArea = '';
-    const fa = h('select', { id: 'dash-area', 'aria-label': 'Filter by area' }, [h('option', { value: '' }, 'All areas'), ...areas.filter(Boolean).map(a => h('option', { value: a }, a)), ...(areas.includes('') && areas.length > 1 ? [h('option', { value: '(none)' }, 'No area')] : [])]); fa.value = dashArea;
-    const fk = h('select', { id: 'dash-kind', 'aria-label': 'Filter by type' }, [['', 'Everyone'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']].map(([v, t]) => h('option', { value: v }, t))); fk.value = dashKind;
-    const who = h('div', { id: 'dash-who' }), cnt = h('span', { class: 'mute', id: 'dash-count' });
-    const draw = () => {
-      const list = d.people.filter(p => (!dashKind || p.kind === dashKind) && (!dashArea || (dashArea === '(none)' ? !p.area : p.area === dashArea)));
-      cnt.textContent = `${list.length} shown`;
-      who.replaceChildren(list.length ? table(['Name', 'Type', 'Company', 'Area', 'In since'], list.map(p => [p.name, p.kind, p.company || '', p.area || '', h('span', { class: p.stale ? 'bad' : '', title: p.stale ? 'In for more than 16 hours: probably left without clocking out' : '' }, fmt(p.since) + (p.stale ? ' (check)' : ''))]))
-        : h('p', { class: 'mute' }, d.people.length ? 'Nobody matches these filters.' : 'Nobody is recorded as on site. People appear here when they pass an entry reader.'));
+    if (dashArr) holdRefresh = true;
+    const d = await api('GET', 'dashboard'), pad2 = n => String(n).padStart(2, '0');
+    const go = (t, before) => () => { closeDetail(); dashArr = null; if (before) before(); tab = t; render(); };
+    const open = (t, label, before) => allowedTab(t) ? h('button', { onclick: go(t, before) }, label) : '';
+    const dev = d.devices, devBad = dev.offline + dev.attention, al = d.alarms;
+    // ---- the panels. Each draws a picture that fits its box, and says what its detail holds.
+    const hbar = (label, n, max, cls, right) => h('div', { class: 'db-hb' }, h('span', { class: 'db-hl', title: label }, label), h('span', { class: 'db-ht' }, h('i', { class: cls || '', style: `width:${max ? Math.max(n ? 3 : 0, n / max * 100) : 0}%` })), h('span', { class: 'db-hn' }, right === undefined ? String(n) : right));
+    const leg = items => h('div', { class: 'db-leg' }, items.map(([c, t]) => h('span', {}, h('b', { style: 'background:' + c }), t)));
+    const KIND = [['employee', 'Employees', 'var(--accent)'], ['contractor', 'Contractors', '#d99a00'], ['visitor', 'Visitors', '#8a5cf6']];
+    const areasTop = d.areas.slice().sort((x, y) => y.total - x.total), aMax = Math.max(1, ...areasTop.map(x => x.total));
+    const hMax = Math.max(1, ...d.hours.map(x => Math.max(x.in, x.out))), sumIn = d.hours.reduce((n, x) => n + x.in, 0), sumOut = d.hours.reduce((n, x) => n + x.out, 0);
+    const rMax = Math.max(1, ...d.reasons.map(x => x.n)), dirPill = e => h('span', { class: 'pill ' + (e.direction === 'in' ? 'ok' : 'mute'), style: 'font-size:11px;padding:0 6px' }, e.direction === 'in' ? 'IN' : 'OUT'), hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const pct = n => dev.total ? n / dev.total * 100 : 0, okP = pct(dev.online), atP = okP + pct(dev.attention), offP = atP + pct(dev.offline);
+    const PANELS = {
+      onsite: { title: 'On site now', w: 1, body: () => [h('div', { class: 'db-n' }, String(d.onSite.total), h('small', {}, d.onSite.total === 1 ? 'person' : 'people')),
+        h('div', { class: 'db-stack', role: 'img', 'aria-label': KIND.map(([k, t]) => `${t} ${d.onSite[k]}`).join(', ') }, KIND.map(([k, , c]) => h('i', { style: `width:${d.onSite.total ? d.onSite[k] / d.onSite.total * 100 : 0}%;background:${c}` }))),
+        leg(KIND.map(([k, t, c]) => [c, `${t} ${d.onSite[k]}`])), d.onSite.stale ? h('div', { class: 'mute', style: 'font-size:12px' }, `${d.onSite.stale} more in for over 16 hours (check)`) : ''] },
+      flow: { title: 'Movement, last 24 hours', w: 2, body: () => [h('div', { class: 'db-flow', role: 'img', 'aria-label': `Entries and exits by hour: ${sumIn} in, ${sumOut} out` }, d.hours.map(x => h('div', { class: 'db-fh', title: `${pad2(x.hour)}:00 to ${pad2(x.hour)}:59\nIn ${x.in}, out ${x.out}, refused ${x.refused}` },
+          h('div', { class: 'db-fb' }, h('i', { class: 'in', style: `height:${x.in / hMax * 100}%` }), h('i', { class: 'out', style: `height:${x.out / hMax * 100}%` })), h('small', {}, x.hour % 3 === 0 ? pad2(x.hour) : '')))),
+        leg([['var(--accent)', `In ${sumIn}`], ['#8a97ab', `Out ${sumOut}`]])] },
+      areas: { title: 'Head count by area', w: 1, body: () => areasTop.length ? [...areasTop.slice(0, 7).map(x => hbar(x.area, x.total, x.limit || aMax, x.limit && x.total >= x.limit ? 'bad' : '', x.limit ? `${x.total} of ${x.limit}` : String(x.total))), areasTop.length > 7 ? h('div', { class: 'mute', style: 'font-size:12px' }, `and ${areasTop.length - 7} more areas`) : ''] : [h('p', { class: 'mute', style: 'margin:0' }, 'No one on site.')] },
+      alarms: { title: 'Open alarms', w: 1, ok: !!al && allowedTab('alarms'), warn: !!al && al.new > 0, body: () => [h('div', { class: 'db-n' + (al.new ? ' bad' : '') }, String(al.open), h('small', {}, al.new ? `${al.new} not yet seen` : al.open ? 'all being dealt with' : 'nothing needs attention')),
+        ...al.byType.slice(0, 4).map(x => hbar(x.what, x.n, al.open, 'bad'))] },
+      terminals: { title: 'Terminals', w: 1, warn: devBad > 0, body: () => [h('div', { style: 'display:flex;gap:14px;align-items:center' },
+          h('div', { class: 'db-donut', role: 'img', 'aria-label': `${dev.online} healthy, ${dev.attention} need attention, ${dev.offline} offline`, style: `background:conic-gradient(var(--ok) 0 ${okP}%, #d99a00 ${okP}% ${atP}%, var(--bad) ${atP}% ${offP}%, rgba(120,130,150,.3) ${offP}% 100%)` }, h('span', {}, `${dev.online}/${dev.total}`)),
+          h('div', { class: 'db-leg', style: 'flex-direction:column;gap:3px' }, h('span', {}, h('b', { style: 'background:var(--ok)' }), `Healthy ${dev.online}`), h('span', {}, h('b', { style: 'background:#d99a00' }), `Need attention ${dev.attention}`), h('span', {}, h('b', { style: 'background:var(--bad)' }), `Offline ${dev.offline}`), dev.checking ? h('span', { class: 'mute' }, `Being checked ${dev.checking}`) : '')),
+        ...dev.problems.slice(0, 2).map(x => h('div', { class: 'bad', style: 'font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, `${x.name}: ${x.online ? x.issues[0] || 'needs attention' : 'offline'}`))] },
+      refusals: { title: 'Refusals, last 24 hours', w: 1, body: () => [h('div', { class: 'db-n' }, String(d.last24.denied), h('small', {}, `of ${d.last24.granted + d.last24.denied} transactions` + (d.last24.passback ? `, ${d.last24.passback} anti-passback` : ''))), ...d.reasons.slice(0, 4).map(x => hbar(x.reason, x.n, rMax, 'bad'))] },
+      visitors: { title: 'Visitors', w: 1, ok: allowedTab('visitors'), warn: d.visitors.overstay > 0, body: () => [h('div', { class: 'db-three' }, h('div', {}, h('strong', {}, String(d.visitors.checkedIn)), 'on site'), h('div', {}, h('strong', {}, String(d.visitors.expectedToday)), 'still expected today'), h('div', {}, h('strong', { class: d.visitors.overstay ? 'bad' : '' }, String(d.visitors.overstay)), 'overstaying'))] },
+      board: { title: 'In / out board', w: 2, body: () => d.movements.length ? [h('div', { class: 'db-list' }, d.movements.slice(0, 9).map(e => h('div', {}, dirPill(e), h('span', { class: 'mute' }, hm(e.time)), h('strong', { style: 'font-weight:600' }, e.person), h('span', { class: 'mute' }, e.device))))] : [h('p', { class: 'mute', style: 'margin:0' }, 'No movement in the last 24 hours.')] },
+      sync: { title: 'Changes for terminals', w: 1, ok: allowedTab('sync'), warn: d.sync.notAccepted > 0, body: () => [h('div', { class: 'db-n' + (d.sync.notAccepted ? ' bad' : '') }, String(d.sync.pending), h('small', {}, 'waiting')), h('div', { class: d.sync.notAccepted ? 'bad' : 'mute', style: 'font-size:12.5px' }, d.sync.notAccepted ? `${d.sync.notAccepted} not accepted by a terminal` : d.sync.pending ? 'On their way to the terminals.' : 'Every change has reached its terminal.')] },
     };
-    fa.onchange = () => { dashArea = fa.value; draw(); fa.blur(); }; fk.onchange = () => { dashKind = fk.value; draw(); fk.blur(); }; // blur so the automatic refresh carries on
-    draw();
-    const dir = e => h('span', { class: 'pill ' + (e.direction === 'in' ? 'ok' : 'mute') }, e.direction === 'in' ? 'IN' : 'OUT');
-    const left = h('div', {},
-      h('div', { class: 'card' }, h('h3', {}, 'Who is on site'), h('div', { class: 'row' }, fa, fk, cnt), who,
-        d.onSite.stale ? h('p', { class: 'mute', style: 'margin-top:10px' }, `${d.onSite.stale} marked "check" are not counted above: they have been in for over 16 hours.`) : ''),
-      h('div', { class: 'card' }, h('h3', {}, 'Head count by area'), d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], d.areas.map(a => [a.area, String(a.employee), String(a.contractor), String(a.visitor), h('strong', { class: a.limit && a.total >= a.limit ? 'bad' : '' }, String(a.total) + (a.limit ? ` of ${a.limit}` + (a.total > a.limit ? ' (over the limit)' : a.total === a.limit ? ' (full)' : '') : ''))])) : h('p', { class: 'mute' }, 'No one on site.')));
-    const right = h('div', {},
-      h('div', { class: 'card' }, h('h3', {}, 'In / out board'), d.movements.length ? table(['', 'Time', 'Person', 'Reader'], d.movements.map(e => [dir(e), fmt(e.time), e.person, e.device])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Only readers set as Entry or Exit appear here; a reader with no direction is a time & attendance clock.')),
-      h('div', { class: 'card' }, h('h3', {}, 'Recent refusals'), d.refusals.length ? table(['Time', 'Reader', 'Person', 'Why'], d.refusals.map(e => [fmt(e.time), e.device, e.person || 'unknown', h('span', { class: 'bad', style: 'white-space:normal' }, e.reason || 'refused')])) : h('p', { class: 'mute' }, 'None in the last 24 hours.')),
-      dev.problems.length ? h('div', { class: 'card' }, h('h3', {}, 'Terminals needing attention'), table(['Terminal', 'State', 'Problem'], dev.problems.map(x => [x.name, h('span', { class: 'pill bad' }, x.online ? 'online' : 'offline'), h('ul', { class: 'issues', style: 'margin:0' }, x.issues.map(t => h('li', {}, t)))]))) : '');
-    return [tiles, h('div', { class: 'cols' }, left, right), h('p', { class: 'mute', id: 'dash-at' }, `Updated ${fmt(d.at)}. Refreshes every few seconds.`)];
+    // ---- the detail behind each panel
+    const DETAIL = {
+      onsite: () => { const areas = [...new Set(d.people.map(p => p.area || ''))].sort(); if (dashArea && !areas.includes(dashArea) && dashArea !== '(none)') dashArea = '';
+        const fa = h('select', { id: 'dash-area', 'aria-label': 'Filter by area' }, [h('option', { value: '' }, 'All areas'), ...areas.filter(Boolean).map(x => h('option', { value: x }, x)), ...(areas.includes('') && areas.length > 1 ? [h('option', { value: '(none)' }, 'No area')] : [])]); fa.value = dashArea;
+        const fk = h('select', { id: 'dash-kind', 'aria-label': 'Filter by type' }, [['', 'Everyone'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']].map(([v, t]) => h('option', { value: v }, t))); fk.value = dashKind;
+        const who = h('div', { id: 'dash-who' }), cnt = h('span', { class: 'mute', id: 'dash-count' });
+        const draw = () => { const list = d.people.filter(p => (!dashKind || p.kind === dashKind) && (!dashArea || (dashArea === '(none)' ? !p.area : p.area === dashArea))); cnt.textContent = `${list.length} shown`;
+          who.replaceChildren(list.length ? table(['Name', 'Type', 'Company', 'Area', 'In since'], list.map(p => [p.name, p.kind, p.company || '', p.area || '', h('span', { class: p.stale ? 'bad' : '', title: p.stale ? 'In for more than 16 hours: probably left without clocking out' : '' }, fmt(p.since) + (p.stale ? ' (check)' : ''))])) : h('p', { class: 'mute' }, d.people.length ? 'Nobody matches these filters.' : 'Nobody is recorded as on site. People appear here when they pass an entry reader.')); };
+        fa.onchange = () => { dashArea = fa.value; draw(); }; fk.onchange = () => { dashKind = fk.value; draw(); }; draw();
+        return { nodes: [h('div', { class: 'row' }, fa, fk, cnt), who], links: [open('reports', 'Open Reports')] }; },
+      flow: () => ({ nodes: [table(['Hour', 'In', 'Out', 'Refused'], d.hours.slice().reverse().map(x => [`${pad2(x.hour)}:00`, String(x.in), String(x.out), x.refused ? h('span', { class: 'bad' }, String(x.refused)) : '0']))], links: [open('events', 'Open Events')] }),
+      areas: () => ({ nodes: [d.areas.length ? table(['Area', 'Employees', 'Contractors', 'Visitors', 'Total'], areasTop.map(x => [x.area, String(x.employee), String(x.contractor), String(x.visitor), h('strong', { class: x.limit && x.total >= x.limit ? 'bad' : '' }, String(x.total) + (x.limit ? ` of ${x.limit}` + (x.total > x.limit ? ' (over the limit)' : x.total === x.limit ? ' (full)' : '') : ''))])) : h('p', { class: 'mute' }, 'No one on site.')], links: [open('reports', 'Open Reports')] }),
+      alarms: () => ({ nodes: [al.latest.length ? table(['Raised', 'Alarm', 'Terminal', 'Status'], al.latest.map(x => [fmt(x.at), h('strong', {}, x.what), x.device, h('span', { class: 'pill ' + (x.status === 'new' ? 'bad' : 'mute') }, x.status === 'new' ? 'not yet seen' : 'acknowledged')])) : h('p', { class: 'ok' }, 'Nothing needs attention.')], links: [open('alarms', 'Open the alarm panel'), open('emap', 'Open the map')] }),
+      terminals: () => ({ nodes: [dev.problems.length ? table(['Terminal', 'State', 'Problem'], dev.problems.map(x => [x.name, h('span', { class: 'pill bad' }, x.online ? 'online' : 'offline'), h('ul', { class: 'issues', style: 'margin:0' }, x.issues.map(t => h('li', {}, t)))])) : h('p', { class: 'ok' }, `All ${dev.total} terminals are healthy.`)], links: [open('devices', 'Open Devices')] }),
+      refusals: () => ({ nodes: [d.reasons.length ? h('div', { style: 'max-width:520px;display:grid;gap:5px;margin-bottom:12px' }, d.reasons.map(x => hbar(x.reason, x.n, rMax, 'bad'))) : '', d.refusals.length ? table(['Time', 'Reader', 'Person', 'Why'], d.refusals.map(e => [fmt(e.time), e.device, e.person || 'unknown', h('span', { class: 'bad', style: 'white-space:normal' }, e.reason || 'refused')])) : h('p', { class: 'mute' }, 'None in the last 24 hours.')],
+        links: [open('events', 'Open Events, refusals only', () => { evF = { offset: 0, type: 'access_denied' }; savePrefs({ events: { type: 'access_denied' } }); })] }),
+      visitors: () => ({ nodes: [h('p', {}, `${d.visitors.checkedIn} on site, ${d.visitors.expectedToday} still expected today, ${d.visitors.overstay} overstaying.`)], links: [open('visitors', 'Open Visitors')] }),
+      board: () => ({ nodes: [d.movements.length ? table(['', 'Time', 'Person', 'Reader', 'Area'], d.movements.map(e => [dirPill(e), fmt(e.time), e.person, e.device, e.area])) : h('p', { class: 'mute' }, 'No movement in the last 24 hours. Only readers set as Entry or Exit appear here; a reader with no direction is a time & attendance clock.')], links: [open('events', 'Open Events')] }),
+      sync: () => ({ nodes: [h('p', {}, `${d.sync.pending} change(s) waiting to reach terminals` + (d.sync.notAccepted ? `, ${d.sync.notAccepted} not accepted.` : '.'))], links: [open('sync', 'Open Sync')] }),
+    };
+    const detail = id => { if (dashArr) return; const x = DETAIL[id](); showDetail(PANELS[id].title, x.nodes, x.links); };
+    // ---- which panels, in which order: the user's own choice, or a start that suits their user type
+    const have = Object.keys(PANELS).filter(k => PANELS[k].ok !== false);
+    const STANDARD = /guard/i.test(typeLabel) ? ['alarms', 'terminals', 'board', 'refusals', 'onsite', 'areas', 'flow', 'visitors', 'sync'] : /reception/i.test(typeLabel) ? ['visitors', 'onsite', 'board', 'areas', 'flow', 'refusals', 'alarms', 'terminals', 'sync'] : ['onsite', 'flow', 'areas', 'alarms', 'terminals', 'refusals', 'visitors', 'board', 'sync'];
+    const saved = dashArr || prefs.dash || {}, order = [...(saved.order || STANDARD).filter(k => have.includes(k)), ...STANDARD.filter(k => have.includes(k) && !(saved.order || STANDARD).includes(k))], hidden = (saved.hidden || []).filter(k => have.includes(k));
+    const change = f => () => { dashArr = { order: [...order], hidden: [...hidden] }; f(dashArr); render(); };
+    const move = (id, by) => change(w => { const vis = w.order.filter(k => !w.hidden.includes(k)), i = vis.indexOf(id), j = i + by; if (j < 0 || j >= vis.length) return; const a2 = w.order.indexOf(vis[i]), b2 = w.order.indexOf(vis[j]); [w.order[a2], w.order[b2]] = [w.order[b2], w.order[a2]]; });
+    const shown = order.filter(k => !hidden.includes(k));
+    const panel = (id, i) => { const p = PANELS[id]; return h('section', { class: `db-p w${p.w}` + (p.warn ? ' warn' : ''), 'data-id': id, tabindex: '0', title: dashArr ? '' : 'Double-click for the detail', ondblclick: () => detail(id), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(id); } },
+      h('div', { class: 'db-h' }, h('h3', {}, p.title), dashArr ? [h('button', { class: 'db-left', 'aria-label': `Move ${p.title} earlier`, ...(i === 0 ? { disabled: '' } : {}), onclick: move(id, -1) }, '◀'), h('button', { class: 'db-right', 'aria-label': `Move ${p.title} later`, ...(i === shown.length - 1 ? { disabled: '' } : {}), onclick: move(id, 1) }, '▶'), h('button', { class: 'db-hide', onclick: change(w => { w.hidden.push(id); }) }, 'Hide')]
+        : h('button', { class: 'db-more', 'aria-label': `Show the detail of ${p.title}`, onclick: () => detail(id) }, 'Detail')), h('div', { class: 'db-b' }, p.body())); };
+    const top = $('view').getBoundingClientRect().top + window.scrollY, height = Math.max(500, window.innerHeight - top - 62);
+    const bar = h('div', { class: 'db-top' }, dashArr ? [h('span', { class: 'mute', style: 'margin-right:auto' }, 'Put the panels you look at first at the front. This is your own view: it is kept for you and does not change anyone else\'s.'),
+        ...hidden.map(k => h('button', { class: 'db-show', onclick: change(w => { w.hidden = w.hidden.filter(x => x !== k); }) }, '+ ' + PANELS[k].title)),
+        h('button', { id: 'db-reset', onclick: () => { dashArr = { order: [...STANDARD], hidden: [] }; render(); } }, 'Back to the standard view'), h('button', { class: 'primary', id: 'db-done', onclick: () => { savePrefs({ dash: { order, hidden } }); dashArr = null; holdRefresh = false; render(); } }, 'Done')]
+      : [h('span', { class: 'mute', id: 'dash-at' }, `Updated ${new Date(d.at).toLocaleTimeString()}. Double-click a panel for the detail.`), h('button', { id: 'db-arrange', onclick: () => { dashArr = { order: [...order], hidden: [...hidden] }; render(); } }, 'Arrange')]);
+    return [bar, h('div', { class: 'db-grid', id: 'dash-tiles', style: `height:${height}px` }, shown.map(panel))];
   },
   async devices() {
     const list = await api('GET', 'devices');
@@ -576,7 +644,7 @@ const views = {
       const gone = list.filter(p => p.status === 'deleted').length; delBox.replaceChildren(...(gone ? [delTick, ` Show deleted (${gone})`] : []));
       const live = list.filter(p => peopleDeleted || p.status !== 'deleted'), shown = live.filter(p => { const t = text(p); return words.every(w => t.includes(w)); }).sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
       count.textContent = words.length ? `${shown.length} of ${live.length}` : `${live.length} ${live.length === 1 ? 'person' : 'people'}`;
-      holder.replaceChildren(shown.length ? table(['Name', 'User no.', 'Employee no.', 'Department', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
+      const listed = shown.length ? table(['Name', 'User no.', 'Employee no.', 'Department', 'Status', 'Groups', 'Credentials', ''], shown.map(p => [
         `${p.title ? p.title + ' ' : ''}${p.firstName} ${p.lastName}` + (p.knownAs ? ` (${p.knownAs})` : ''), p.userNo || '', p.employeeNo || '', p.department || '', p.status === 'blacklist' ? h('span', { class: 'pill bad', title: p.blockReason || '' }, 'block list') : p.status === 'deleted' ? h('span', { class: 'mute', title: `Deleted ${fmt(p.deletedAt)} by ${p.deletedBy || 'system'}` + (p.bioPurgedAt ? '\nBiometric data removed' : p.bioUntil ? `\nBiometric data kept until ${fmt(p.bioUntil)}` : '') }, 'deleted') : p.status, [...new Set(p.accessGroupIds.map(g => gname[g] || (scope ? 'other areas' : g)))].join(', '),
         [...p.credentials.filter(x => !x.revokedAt).map(x => x.type), ...((p.terminalFaces || []).length ? ['face (on terminal)'] : [])].join(', '),
         p.status === 'deleted' ? h('span', { class: 'acts' },                 // deleted but kept on record: bring back, or remove for good
@@ -586,7 +654,10 @@ const views = {
             p.status === 'blacklist' ? (role === 'admin' && !access ? h('button', { class: 'pp-unblock', onclick: async () => { if (!confirm(`Take ${p.firstName} ${p.lastName} off the block list? They become Suspended; set the status to Active to give access again.`)) return; try { await api('POST', `people/${p.id}/unblock`); render(); } catch (e) { warn(e); } } }, 'Unblock') : h('span', { class: 'mute', title: 'Only an admin can take someone off the block list' }, 'blocked'))
               : h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'),
             ...(licensed('blocklist') && p.status !== 'blacklist' ? [' ', h('button', { class: 'pp-block', title: 'No access, and an alarm and a notice if they try', onclick: async () => { const why = prompt(`Put ${p.firstName} ${p.lastName} on the block list?\nThey are refused everywhere, and any attempt raises an alarm and a notice.\n\nReason (required):`); if (why === null) return; try { await api('POST', `people/${p.id}/block`, { reason: why }); render(); } catch (e) { warn(e); } } }, 'Block list')] : [])] : []), ' ',
-          has('people', 'd') ? h('button', { class: 'pp-del', onclick: async () => { if (!confirm(keeps && p.kind !== 'visitor' ? `Delete ${p.firstName} ${p.lastName}? They are removed from every terminal and can no longer transact. Their record and history are kept` + (delPol.bioDays ? `, and their biometric data for ${delPol.bioDays} days.` : '; their biometric data is removed now.') : 'Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : '')])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.'));
+          has('people', 'd') ? h('button', { class: 'pp-del', onclick: async () => { if (!confirm(keeps && p.kind !== 'visitor' ? `Delete ${p.firstName} ${p.lastName}? They are removed from every terminal and can no longer transact. Their record and history are kept` + (delPol.bioDays ? `, and their biometric data for ${delPol.bioDays} days.` : '; their biometric data is removed now.') : 'Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : '')])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.');
+      // the groups may run long: let them wrap; and a double-click anywhere on a row opens that person, as the Edit button does
+      if (shown.length) [...listed.querySelectorAll('tbody tr')].forEach((tr, i) => { tr.children[5].className = 'wrap'; const p = shown[i]; if (p.status !== 'deleted') { tr.className = 'dbl'; tr.title = 'Double-click to open'; tr.ondblclick = e => { if (!e.target.closest('button')) edit(p); }; } });
+      holder.replaceChildren(listed);
     };
     find.oninput = () => { peopleFilter = find.value; draw(); };
     const imp = h('div', { class: 'card', hidden: '', id: 'imp' });
@@ -651,22 +722,35 @@ const views = {
       peopleCard, bulk];
   },
   async events() {
-    const PAGE = 100, qs = new URLSearchParams({ paged: '1', limit: PAGE, offset: evF.offset });
-    for (const k of ['deviceId', 'type', 'person']) if (evF[k]) qs.set(k, evF[k]);
+    const PAGE = 100, qs = new URLSearchParams({ paged: '1', limit: PAGE, offset: evF.offset }), KEYS = ['deviceId', 'areaId', 'type', 'direction', 'method', 'kind', 'department', 'company', 'person', 'reason'];
+    for (const k of KEYS) if (evF[k]) qs.set(k, evF[k]);
     for (const k of ['from', 'to']) if (evF[k]) qs.set(k, new Date(evF[k]).toISOString());
-    const [found, people, devs] = await Promise.all([api('GET', 'events?' + qs), api('GET', 'people'), api('GET', 'devices/areas')]);
+    const [found, people, devs, opt, full] = await Promise.all([api('GET', 'events?' + qs), api('GET', 'people'), api('GET', 'devices/areas'), api('GET', 'reports/options').catch(() => ({ departments: [], companies: [] })), api('GET', 'devices').catch(() => [])]);
     if (!found.rows.length && found.total && evF.offset) { evF.offset = Math.max(0, Math.floor((found.total - 1) / PAGE) * PAGE); return views.events(); } // the page emptied behind us
-    const list = found.rows, set = (k, v) => { evF[k] = v; evF.offset = 0; render(); };
+    // the filters are this user's own and are kept: they come back at the next visit, on any computer
+    const keep = () => { const { offset, ...rest } = evF; savePrefs({ events: rest }); };
+    const list = found.rows, set = (k, v) => { if (v) evF[k] = v; else delete evF[k]; evF.offset = 0; keep(); render(); };
     const inp = (id, k, type, extra) => { const e = h('input', { id, type, ...extra }); e.value = evF[k] || ''; e.onchange = () => set(k, e.value.trim()); return e; };
     const sel = (id, k, any, opts) => { const e = h('select', { id }, [h('option', { value: '' }, any), ...opts.map(([v, t]) => h('option', { value: v }, t))]); e.value = evF[k] || ''; e.onchange = () => set(k, e.value); return e; };
     const flab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
-    const filtered = ['from', 'to', 'deviceId', 'type', 'person'].some(k => evF[k]);
+    const dname = Object.fromEntries(full.map(x => [x.id, x.name])), areaList = [...new Set(devs.map(x => x.areaId).filter(Boolean))].sort();
+    const filtered = ['from', 'to', ...KEYS].some(k => evF[k]);
+    const quick = (label, hours) => h('button', { class: 'ev-quick', onclick: () => { const pad = n => String(n).padStart(2, '0'), loc = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`, f = new Date(); if (hours === 0) f.setHours(0, 0, 0, 0); else f.setTime(f.getTime() - hours * 3600e3); evF.from = loc(f); delete evF.to; evF.offset = 0; keep(); render(); } }, label);
     const bar = h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' },
       flab('From', inp('ev-from', 'from', 'datetime-local')), flab('To', inp('ev-to', 'to', 'datetime-local')),
-      flab('Terminal', sel('ev-device', 'deviceId', 'Any terminal', devs.map(d => [d.id, d.id]))),
+      flab('Terminal', sel('ev-device', 'deviceId', 'Any terminal', devs.map(d => [d.id, dname[d.id] || d.id]).sort((x, y) => x[1].localeCompare(y[1])))),
+      flab('Area', sel('ev-area', 'areaId', 'Any area', areaList.map(x => [x, x]))),
       flab('Event', sel('ev-type', 'type', 'Any event', EVENT_KINDS)),
+      flab('Direction', sel('ev-dir', 'direction', 'In and out', [['in', 'In'], ['out', 'Out']])),
+      flab('Method', sel('ev-method', 'method', 'Any method', [['card', 'Card'], ['pin', 'PIN'], ['face', 'Face'], ['fingerprint', 'Fingerprint'], ['qr', 'QR code']])),
+      flab('Person type', sel('ev-kind', 'kind', 'Anyone', [['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']])),
+      opt.departments.length ? flab('Department', sel('ev-dep', 'department', 'Any department', opt.departments.map(x => [x, x]))) : '',
+      opt.companies.length ? flab('Company', sel('ev-comp', 'company', 'Any company', opt.companies.map(x => [x, x]))) : '',
       flab('Person', inp('ev-person', 'person', 'search', { placeholder: 'Name or number' })),
-      filtered ? h('button', { id: 'ev-clear', onclick: () => { evF = { offset: 0 }; render(); } }, 'Clear filters') : ''));
+      flab('Reason contains', inp('ev-reason', 'reason', 'search', { placeholder: 'e.g. unknown card' }))),
+      h('div', { class: 'row', style: 'margin:0;font-size:13px' }, h('span', { class: 'mute' }, 'Quick:'), quick('Today', 0), quick('Last 24 hours', 24), quick('Last 7 days', 168),
+        filtered ? h('button', { id: 'ev-clear', onclick: () => { evF = { offset: 0 }; savePrefs({ events: {} }); render(); } }, 'Clear filters') : '',
+        h('span', { class: 'mute', style: 'margin-left:auto' }, 'Click a terminal, area, event, person or reason in the list to show only that. Your filters are remembered.')));
     const pager = h('div', { class: 'row', style: 'margin-top:10px;align-items:center' },
       h('span', { class: 'mute', id: 'ev-count' }, found.total ? `Showing ${evF.offset + 1} to ${evF.offset + list.length} of ${found.total}` + (filtered ? ' matching' : '') : filtered ? 'Nothing matches these filters.' : 'No events yet.'),
       evF.offset ? h('button', { id: 'ev-prev', onclick: () => { evF.offset = Math.max(0, evF.offset - PAGE); render(); } }, 'Newer') : '',
@@ -686,9 +770,11 @@ const views = {
       asg.hidden = false; asg.scrollIntoView({ block: 'nearest' });
     };
     const canAssign = role === 'admin' || role === 'operator';
-    return [bar, asg, h('div', { class: 'card' }, table(['Time', 'Device', 'Event', 'User', 'Reason', ''], list.map(e => [
-      fmt(e.time), e.deviceId, h('span', { class: e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : '' }, e.type.replace(/_/g, ' ')), names[e.userId] || e.userId || '',
-      (e.reason || '') + (e.cardEnding ? ` (card ending ${e.cardEnding}${e.cardHolder ? ', assigned to ' + e.cardHolder + ' here' : ''})` : ''),
+    const drill = (k, v, text, cls) => v ? h('button', { class: 'lnk ev-drill' + (cls ? ' ' + cls : ''), title: 'Show only this', onclick: () => set(k, v) }, text) : '';
+    return [bar, asg, h('div', { class: 'card' }, table(['Time', 'Terminal', 'Area', 'Way', 'Event', 'Person', 'Method', 'Reason', ''], list.map(e => [
+      fmt(e.time), drill('deviceId', e.deviceId, dname[e.deviceId] || e.deviceId), drill('areaId', e.areaId, e.areaId), e.direction === 'in' ? 'In' : e.direction === 'out' ? 'Out' : '',
+      drill('type', e.type, e.type.replace(/_/g, ' '), e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : ''), names[e.userId] ? drill('person', names[e.userId], names[e.userId]) : e.userId || '', e.credentialType || '',
+      h('span', {}, drill('reason', e.reason, e.reason || ''), e.cardEnding ? ` (card ending ${e.cardEnding}${e.cardHolder ? ', assigned to ' + e.cardHolder + ' here' : ''})` : ''),
       e.assignable && canAssign ? h('button', { onclick: () => assign(e) }, 'Assign card') : ''])), pager)];
   },
   async sync() {
@@ -890,6 +976,10 @@ const views = {
     const sync = () => { const d = DEFS[kind.value]; const show = (k, on) => { boxes[k].style.display = on ? 'flex' : 'none'; };
       show('from', d.needs === 'period'); show('to', d.needs === 'period'); show('days', d.needs === 'days');
       for (const k of Object.keys(F)) show(k, d.filters.includes(k) && (F[k].options.length > 1)); };
+    // the last report this user ran, and its filters, come back at the next visit
+    const last = prefs.reports || {}; if (last.kind && DEFS[last.kind]) kind.value = last.kind; if (last.days) days.value = last.days; if (last.from) from.value = last.from; if (last.to) to.value = last.to;
+    for (const k of Object.keys(F)) if (last.filters && last.filters[k] && [...F[k].options].some(o => o.value === last.filters[k])) F[k].value = last.filters[k];
+    const remember = () => savePrefs({ reports: { kind: kind.value, days: days.value, from: from.value, to: to.value, filters: Object.fromEntries(Object.keys(F).filter(k => F[k].value).map(k => [k, F[k].value])) } });
     kind.onchange = sync; sync();
     const params = () => { const d = DEFS[kind.value], p = {};
       if (d.needs === 'period') { p.from = new Date(from.value).toISOString(); p.to = new Date(new Date(to.value).getTime() + 59_999).toISOString(); } // the box has minute precision: include the whole minute
@@ -899,7 +989,7 @@ const views = {
     const query = fmt2 => `reports/${kind.value}?${new URLSearchParams({ ...params(), ...(fmt2 ? { format: fmt2 } : {}) })}`;
     const TIMES = /^(time|since|expiresAt|firstIn|lastOut)$/;
     const run = async () => { try {
-      const r = await api('GET', query());
+      remember(); const r = await api('GET', query());
       note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). ' + (r.filters.length ? r.filters.join('. ') + '. ' : '') + 'Times on screen: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
       out.replaceChildren(r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(r.columns.map(c => c[1]), r.rows.map(x => r.columns.map(([k]) => TIMES.test(k) && x[k] ? fmt(x[k]) : x[k] === true ? 'yes' : x[k] === false ? '' : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.'));
     } catch (e) { warn(e); } };
@@ -1664,7 +1754,7 @@ const views = {
 };
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
-  camStop?.(); scanStop?.(); holdRefresh = false;
+  camStop?.(); scanStop?.(); holdRefresh = false; if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
   const allowed = k => k === 'myVisitors' ? false : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
@@ -1684,7 +1774,8 @@ function showLicence() { const el = $('licmsg'); const t = licence && licence.me
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
 let homeToken = '', supplierView = null;                               // a supplier looking into a client account: the token to go back to, and whose account it is
 async function loadMe() {
-  try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; supplierView = m.supplierView || null; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+  try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; supplierView = m.supplierView || null; showLicence();
+    prefs = await api('GET', 'prefs').catch(() => ({})) || {}; evF = { offset: 0, ...(prefs.events || {}) }; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
   applyBrand(await api('GET', 'branding').catch(() => null));
   const el = $('supmsg'); el.hidden = !supplierView;
   if (supplierView) el.replaceChildren(h('strong', {}, `You are looking into ${supplierView.client}'s account as the supplier. `), 'View only, for 30 minutes. Their audit log shows that you looked. ', h('button', { id: 'sup-leave', onclick: leaveClient }, 'Back to my own account'));
@@ -1693,7 +1784,7 @@ async function enterClient(client) {
   try { const j = await api('POST', `platform/tenants/${encodeURIComponent(client)}/enter`); homeToken = token; token = j.token; alCounts = null; shown = ''; await loadMe(); tab = 'dashboard'; render(); } catch (e) { warn(e); }
 }
 async function leaveClient() { if (!homeToken) return signOut(); try { await api('POST', 'logout'); } catch { /* it ends by itself */ } token = homeToken; homeToken = ''; alCounts = null; shown = ''; await loadMe(); tab = 'platform'; render(); }
-function signOut() { homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { closeDetail(); prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {

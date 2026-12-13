@@ -41,6 +41,7 @@ export class Store {
       create unique index if not exists outbox_dedupe on outbox(tenant,device,person);
       create table if not exists event(tenant text, device text, dev_event_id text, time text, json text,
         primary key(tenant,device,dev_event_id));
+      create index if not exists event_time on event(tenant, time);
       create table if not exists schedule(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists agroup(id text, tenant text, json text, primary key(tenant,id));
       create table if not exists agent(id text primary key, tenant text, site text, name text, hash text unique, created_at text);
@@ -421,13 +422,17 @@ export class Store {
     return (this.db.prepare("select json_extract(json,'$.userId') u, json_extract(json,'$.credentialType') ct, max(time) t from event where tenant=? and json_extract(json,'$.type')='access_granted' and json_extract(json,'$.userId') is not null group by u, ct").all(tenant) as any[])
       .map(r => ({ userId: r.u, type: r.ct ?? undefined, time: r.t }));
   }
-  findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string> } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
+  findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string>; areaId?: string; direction?: string; method?: string; reason?: string } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
     const w = ['tenant=?'], a: any[] = [tenant], list = (xs: string[]) => xs.map(() => '?').join(',');
     if (f.from) { w.push('time>=?'); a.push(f.from); }
     if (f.to) { w.push('time<=?'); a.push(f.to); }
     if (f.deviceId) { w.push('device=?'); a.push(f.deviceId); }
     if (f.devices) { if (!f.devices.size) return { rows: [], total: 0 }; w.push(`device in (${list([...f.devices])})`); a.push(...f.devices); }
     if (f.type) { w.push("json_extract(json,'$.type')=?"); a.push(f.type); }
+    if (f.areaId) { w.push("json_extract(json,'$.areaId')=?"); a.push(f.areaId); }
+    if (f.direction) { w.push("json_extract(json,'$.direction')=?"); a.push(f.direction); }
+    if (f.method) { w.push("json_extract(json,'$.credentialType')=?"); a.push(f.method); }
+    if (f.reason) { w.push("json_extract(json,'$.reason') like ? escape '\\'"); a.push('%' + f.reason.replace(/[\\%_]/g, c => '\\' + c) + '%'); }
     if (f.userIds) { if (!f.userIds.length) return { rows: [], total: 0 }; w.push(`json_extract(json,'$.userId') in (${list(f.userIds)})`); a.push(...f.userIds); }
     const where = w.join(' and ');
     return { total: Number((this.db.prepare(`select count(*) as n from event where ${where}`).get(...a) as any).n),
