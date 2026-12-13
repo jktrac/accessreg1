@@ -449,6 +449,7 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 | Automatic suspension, planned suspension (leave) and their notices | | | yes |
 | Deleted people stay on record, with biometric data kept for a set time | | | yes |
 | Block list, with an alarm and a notice | | | yes |
+| Telegram notices to hosts | | | yes |
 | User types with rights, site/area limits | | | yes |
 | Site agents | | | yes |
 | AI connection | | | yes |
@@ -512,6 +513,17 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - **Audit**: filter by from/to time, who, what (one action, or a whole group such as all "person" actions) and any text in the entry. Paged the same way. "Download CSV" gives every matching entry (up to 50,000), and the download is itself recorded as `audit.export`.
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
+
+## Telegram notices to hosts
+
+Licence module **Telegram notices to hosts** (Enterprise by default). Set up under **Settings > Telegram notices to hosts**; the steps are on that card.
+
+- A Telegram bot cannot write to someone first. Each host gets a **personal link** from their record under People ("Get their link", or "Email them the link"). They open it in Telegram and press Start; from then on the bot can reach them. A link works once and for 14 days; a new link replaces the old one.
+- Linked hosts get the visitor notices by Telegram as well as by email: arrived, left, not checked out in time, and optionally each door.
+- The host can stop them by sending `/stop` to the bot; an admin can Unlink on the person's record.
+- The supplier's bot serves every client unless a client sets up a bot of their own. The token is stored encrypted and never shown again.
+- Messages are fetched by asking Telegram for updates every 5 seconds, which needs only an outbound internet connection: it works on a local installation with no public address.
+- Telegram is free. Messages are tried three times; the card lists the last 50 since the server started (this list is not kept across a restart).
 
 ## Supplier support: looking into a client account
 

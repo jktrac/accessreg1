@@ -46,6 +46,8 @@ export class VisitService {
   }
   /** Set at start-up when WhatsApp notices are available: queues one for the host and says what happened, or returns undefined when WhatsApp is not in use. */
   whatsapp?: (tenant: string, host: Person, kind: 'arrived' | 'left' | 'overstay' | 'door', params: string[], now: number) => string | undefined;
+  /** The same notices by Telegram, to hosts who have linked it. */
+  telegram?: (tenant: string, host: Person, kind: 'arrived' | 'left' | 'overstay' | 'door', params: string[], now: number) => string | undefined;
   /** Set at start-up: whether the account has a mail server. Without one, notices are recorded but cannot be sent. */
   mailReady?: (tenant: string) => boolean;
 
@@ -75,7 +77,8 @@ export class VisitService {
       : this.svc.store.emailsSince(tenant, hourAgo) >= MAX_PER_HOUR ? 'the hourly email limit was reached' : undefined;
     // WhatsApp beside the email, where the account uses it and the host agreed
     let viaWa: string | undefined; try { viaWa = host && wa ? this.whatsapp?.(tenant, host, kind as any, wa, now) : undefined; } catch (err) { console.error('whatsapp notice error', err); }
-    this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId: v.id, toPersonId: host?.id, toEmail: host?.email, message, status: (why ? `not sent: ${why}` : 'emailed') + (viaWa ? `; WhatsApp ${viaWa}` : '') });
+    let viaTg: string | undefined; try { viaTg = host && wa ? this.telegram?.(tenant, host, kind as any, wa, now) : undefined; } catch (err) { console.error('telegram notice error', err); }
+    this.svc.store.addNotification(tenant, { at: new Date(now).toISOString(), kind, visitId: v.id, toPersonId: host?.id, toEmail: host?.email, message, status: (why ? `not sent: ${why}` : 'emailed') + (viaWa ? `; WhatsApp ${viaWa}` : '') + (viaTg ? `; Telegram ${viaTg}` : '') });
     if (why) return false;
     this.svc.store.queueEmail(tenant, { to: [host!.email!], subject: message, text: `${message}\n\nVisit: ${v.visitorName}${v.company ? ` (${v.company})` : ''}, ${v.purpose}.\n\n--\nYou receive this because you are the host of this visit in Access Register.`, rule: 'Host notice', at: new Date(now).toISOString() }, now);
     return true;

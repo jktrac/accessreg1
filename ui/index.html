@@ -512,6 +512,13 @@ const views = {
         sect('Contact'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mobile number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
         h('label', { style: 'display:block;margin-top:8px;font-size:13px' }, wao, ' Has agreed to receive WhatsApp notices on their mobile number (used for hosts, where WhatsApp notices are switched on)'),
+        ...(licensed('telegram') && !isNew && p.kind !== 'visitor' ? [(() => { const box = h('div', { id: 'ed-tg', style: 'margin-top:8px;font-size:13px' });
+          const draw = (link) => box.replaceChildren(h('strong', {}, 'Telegram: '), p.telegramChatId ? `linked${p.telegramName ? ' as ' + p.telegramName : ''} since ${fmt(p.telegramLinkedAt)}  ` : 'not linked. The person has to open a personal link and press Start; a bot cannot write to someone first.  ',
+            ...(has('people', 'e') ? (p.telegramChatId ? [h('button', { id: 'ed-tgtest', onclick: async () => { try { await api('POST', `people/${p.id}/telegram/test`); $('ed-tgmsg').textContent = 'Test message sent.'; } catch (e) { warn(e); } } }, 'Send a test'), ' ', h('button', { id: 'ed-tgunlink', onclick: async () => { try { await api('DELETE', `people/${p.id}/telegram`); p.telegramChatId = undefined; draw(); } catch (e) { warn(e); } } }, 'Unlink')]
+              : [h('button', { id: 'ed-tglink', onclick: async () => { try { draw(await api('POST', `people/${p.id}/telegram`, { email: false })); } catch (e) { warn(e); } } }, 'Get their link'), ' ', p.email ? h('button', { id: 'ed-tgmail', onclick: async () => { try { const r = await api('POST', `people/${p.id}/telegram`, { email: true }); draw(r); $('ed-tgmsg').textContent = r.emailed ? `Emailed to ${p.email}.` : 'Not emailed: no mail server is set up. Give them the link below.'; } catch (e) { warn(e); } } }, 'Email them the link') : '']) : []),
+            h('span', { id: 'ed-tgmsg', class: 'ok', style: 'margin-left:8px' }),
+            link ? h('div', { style: 'margin-top:6px' }, 'Their personal link, valid for ' + link.validDays + ' days: ', h('input', { id: 'ed-tgurl', readonly: '', value: link.url, style: 'min-width:420px', onclick: ev => ev.target.select() })) : '');
+          draw(); return box; })()] : []),
         h('div', { style: 'margin-top:10px;font-size:13px', ...(licensed('messaging') ? {} : { hidden: '' }) }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
@@ -1403,7 +1410,7 @@ const views = {
       : bk.lastAt ? h('p', { class: (Date.now() - Date.parse(bk.lastAt) > 36 * 3600e3) ? 'bad' : '' }, `Last backup: ${fmt(bk.lastAt)} (${Math.max(1, Math.round(bk.lastBytes / 1024))} KB). ${bk.kept} kept.`)
       : h('p', { class: 'mute' }, 'No backup yet. The first one is made about half a minute after the app starts.'),
       h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
-    if (admin && (licensed('alerts') || licensed('schedules') || licensed('lifecycle') || licensed('blocklist'))) {   // the mail server serves both alerts and scheduled reports
+    if (admin && (licensed('alerts') || licensed('schedules') || licensed('lifecycle') || licensed('blocklist') || licensed('telegram'))) {   // the mail server serves both alerts and scheduled reports
       const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), licensed('alerts') ? api('GET', 'alerts') : { rules: [], triggers: {} }, api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
       const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));
       const mh = h('input', { id: 'em-host', value: mail.host || '', placeholder: 'smtp.example.co.za' }), mp = h('input', { id: 'em-port', type: 'number', value: String(mail.port || 587), style: 'width:90px' });
@@ -1460,6 +1467,24 @@ const views = {
         h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'al-new', onclick: () => form(null) }, 'New alert')), box));
       cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email log'), log.length ? table(['Queued', 'Alert', 'To', 'Subject', 'Result'], log.map(e => [fmt(e.queuedAt), e.rule || '', h('span', { style: 'white-space:normal' }, e.to.join(', ')), h('span', { style: 'white-space:normal' }, e.subject),
         e.sentAt ? h('span', { class: 'ok' }, 'sent ' + fmt(e.sentAt)) : h('span', { class: 'bad', style: 'white-space:normal' }, (e.givenUp ? 'gave up after 5 tries: ' : `try ${e.attempts} failed, will retry: `) + (e.error || 'waiting to be sent'))])) : h('p', { class: 'mute' }, 'Nothing sent yet.')));
+    }
+    if (admin && licensed('telegram')) {
+      const T = await api('GET', 'settings/telegram').catch(() => null);
+      if (T) {
+        const on = h('input', { type: 'checkbox', id: 'tg-on' }); on.checked = T.settings.enabled; const doors = h('input', { type: 'checkbox', id: 'tg-doors' }); doors.checked = T.settings.doors; on.disabled = doors.disabled = readOnly || !T.bot;
+        const tok = h('input', { id: 'tg-token', type: 'password', placeholder: 'Bot token from BotFather', autocomplete: 'off', style: 'min-width:360px' }), msg = h('span', { id: 'tg-msg', class: 'mute' });
+        const save = async () => { try { await api('POST', 'settings/telegram', { enabled: on.checked, doors: doors.checked }); await render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } }; on.onchange = doors.onchange = save;
+        cards.push(h('div', { class: 'card', id: 'tg-card' }, h('h3', {}, 'Telegram notices to hosts'),
+          h('p', { class: 'mute' }, 'Hosts who have linked Telegram get the same visitor notices there as by email: arrived, left, not checked out in time. Telegram itself is free.'),
+          T.bot ? h('p', { id: 'tg-bot' }, 'Bot: ', h('strong', {}, '@' + T.bot.username), T.bot.via === 'supplier' ? ' (your supplier\'s bot)' : ' (your own bot)', '  ·  ', `${T.linked} ${T.linked === 1 ? 'person has' : 'people have'} linked Telegram`) : h('p', { class: 'bad', id: 'tg-nobot' }, 'No bot is set up yet.'),
+          h('label', { style: 'display:block;font-size:14px' }, on, ' Send Telegram notices to hosts'), h('label', { style: 'display:block;font-size:14px;margin-top:4px' }, doors, ' Also a message at every door the visitor enters or leaves by'),
+          h('h3', { style: 'margin:16px 0 4px;font-size:14px' }, T.own.configured ? 'Your own bot' : T.bot ? 'Use a bot of your own instead (optional)' : 'Set up a bot'),
+          steps('tg-steps', [['In Telegram, open a chat with @BotFather', 'BotFather is Telegram\'s own bot for making bots. Search for it by that name; it has a blue tick.'], ['Send /newbot and answer its two questions', 'A display name (for example "Acme Access notices") and a username that ends in "bot".'], ['Copy the token it gives you', 'It looks like 123456789:AA... Paste it below and press Save bot. Keep it private: whoever has it controls the bot.'],
+            ['Give each host their personal link', 'On the person\'s record under People, press "Get their link" or "Email them the link". They open it in Telegram and press Start. A bot cannot write to someone who has not done this.']]),
+          readOnly ? '' : h('div', { class: 'row' }, tok, h('button', { class: 'primary', id: 'tg-save', onclick: async () => { msg.textContent = 'Checking with Telegram…'; msg.className = 'mute'; try { await api('POST', 'settings/telegram/bot', { token: tok.value }); await render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save bot'),
+            T.own.configured ? h('button', { id: 'tg-remove', onclick: async () => { if (!confirm('Remove your own bot? People who linked through it will have to link again.')) return; try { await api('DELETE', 'settings/telegram/bot'); render(); } catch (e) { warn(e); } } }, 'Remove bot') : '', msg),
+          T.log.length ? [h('h3', { style: 'margin:16px 0 4px;font-size:14px' }, 'Recent messages (since the server last started)'), table(['Time', 'To', 'Message', 'Result'], T.log.map(x => [fmt(x.at), x.to, h('span', { style: 'white-space:normal' }, x.text), h('span', { class: x.result === 'sent' ? 'ok' : 'bad', style: 'white-space:normal' }, x.result)]))] : ''));
+      }
     }
     if (admin && licensed('keeprecords')) {
       const D = await api('GET', 'settings/deleted-people').catch(() => null);

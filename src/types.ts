@@ -62,6 +62,8 @@ export interface Person {
   mealCode?: string;
   /** Has agreed to be sent WhatsApp notices on their mobile number (WhatsApp requires the person's consent). */
   whatsappOptIn?: boolean;
+  /** Telegram: the chat this person opened with the bot (they must start it themselves), and the name Telegram gave for them. */
+  telegramChatId?: string; telegramName?: string; telegramLinkedAt?: string;
   // ---- block list, and deletion that keeps the record
   blockedAt?: string; blockedBy?: string; blockReason?: string;
   /** Deleted but kept on record: off every terminal, cards and PIN withdrawn. */

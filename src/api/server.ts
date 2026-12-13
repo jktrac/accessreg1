@@ -25,6 +25,7 @@ import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
 import { EMAP_ICONS, type EmapService } from '../emap.ts';
 import { ALARM_EVENTS, type AlarmService } from '../alarms.ts';
 import type { ProfileService } from '../profiles.ts';
+import type { TelegramService } from '../telegram.ts';
 import { NOTICES, NOTICE_MODULE, METHODS, type LifecycleService } from '../lifecycle.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
@@ -55,7 +56,7 @@ export interface ApiOptions {
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
   /** Site maps with terminals on them, and the alarm panel. */
-  emaps?: EmapService; alarms?: AlarmService; lifecycle?: LifecycleService; profiles?: ProfileService;
+  emaps?: EmapService; alarms?: AlarmService; lifecycle?: LifecycleService; profiles?: ProfileService; telegram?: TelegramService;
   /** WhatsApp notices to hosts. */
   whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
@@ -238,6 +239,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
           : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
           : (a === 'people' && c === 'suspensions') || (a === 'lifecycle' && b === 'run') ? 'lifecycle'
+          : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
           : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
@@ -648,6 +650,24 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'area' && m === 'POST') { svc.placeArea(tenant, body.areaId, body.parentId, actor); return send(200, { ok: true }); }
         if (b && !c && m === 'POST') return send(200, svc.savePlace(tenant, { id: b, name: body.name, parentId: body.parentId }, actor));
         if (b && !c && m === 'DELETE') { svc.deletePlace(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (opts.telegram) {
+        const tg = opts.telegram;
+        if (a === 'settings' && b === 'telegram') {
+          need('admin');
+          const view = () => { const via = tg.botFor(tenant); return { own: tg.shown(tenant), bot: via ? { username: via.username, via: via.via } : null, settings: tg.settings(tenant), notReady: tg.notReady(tenant) ?? null, log: tg.log(tenant), linked: svc.store.listPeople(tenant).filter(p => p.telegramChatId).length }; };
+          if (!c && m === 'GET') return send(200, view());
+          if (!c && m === 'POST') { tg.setSettings(tenant, body, actor); return send(200, view()); }
+          if (c === 'bot' && m === 'POST') { await tg.setBot(tenant, body.token, actor); return send(200, view()); }
+          if (c === 'bot' && m === 'DELETE') { tg.removeBot(tenant, actor); return send(200, view()); }
+        }
+        if (a === 'people' && b && c === 'telegram' && !d && m === 'POST') {       // a personal link; with email:true it is also sent to the person
+          const link = tg.linkFor(tenant, b, actor), p = svc.store.getPerson(tenant, b)!; let emailed = false;
+          if (body.email === true && p.email && (!opts.alerts || opts.alerts.mailSettings(tenant))) { svc.store.queueEmail(tenant, { to: [p.email], subject: 'Get your visitor notices on Telegram', text: `Hello ${p.firstName},\n\nTo receive notices about your visitors on Telegram, open this link on the phone or computer where you use Telegram, and press Start:\n\n${link.url}\n\nThe link is for you alone and works for ${link.validDays} days. You can stop the notices at any time by sending /stop in that chat.\n\n--\nSent by Access Register.`, rule: 'Telegram link', at: new Date().toISOString() }); emailed = true; }
+          return send(200, { ...link, emailed });
+        }
+        if (a === 'people' && b && c === 'telegram' && d === 'test' && m === 'POST') { tg.test(tenant, b); return send(200, { ok: true }); }
+        if (a === 'people' && b && c === 'telegram' && !d && m === 'DELETE') { tg.unlink(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (a === 'groups' && b && c === 'clone' && m === 'POST') { need('admin'); return send(201, svc.cloneGroup(tenant, b, body.name, actor)); }
       if (a === 'groups' && b && !c && m === 'POST') { need('admin'); if (!svc.store.listGroups(tenant).some(g => g.id === b)) throw new HttpError(404, 'access group not found'); const { tenantId: _t, ...safe } = body; return send(200, svc.saveGroup(tenant, { ...safe, id: b }, actor)); }
