@@ -5,34 +5,17 @@ import type { Person, Schedule } from './types.ts';
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import { siteOffset } from './reports.ts';
+import { weekOf, mergeBands as merge, type DayBands } from './schedule.ts';
+export { weekOf, type DayBands };
 
 const DATE = /^\d{4}-\d\d-\d\d$/;
 export interface RosterEntry { id: string; from: string; profileId: string | null }
-/** One day of a chart: the stretches of the day, in minutes from midnight, when access is allowed. */
-export type DayBands = [number, number][];
 export interface AccessChart {
   kind: 'group' | 'profile'; id: string; name: string; people: number;
   /** For a profile: the groups in it. */ groups: { id: string; name: string; schedule: string }[];
   areas: { areaId: string; terminals: string[]; /** Sunday first. */ days: DayBands[]; always: boolean; via: string[] }[];
   /** Dates on which a schedule used here is closed all day. */ holidays: string[];
 }
-const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-/** The week a schedule allows, day by day. A band past midnight is split: the part after midnight falls on the next day. */
-export function weekOf(s: Schedule | undefined): DayBands[] {
-  const days: DayBands[] = Array.from({ length: 7 }, () => []);
-  if (!s) return days.map(() => [[0, 1440]] as DayBands);            // no schedule: always
-  for (const w of s.windows) for (const d of w.days) {
-    const a = mins(w.start), b = mins(w.end);
-    if (a < b) days[d].push([a, b]); else if (a > b) { days[d].push([a, 1440]); if (b > 0) days[(d + 1) % 7].push([0, b]); }
-  }
-  return days.map(merge);
-}
-function merge(list: DayBands): DayBands {
-  const out: DayBands = [];
-  for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]); }
-  return out;
-}
-
 export class ProfileService {
   private svc: AccessService;
   constructor(svc: AccessService) { this.svc = svc; }

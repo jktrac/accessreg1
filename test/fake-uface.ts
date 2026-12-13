@@ -12,6 +12,10 @@ export class FakeUface {
   records: any[] = [];
   calls: string[] = [];
   doorOpened = 0;
+  /** person id -> the daily time windows it was given, as sent. */
+  passtimes = new Map<string, string>();
+  /** Set to make the terminal refuse time windows, as a firmware without them would. */
+  noPasstime = false;
   capturing = '';
   pinMode = true;
   timeZone = 'Asia/Shanghai';
@@ -58,6 +62,8 @@ export class FakeUface {
           this.people.set(person.id, person); return reply(true, person);
         }
         case 'person/find': { const l = p('id') === '-1' ? [...this.people.values()] : this.people.has(p('id')) ? [this.people.get(p('id'))] : []; if (l.length) return reply(true, l); return p('id') === '-1' ? reply(true, undefined, 'The number of database personnel is 0') : reply(false, undefined, 'Staff ID does not exist, please call staff registration interface first'); } // both seen on a real terminal
+        case 'person/createPasstime': { if (this.noPasstime) return reply(false, undefined, 'Illegal parameter'); if (!this.people.has(p('personId'))) return reply(false, undefined, 'person not exist'); if (!/^(\d\d:\d\d:\d\d,\d\d:\d\d:\d\d)(,\d\d:\d\d:\d\d,\d\d:\d\d:\d\d){0,2}$/.test(p('passtime'))) return reply(false, undefined, 'Illegal parameter'); this.passtimes.set(p('personId'), p('passtime')); return reply(true); }
+        case 'person/deletePasstime': this.passtimes.delete(p('personId')); return reply(true);
         case 'person/delete': {
           if (!this.people.delete(p('id'))) return reply(false, undefined, 'person not exist');
           for (const [k, f] of this.faces) if (f.personId === p('id')) this.faces.delete(k);

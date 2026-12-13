@@ -1,4 +1,5 @@
 import type { AccessGroup, Credential, Device, DeviceUser, Person } from '../types.ts';
+import { todaysBands, fitBands } from '../schedule.ts';
 import type { DriverHost } from '../drivers/host.ts';
 import type { OutboxRow, Store } from '../store.ts';
 
@@ -69,6 +70,21 @@ export class SyncEngine {
   }
 
   /** Call whenever a person/credential changes: queue the change for every device in the tenant. */
+  private offset(tenantId: string): number { try { const r = this.store.getSetting(tenantId, 'tna.rules'); if (r) { const o = Number(JSON.parse(r).tzOffsetMinutes); if (Number.isFinite(o)) return o; } } catch { /* default */ } return 120; }
+  /** Terminals that are sent each person's times for the day need them again when the day changes. Call often; it acts once per site day. */
+  newDay(now = Date.now()): number {
+    let n = 0;
+    for (const tenantId of this.store.tenants()) {
+      const devices = this.store.listDevices(tenantId).filter(d => d.enforceSchedules); if (!devices.length) continue;
+      const today = new Date(now + this.offset(tenantId) * 60_000).toISOString().slice(0, 10); if (this.store.getSetting(tenantId, 'sync.day') === today) continue;
+      this.store.setSetting(tenantId, 'sync.day', today);
+      const people = this.store.listPeople(tenantId);
+      this.store.tx(() => { for (const d of devices) for (const p of people) { this.store.enqueue(tenantId, d.id, 'upsertUser', p.id); n++; } });
+    }
+    return n;
+  }
+  /** Send everyone to one terminal again (its settings changed). */
+  resend(tenantId: string, deviceId: string) { this.store.tx(() => { for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, deviceId, 'upsertUser', p.id); }); }
   personChanged(tenantId: string, personId: string, removed = false) {
     for (const d of this.store.listDevices(tenantId))
       this.store.enqueue(tenantId, d.id, removed ? 'deleteUser' : 'upsertUser', personId);
@@ -126,7 +142,7 @@ export class SyncEngine {
             if (row.op === 'pushConfig') {
               const caps = driver.capabilities();
               const relevant = groupsFor(device, groups);
-              if (relevant.some(g => g.scheduleId) && !caps.schedules)
+              if (relevant.some(g => g.scheduleId) && !caps.schedules && !(caps.dailyWindows && device.enforceSchedules))
                 this.warn({ deviceId: device.id, personId: CONFIG_KEY, message: 'device cannot enforce schedules; time restrictions are NOT applied on this device' });
               if (caps.schedules && driver.pushSchedules) {
                 const used = new Set(relevant.map(g => g.scheduleId).filter(Boolean));
@@ -139,6 +155,13 @@ export class SyncEngine {
               if (!person || !eligible(person, device, groups)) await driver.deleteUser(row.personId);
               else {
                 const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
+                const caps = driver.capabilities();
+                if (device.enforceSchedules && caps.dailyWindows) {          // a terminal that knows only "these times, every day" is told today's times
+                  const all = this.store.listSchedules(row.tenantId), mine = groupsFor(device, groups).filter(g => person.accessGroupIds.includes(g.id));
+                  const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId));
+                  if (today === null || !mine.length) user.dayBands = null;
+                  else { const fit = fitBands(today, caps.dailyWindows); user.dayBands = fit.bands; if (fit.widened) warnings.push(`today's schedule has more time bands than this terminal holds (${caps.dailyWindows}); the closest ones were joined, so access is slightly wider than the schedule`); }
+                }
                 warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));
                 const res = await driver.upsertUser(user);
             const said = res && Array.isArray(res.warnings) ? res.warnings.filter(w => typeof w === 'string').slice(0, 5) : [];

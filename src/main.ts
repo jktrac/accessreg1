@@ -147,7 +147,7 @@ setInterval(() => { telegram.poll().catch(e => console.error('telegram error', e
 setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
-setInterval(() => { profiles.applyAll(); }, 60_000).unref();            // roster entries whose date has come
+setInterval(() => { profiles.applyAll(); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
 setInterval(() => { try { lifecycle.sweep(); } catch (e) { console.error('suspension sweep error', e); } }, 5 * 60_000).unref(); // leave starts and ends; people and methods without activity once an hour
 setInterval(() => { try { schedules.tick(); } catch (e) { console.error('scheduled report error', e); } }, 30_000).unref();
 setInterval(() => { alerts.checkDevices().catch(e => console.error('device check error', e)); try { store.purgeEmails(Date.now() - 30 * 86_400_000); } catch { /* next round */ } }, 60_000).unref();

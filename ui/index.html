@@ -245,16 +245,18 @@ const views = {
       const wipe = h('input', { type: 'checkbox', id: 'de-wipe' }); wipe.checked = true;
       const noTna = h('input', { type: 'checkbox', id: 'de-notna' }); noTna.checked = !!d.excludeFromTna;
       const noApb = h('input', { type: 'checkbox', id: 'de-noapb' }); noApb.checked = !!d.excludeFromApb;
+      const enf = h('input', { type: 'checkbox', id: 'de-enforce' }); enf.checked = !!d.enforceSchedules;
       const tz = h('input', { id: 'de-tz', value: d.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Johannesburg', title: 'Time zone name, e.g. Africa/Johannesburg', style: 'min-width:220px' }), clk = h('span', { id: 'de-clockmsg', class: 'mute' });
       dedit.replaceChildren(h('h3', {}, 'Edit ' + d.name),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), fld('New terminal password', pw)),
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Area', ar), fld('Site', si), fld('Direction', di)),
         h('label', { style: 'display:block;margin-top:10px' }, noTna, ' Do not count this reader for time & attendance (an internal door, for example)'),
         h('label', { style: 'display:block;margin-top:6px' }, noApb, ' Leave this reader out of anti-passback (swipes here are not checked and do not change where a person is)'),
+        d.vendor === 'uface' ? h('label', { id: 'de-enforce-row', style: 'display:block;margin-top:6px;white-space:normal' }, enf, ' Enforce schedules on this terminal. Each person is sent their allowed times for today, and again every midnight. The terminal holds 3 time windows a day per person; more are joined to the closest. Leave unticked until you have tried it on this terminal: this part has not been run on real firmware yet.') : '',
         h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
           err.textContent = '';
-          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked, excludeFromApb: noApb.checked }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked, excludeFromApb: noApb.checked, ...(d.vendor === 'uface' ? { enforceSchedules: enf.checked } : {}) }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
         ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),

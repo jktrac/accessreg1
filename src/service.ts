@@ -115,7 +115,7 @@ export class AccessService {
   }
 
   /** Change a device's name or area. An area change re-evaluates who may be on every device. */
-  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string; excludeFromTna?: boolean; excludeFromApb?: boolean }, actor = 'system'): Device {
+  updateDevice(tenantId: string, id: string, patch: { name?: string; areaId?: string | null; direction?: string | null; host?: string; port?: number | null; siteId?: string | null; password?: string; excludeFromTna?: boolean; excludeFromApb?: boolean; enforceSchedules?: boolean }, actor = 'system'): Device {
     const d = this.store.listDevices(tenantId).find(x => x.id === id);
     if (!d) throw new HttpError(404, 'device not found');
     const next: Device = { ...d };
@@ -135,6 +135,9 @@ export class AccessService {
     }
     if (patch.siteId !== undefined) next.siteId = patch.siteId || undefined;
     if (patch.excludeFromTna !== undefined) { if (typeof patch.excludeFromTna !== 'boolean') throw new HttpError(400, 'excludeFromTna must be true or false'); next.excludeFromTna = patch.excludeFromTna || undefined; }
+    let resend = false;
+    if (patch.enforceSchedules !== undefined) { if (typeof patch.enforceSchedules !== 'boolean') throw new HttpError(400, 'enforceSchedules must be true or false'); resend = !!d.enforceSchedules !== patch.enforceSchedules; next.enforceSchedules = patch.enforceSchedules || undefined; }
+    if (resend) queueMicrotask(() => { try { this.engine.resend(tenantId, id); } catch (e) { console.error('resend error', e); } });
     if (patch.excludeFromApb !== undefined) { if (typeof patch.excludeFromApb !== 'boolean') throw new HttpError(400, 'excludeFromApb must be true or false'); next.excludeFromApb = patch.excludeFromApb || undefined; }
     if (patch.password !== undefined && patch.password !== '') {
       if (typeof patch.password !== 'string' || patch.password.length > 128) throw new HttpError(400, 'password must be text of at most 128 characters');
@@ -349,7 +352,7 @@ export class AccessService {
       if (!c.busy) c.busy = this.probeDevices(tenantId, d.id).then(v => { c.value = v; c.at = Date.now(); return v; }).finally(() => { c.busy = undefined; });
       if (opts.fresh) return c.busy;
       // details that can be edited come from the record as it is now, not from the last answer
-      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, excludeFromApb: d.excludeFromApb, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
+      const base = { id: d.id, name: d.name, vendor: d.vendor, timeZone: d.timeZone, excludeFromTna: d.excludeFromTna, excludeFromApb: d.excludeFromApb, enforceSchedules: d.enforceSchedules, host: d.host, port: d.port, siteId: d.siteId, areaId: d.areaId, direction: d.direction };
       c.busy.catch(() => { /* reported through whoever waits for it */ });
       if (c.value && !c.value.online) return { ...c.value, ...base };  // it was not answering a moment ago: do not make the screen wait for it again
       // otherwise give the terminal a moment to answer, and fall back on the last known state if it does not

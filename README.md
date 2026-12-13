@@ -582,7 +582,18 @@ A schedule is an access time zone: the times at which people may transact. Acces
 - A band whose end time is earlier than its start **runs past midnight**: 22:00 to 06:00 ticked for Friday is open from Friday 22:00 to Saturday 06:00. It belongs to the day it starts on.
 - Holidays (dates) close the schedule for the whole day.
 
-A terminal enforces a schedule only if its driver supports schedules. The Uni-Ubi uFace driver does not send schedules to the terminal yet, so on those terminals a person in the group has access at any time.
+A terminal enforces a schedule only if its driver supports it.
+
+**Uni-Ubi uFace terminals** hold no weekly schedules, only a few time windows per person that apply every day. So with **Enforce schedules on this terminal** ticked (Devices > Edit), Access Register works out each person's allowed times for today from every schedule that gives them that terminal, sends them (`person/createPasstime`), and sends the next day's just after midnight, site time.
+
+- A band that began yesterday and runs past midnight counts for this morning. A holiday in a schedule gives no time that day.
+- A person who also has a group with no schedule is not restricted, and any windows are taken off the terminal.
+- The terminal holds 3 windows a day per person. Where a day has more, the closest are joined, which gives slightly more access than the schedule, never less; the Sync screen says so.
+- If the terminal refuses the windows, the person stays on the terminal unrestricted and the Sync screen says so.
+- The tick is off by default, so a terminal in use is not changed by an upgrade. **This part has not been run on a real terminal yet**: the call and its format come from the vendor's sample program, and the limit of 3 is not confirmed.
+- If the server is off over midnight, the day's windows are sent when it starts again; until then the terminal applies yesterday's.
+
+On a uFace terminal a blocked person (suspended, on the block list, deleted) is removed from the terminal, because it has no "blocked" flag. Their face is then seen as a stranger, so a notice or alarm for a suspended or block-listed person can only name them when they use a card.
 
 ## Deleted people kept on record, and the block list
 

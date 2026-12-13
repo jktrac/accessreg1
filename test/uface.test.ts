@@ -239,3 +239,36 @@ test('PINs: generated once, unique, sent to the terminal, cleared when removed, 
   assert.match(fake.people.get(toDeviceId(b.id)).password, /^\d{6}$/);
   fake.stop();
 });
+
+test('schedules on a uFace terminal: with "Enforce schedules" ticked, each person is sent their time windows for today, and again when the day changes', async () => {
+  const { todaysBands, fitBands } = await import('../src/schedule.ts');
+  // the sums first: Wednesday with a day band and the tail of Tuesday's night band; a holiday; more bands than the terminal holds
+  const sc = (windows: any[], holidays: string[] = []) => ({ id: 's', tenantId: T, name: 's', windows, holidays }) as any;
+  const wed = new Date('2027-03-10T08:00:00Z');                           // Wednesday 10:00 at the site (UTC+2)
+  assert.deepEqual(todaysBands([sc([{ days: [1, 2, 3, 4, 5], start: '06:00', end: '14:00' }])], wed, 120), [[360, 840]]);
+  assert.deepEqual(todaysBands([sc([{ days: [2, 3], start: '22:00', end: '06:00' }])], wed, 120), [[0, 360], [1320, 1440]], 'the end of Tuesday night and the start of Wednesday night');
+  assert.deepEqual(todaysBands([sc([{ days: [3], start: '06:00', end: '14:00' }], ['2027-03-10'])], wed, 120), [], 'a holiday: no time today');
+  assert.equal(todaysBands([sc([{ days: [3], start: '06:00', end: '14:00' }]), undefined], wed, 120), null, 'one group without a schedule: no restriction');
+  assert.deepEqual(todaysBands([sc([{ days: [3], start: '06:00', end: '10:00' }]), sc([{ days: [3], start: '09:00', end: '12:00' }])], wed, 120), [[360, 720]], 'two groups: allowed during either');
+  assert.deepEqual(fitBands([[60, 120], [180, 240], [250, 300], [600, 660], [900, 960]], 3), { bands: [[60, 300], [600, 660], [900, 960]], widened: true }); assert.deepEqual(fitBands([[60, 120]], 3), { bands: [[60, 120]], widened: false });
+
+  const { fake, store, svc } = await setup(), dev = store.listDevices(T)[0]; try {
+  const day = svc.saveSchedule(T, { name: 'Days', windows: [0, 1, 2, 3, 4, 5, 6].map(d => ({ days: [d], start: d % 2 ? '06:00' : '07:00', end: '14:00' })) });
+  const g = svc.saveGroup(T, { name: 'Shift', areaIds: dev.areaId ? [dev.areaId] : [], scheduleId: day.id }), free = svc.saveGroup(T, { name: 'Always', areaIds: dev.areaId ? [dev.areaId] : [] });
+  const ann = svc.savePerson(T, { firstName: 'Ann', lastName: 'Able', accessGroupIds: [g.id] }), bob = svc.savePerson(T, { firstName: 'Bob', lastName: 'Baker', accessGroupIds: [g.id, free.id] });
+  const now = Date.parse('2027-03-10T08:00:00Z');                           // a Wednesday (day 3: 06:00)
+  await svc.engine.runOnce(now); assert.equal(fake.passtimes.size, 0, 'nothing is sent until the terminal is ticked, so a terminal in use is not changed by an upgrade');
+  svc.updateDevice(T, dev.id, { enforceSchedules: true }, 'boss'); await new Promise(r => setTimeout(r, 5)); await svc.engine.runOnce(now);
+  assert.deepEqual([fake.passtimes.get(toDeviceId(ann.id)), fake.passtimes.has(toDeviceId(bob.id))], ['06:00:00,14:00:00', false], 'Ann: today\'s window. Bob also has a group with no schedule: no restriction.');
+  // the next morning (Thursday: 07:00) the terminal is told again
+  const next = Date.parse('2027-03-10T22:01:00Z'); assert.ok(svc.engine.newDay(next) > 0); assert.equal(svc.engine.newDay(next + 60_000), 0, 'once a day'); await svc.engine.runOnce(next);
+  assert.equal(fake.passtimes.get(toDeviceId(ann.id)), '07:00:00,14:00:00');
+  // a holiday today: one second of access, which is none
+  svc.saveSchedule(T, { ...day, holidays: ['2027-03-11'] }); await svc.engine.runOnce(next); assert.equal(fake.passtimes.get(toDeviceId(ann.id)), '00:00:00,00:00:01');
+  // Ann is given the unrestricted group: her windows are taken off the terminal
+  svc.savePerson(T, { ...store.getPerson(T, ann.id)!, accessGroupIds: [g.id, free.id] }); await svc.engine.runOnce(next); assert.equal(fake.passtimes.has(toDeviceId(ann.id)), false);
+  // a firmware that refuses time windows: the person stays on the terminal, and the sync screen says they are not restricted
+  fake.noPasstime = true; const cat = svc.savePerson(T, { firstName: 'Cat', lastName: 'Cole', accessGroupIds: [g.id] }); await svc.engine.runOnce(next);
+  assert.ok(fake.people.has(toDeviceId(cat.id))); assert.ok(svc.engine.warnings.some(w => w.personId === cat.id && /refused the time windows for today/.test(w.message)));
+  } finally { fake.stop(); }
+});

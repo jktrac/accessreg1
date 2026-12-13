@@ -140,6 +140,8 @@ export interface Device {
   host: string;
   port?: number;
   siteId?: string;
+  /** Send each person's times for today to this terminal, so it enforces schedules (terminals with daily time windows only). */
+  enforceSchedules?: boolean;
   areaId?: string;
   /** Which way this reader faces. Used for on-site lists, muster and attendance. 'both' readers cannot tell in from out. */
   direction?: 'in' | 'out' | 'both';
@@ -164,6 +166,8 @@ export interface DeviceUser {
   validTo?: string;
   accessGroupIds: string[];
   blocked: boolean;
+  /** For terminals that hold only daily time windows: when this person may pass today, in minutes from midnight. null: no restriction. Absent: not worked out (leave the terminal as it is). */
+  dayBands?: [number, number][] | null;
   /** Leave biometric data already on the terminal alone when the core has none of its own for this person. */
   keepUnknownTemplates?: boolean;
 }
@@ -224,4 +228,6 @@ export interface Capabilities {
   realtimeEvents: boolean;
   logPull: boolean;
   userValidity: boolean;
+  /** The terminal holds a few daily time windows per person (no days of the week): how many. The core then sends each person today's times, every day. */
+  dailyWindows?: number;
 }

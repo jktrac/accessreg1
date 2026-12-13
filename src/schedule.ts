@@ -45,3 +45,45 @@ export function isOpen(s: Schedule | undefined, at: Date, tzOffsetMinutes = 0): 
   }
   return false;
 }
+
+/** One day: the stretches, in minutes from midnight, when access is allowed. */
+export type DayBands = [number, number][];
+/** The week a schedule allows, day by day. A band past midnight is split: the part after midnight falls on the next day. */
+export function weekOf(s: Schedule | undefined): DayBands[] {
+  const days: DayBands[] = Array.from({ length: 7 }, () => []);
+  if (!s) return days.map(() => [[0, 1440]] as DayBands);            // no schedule: always
+  for (const w of s.windows) for (const d of w.days) {
+    const a = mins(w.start), b = mins(w.end);
+    if (a < b) days[d].push([a, b]); else if (a > b) { days[d].push([a, 1440]); if (b > 0) days[(d + 1) % 7].push([0, b]); }
+  }
+  return days.map(mergeBands);
+}
+export function mergeBands(list: DayBands): DayBands {
+  const out: DayBands = [];
+  for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]); }
+  return out;
+}
+
+
+/**
+ * What a person may do today at a terminal that only knows "these times, every day": the bands of today, from every schedule of
+ * the groups that give them this terminal. `null` means no restriction (a group without a schedule). A holiday closes that schedule for the day.
+ */
+export function todaysBands(schedules: (Schedule | undefined)[], at: Date, tzOffsetMinutes: number): DayBands | null {
+  const local = new Date(at.getTime() + tzOffsetMinutes * 60_000), day = local.getUTCDay(), date = local.toISOString().slice(0, 10), yesterday = new Date(local.getTime() - 86_400_000).toISOString().slice(0, 10);
+  let out: DayBands = [];
+  for (const s of schedules) {
+    if (!s) return null;
+    // the early-morning tail of a band that began yesterday still counts unless yesterday was a holiday; today's own bands do not count on a holiday
+    const own: DayBands = s.holidays?.includes(date) ? [] : s.windows.filter(w => w.days.includes(day)).map(w => { const a = mins(w.start), b = mins(w.end); return (a < b ? [a, b] : [a, 1440]) as [number, number]; });
+    const tail: DayBands = s.holidays?.includes(yesterday) ? [] : s.windows.filter(w => w.days.includes((day + 6) % 7) && mins(w.end) < mins(w.start) && mins(w.end) > 0).map(w => [0, mins(w.end)] as [number, number]);
+    out = mergeBands([...out, ...own, ...tail]);
+  }
+  return out;
+}
+/** Fit a day's bands into the few a terminal can hold, by joining the ones closest together. Never takes access away; may give a little more. */
+export function fitBands(bands: DayBands, max: number): { bands: DayBands; widened: boolean } {
+  const b = mergeBands(bands.map(x => [...x] as [number, number])); let widened = false;
+  while (b.length > max) { let at = 0; for (let i = 1; i < b.length - 1; i++) if (b[i + 1][0] - b[i][1] < b[at + 1][0] - b[at][1]) at = i; b.splice(at, 2, [b[at][0], b[at + 1][1]]); widened = true; }
+  return { bands: b, widened };
+}

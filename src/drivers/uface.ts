@@ -29,6 +29,9 @@ export class UfaceDriver implements DeviceDriver {
       credentials: ['face', 'card', 'pin'], maxCardsPerUser: 1,
       // The terminal has per-person daily time windows but no weekly schedules or groups, so the core's schedules are not pushed.
       accessGroups: false, schedules: false, antiPassback: false,
+      // Per person the terminal holds a few time windows that apply every day (person/createPasstime). With "Enforce schedules" ticked on the
+      // terminal, the core sends each person's windows for today, every day. Three is the number the vendor's own sample sends two of; NOT yet confirmed on real firmware.
+      dailyWindows: 3,
       remoteDoorOpen: true,
       realtimeEvents: false, // events arrive by polling the terminal's record log (see AccessService.pollLogs)
       logPull: true,
@@ -51,6 +54,8 @@ export class UfaceDriver implements DeviceDriver {
   isConnected() { return this.connected; }
 
   /** One request. The password never appears in an error message. */
+  /** People this driver has given time windows since it started, so windows are only cleared where there were some. */
+  private timed = new Set<string>();
   private async call(method: 'GET' | 'POST', path: string, params: Record<string, string>): Promise<any> {
     const form = new URLSearchParams({ pass: this.pass, ...params });
     const once = (m: 'GET' | 'POST') => fetch(m === 'GET' ? `${this.base}/${path}?${form}` : `${this.base}/${path}`, {
@@ -122,6 +127,15 @@ export class UfaceDriver implements DeviceDriver {
         warnings.push('This terminal is not set up to accept PINs, so the PIN was left out. Switch on password identification on the terminal, then press Sync now.');
       }
     } catch (e: any) { throw e?.refused ? await this.explain(e, u) : e; }
+    // Today's time windows, where the core worked them out for this terminal. A refusal leaves the person on the terminal without windows
+    // (so they are not locked out by a firmware difference) and says so.
+    if (u.dayBands !== undefined) {
+      const hms = (m: number) => m >= 1440 ? '23:59:59' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00`;
+      try {
+        if (u.dayBands === null) { if (this.timed.has(id)) { await this.call('POST', 'person/deletePasstime', { personId: id }); this.timed.delete(id); } }
+        else { await this.call('POST', 'person/createPasstime', { personId: id, passtime: (u.dayBands.length ? u.dayBands : [[0, 0]]).map(([a, b]) => `${hms(a)},${a === 0 && b === 0 ? '00:00:01' : hms(b)}`).join(',') }); this.timed.add(id); }
+      } catch (e: any) { if (!e?.refused) throw e; warnings.push(`The terminal refused the time windows for today (${e.code ?? ''} ${e.message}), so this person is not restricted by time on it.`.replace('  ', ' ')); }
+    }
     // Faces are registration photos (base64 JPEG). The id is derived from the image, so an unchanged photo is never sent twice.
     const want = new Map(u.templates.filter(t => t.type === 'face').slice(0, MAX_FACES).map(t => [faceIdOf(t.data), t.data]));
     // Photos we sent carry our own id prefix. Anything else was enrolled at the terminal itself: those are removed too,
