@@ -513,6 +513,16 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## Supplier support: looking into a client account
+
+On the supplier's **Clients & licences** screen every platform user (owner, administrator, technician) has **View account** beside each client. It opens that client's account to look, for support:
+
+- View only: nothing can be changed, added, deleted or opened.
+- 30 minutes at a time; "Back to my own account" ends it sooner.
+- ID numbers, passport numbers, dates of birth and addresses are masked. Report downloads, the people details report, backups and the AI connection's keys are not available.
+- Each time is written to the client's own audit log as `supplier:<user>` with action `supplier.view`, and to the supplier's audit log.
+- The client can switch it off: **Users > Allow our supplier's support staff to look into this account** (account owner or system admin). While it is off, View account is refused with that reason.
+
 ## Locations: Corporate, campus, building, floor, area
 
 On the **Access** screen, the Locations card holds where things are. Corporate is the client itself (one per client) and is the top of the tree. Under it come campuses, buildings and floors, and under those the areas that terminals are in. **Any level can be skipped**: a building can sit straight under Corporate, a floor straight under a campus, an area straight under a building or under Corporate. A place can only go under a place of a higher level.

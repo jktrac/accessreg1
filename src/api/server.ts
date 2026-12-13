@@ -200,7 +200,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       need('viewer');
       if (m !== 'GET' && !(a === 'logout' || a === 'me')) need('operator');
       // a platform technician looks at everything and changes nothing
-      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
+      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
       const hostOnly = me.hostPersonId;
       if (hostOnly) {
@@ -264,7 +264,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       /** Changing a terminal's settings or clock: a full admin, or System support, whose job is the equipment. Removing a terminal stays with admins. */
       const equipment = () => { if (me.type !== 'support') need('admin'); };
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, platform, type: me.type, typeLabel: platform ? PLATFORM_TYPES['platform-' + platform].label : me.owner ? TENANT_TYPES.owner.label : me.roleName ?? TENANT_TYPES[me.role]?.label ?? me.role, owner: me.owner, readOnly: me.readOnly, host: hostOnly ? { personId: hostOnly } : undefined, version: VERSION });
+      if (me.supplier) {                                               // a supplier looking in: nothing that would hand over data in bulk, or secrets
+        if (a === 'backup' || a === 'ai' || a === 'mcp' || (a === 'reports' && REPORT_DEFS[b ?? '']?.admin) || (a === 'reports' && url.searchParams.get('format'))) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.');
+      }
+      if (a === 'settings' && b === 'supplier-access' && m === 'GET') return send(200, { allowed: svc.store.getSetting(tenant, 'supplier.access') !== 'off' });
+      if (a === 'settings' && b === 'supplier-access' && m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can change this'); svc.store.setSetting(tenant, 'supplier.access', body.allowed === false ? 'off' : 'on'); svc.store.audit(tenant, actor, 'supplier.access', { allowed: body.allowed !== false }); return send(200, { allowed: body.allowed !== false }); }
+      if (a === 'me' && !b && m === 'GET') return send(200, { supplierView: me.supplier ? { client: tenant, by: me.supplier } : undefined, tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, platform, type: me.type, typeLabel: platform ? PLATFORM_TYPES['platform-' + platform].label : me.owner ? TENANT_TYPES.owner.label : me.roleName ?? TENANT_TYPES[me.role]?.label ?? me.role, owner: me.owner, readOnly: me.readOnly, host: hostOnly ? { personId: hostOnly } : undefined, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -284,6 +289,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (!platform) throw new HttpError(403, 'forbidden');
         // owner: everything. Administrator: clients and licences, not the level table. Technician: looks only (refused above for any change).
         if (m !== 'GET' && b === 'levels' && platform !== 'owner') throw new HttpError(403, 'only a platform owner changes what each level contains');
+        if (b === 'tenants' && c && d === 'enter' && m === 'POST' && opts.auth) return send(200, opts.auth.enterClient(me, c));
         if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
           // with each client, what a technician needs to see to help: nothing personal
           tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time, whatsappThisMonth: opts.whatsapp?.billedThisMonth(t.tenant) ?? 0 } })) });
@@ -384,7 +390,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'devices' && b && c === 'open' && m === 'POST') { await svc.openDoor(tenant, b, actor); return send(200, { ok: true }); }
 
-      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !roleAtLeast(me.role, 'operator') || (!!me.access && !me.access.people?.includes('v')) }).filter(p => !scope || scope.hasPerson(p.id)));
+      if (a === 'people' && !b && m === 'GET') return send(200, svc.listPeople(tenant, { maskSensitive: !!me.supplier || !roleAtLeast(me.role, 'operator') || (!!me.access && !me.access.people?.includes('v')) }).filter(p => !scope || scope.hasPerson(p.id)));
       if (a === 'people' && !b && m === 'POST') {
         for (const k of ['firstName', 'lastName']) if (typeof body[k] !== 'string' || !body[k].trim()) throw new HttpError(400, `${k} required`);
         if (scope) {                                                   // a new person must land inside the role's areas, and nowhere else

@@ -89,6 +89,7 @@
 <div id="app" hidden>
   <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
+  <div id="supmsg" class="card" role="status" hidden style="margin:10px 0 0;border-color:var(--accent)"></div>
   <main id="view"></main>
 </div>
 <script>
@@ -1098,7 +1099,9 @@ const views = {
         v.status === 'invited' ? h('button', { onclick: async () => { if (!confirm(`Cancel the visit of ${v.visitorName}?`)) return; try { await api('POST', `visits/${v.id}/cancel`); render(); } catch (e) { warn(e); } } }, 'Cancel') : ''])) : h('p', { class: 'mute' }, 'No visitors yet.'))];
   },
   async admins() {
-    const [list, rr, ty, selfLock] = await Promise.all([api('GET', 'admins'), api('GET', 'roles'), api('GET', 'admins/types'), api('GET', 'settings/self-access').catch(() => ({ locked: false }))]);
+    const [list, rr, ty, selfLock, supAcc] = await Promise.all([api('GET', 'admins'), api('GET', 'roles'), api('GET', 'admins/types'), api('GET', 'settings/self-access').catch(() => ({ locked: false })), api('GET', 'settings/supplier-access').catch(() => ({ allowed: true }))]);
+    const supTick = h('input', { type: 'checkbox', id: 'ad-supplier' }); supTick.checked = supAcc.allowed !== false; supTick.disabled = !(role === 'admin' && !access) || readOnly;
+    supTick.onchange = async () => { try { await api('POST', 'settings/supplier-access', { allowed: supTick.checked }); } catch (e) { warn(e); render(); } };
     // every user type an account can have: the supplier's (on the supplier's own account), the fixed ones, and this account's own
     const GROUPS = [['platform', 'Platform (supplier)'], ['fixed', 'Standard user types'], ['custom', 'Your own user types']];
     const roleSelect = (id, value) => { const el = h('select', { id }, GROUPS.filter(([k]) => ty.types.some(t => t.kind === k)).map(([k, name]) => h('optgroup', { label: name }, ty.types.filter(t => t.kind === k).map(t => h('option', { value: t.id, title: t.about }, t.name)))));
@@ -1149,6 +1152,7 @@ const views = {
     return [h('div', { class: 'card', id: 'ad-card' }, h('h3', {}, 'User accounts'), readOnly ? '' : h('div', { class: 'row' }, u, p, em, r, rp,
         h('button', { class: 'primary', id: 'ad-add', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value, email: em.value.trim() || undefined, personId: needsPerson(r.value) ? rp.value : undefined }); render(); } catch (e) { warn(e); } } }, 'Add account')), readOnly ? '' : about,
       h('label', { id: 'ad-selflock-row', style: 'display:block;margin:10px 0;font-size:13.5px' }, lockTick, ' Users cannot change their own access rights (their own access groups, profile, roster or end date). The account owner and system admins still can. The system knows who a user is from "Own record" below, or from an email address that matches one person on file.'),
+      licence && !superAdmin ? h('label', { id: 'ad-supplier-row', style: 'display:block;margin:10px 0;font-size:13.5px' }, supTick, ' Allow our supplier\'s support staff to look into this account. They can view only, for 30 minutes at a time, ID numbers are hidden from them, and each time is recorded in the audit log.') : '',
       table(['Username', 'User type', 'Email', 'Own record', '2FA', ''], list.map(a => {
         // the account owner is fixed here; a host account says whose it is
         if (a.owner || readOnly) return [a.username, h('span', {}, a.typeLabel + (a.personName ? ` (${a.personName})` : ''), a.owner ? h('span', { class: 'pill ok', style: 'margin-left:8px', title: 'Other admins cannot remove or change this account' }, 'owner') : ''), mailCell(a), selfCell(a), a.totpEnabled ? 'on' : 'off', ''];
@@ -1539,7 +1543,7 @@ const views = {
     const mayEdit = d.myPlatformType !== 'tech', mayLevels = d.myPlatformType === 'owner';
     if (!mayLevels) { for (const r of Object.values(grid)) for (const el of Object.values(r)) el.disabled = true; $$hide(levelCard.querySelector('#lv-save')); }
     const techCard = h('div', { class: 'card', id: 'pl-tech' }, h('h3', {}, 'Client status'), h('p', { class: 'mute' }, 'For support and billing: how each client is set up, how many WhatsApp messages went out through your sender this month, and when their terminals last reported. Nothing personal is shown here.'),
-      d.tenants.length ? table(['Client', 'Account owner', 'User accounts', 'Mail server', 'AI connection', 'WhatsApp this month', 'Last event from a terminal'], d.tenants.map(t => [t.tenant, t.tech.owner || '', String(t.tech.accounts), t.tech.mailServer ? 'set up' : 'not set up', t.tech.aiSwitchedOn ? 'switched on' : 'off', String(t.tech.whatsappThisMonth || 0), t.tech.lastEventAt ? fmt(t.tech.lastEventAt) : 'none yet'])) : h('p', { class: 'mute' }, 'No clients yet.'));
+      d.tenants.length ? table(['Client', 'Account owner', 'User accounts', 'Mail server', 'AI connection', 'WhatsApp this month', 'Last event from a terminal', ''], d.tenants.map(t => [t.tenant, t.tech.owner || '', String(t.tech.accounts), t.tech.mailServer ? 'set up' : 'not set up', t.tech.aiSwitchedOn ? 'switched on' : 'off', String(t.tech.whatsappThisMonth || 0), t.tech.lastEventAt ? fmt(t.tech.lastEventAt) : 'none yet', h('button', { class: 'pl-view', title: 'Open this client\'s account to look, for support. View only, 30 minutes, and recorded in their audit log.', onclick: () => enterClient(t.tenant) }, 'View account')])) : h('p', { class: 'mute' }, 'No clients yet.'));
     return [h('div', { class: 'card', id: 'pl-card' }, h('h3', {}, 'Clients and licences'), flash, d.myPlatformType === 'owner' ? '' : h('p', { class: 'mute', id: 'pl-mine' }, d.myPlatformType === 'tech' ? 'You are signed in as a platform technician: you can see everything here and change nothing.' : 'You are signed in as a platform administrator: you manage clients and licences. The level table belongs to the platform owner.'),
       d.tenants.length ? h('div', { style: 'overflow-x:auto' }, table(['Client', 'Level', 'Active people', 'Terminals', 'Billed', 'Valid to', 'Status', 'AI', ''], d.tenants.map(t => [h('strong', {}, t.tenant), t.levelName, used(t.people, t.maxPeople), used(t.devices, t.maxDevices), t.term || '', t.validTo || (t.licence ? 'no end date' : ''),
         h('span', { class: 'pill ' + (t.status === 'active' ? 'ok' : t.status === 'unlicensed' || t.status === 'expiring' ? 'mute' : 'bad') }, STATUS[t.status] || t.status), t.licence && t.licence.ai ? (t.ai ? 'allowed' : 'ticked, but not in the level') : 'no',
@@ -1592,7 +1596,18 @@ async function render() {
 function showLicence() { const el = $('licmsg'); const t = licence && licence.message; el.hidden = !t; el.textContent = t || ''; el.className = 'card ' + (licence && (licence.readOnly || licence.status === 'grace') ? 'bad' : ''); }
 // The customer's own name and logo in the page header.
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
-function signOut() { applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+let homeToken = '', supplierView = null;                               // a supplier looking into a client account: the token to go back to, and whose account it is
+async function loadMe() {
+  try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; supplierView = m.supplierView || null; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
+  applyBrand(await api('GET', 'branding').catch(() => null));
+  const el = $('supmsg'); el.hidden = !supplierView;
+  if (supplierView) el.replaceChildren(h('strong', {}, `You are looking into ${supplierView.client}'s account as the supplier. `), 'View only, for 30 minutes. Their audit log shows that you looked. ', h('button', { id: 'sup-leave', onclick: leaveClient }, 'Back to my own account'));
+}
+async function enterClient(client) {
+  try { const j = await api('POST', `platform/tenants/${encodeURIComponent(client)}/enter`); homeToken = token; token = j.token; alCounts = null; shown = ''; await loadMe(); tab = 'dashboard'; render(); } catch (e) { warn(e); }
+}
+async function leaveClient() { if (!homeToken) return signOut(); try { await api('POST', 'logout'); } catch { /* it ends by itself */ } token = homeToken; homeToken = ''; alCounts = null; shown = ''; await loadMe(); tab = 'platform'; render(); }
+function signOut() { homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -1617,8 +1632,7 @@ $('loginForm').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign-in failed. Check your details and 2FA code.' : (j.error || r.statusText));
     token = j.token; role = j.role; $('pw').value = ''; $('code').value = '';
-    try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; showLicence(); $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
-    applyBrand(await api('GET', 'branding').catch(() => null));
+    await loadMe();
     $('login').hidden = true; $('app').hidden = false; tab = 'dashboard'; render();
     timer = setInterval(() => { alarmBadge(); if (['events', 'devices', 'dashboard', 'emap', 'alarms'].includes(tab) && !holdRefresh && !rendering && !document.activeElement?.matches('input,select')) render(); }, 4000);
   } catch (e) { $('msg').textContent = e.message; }

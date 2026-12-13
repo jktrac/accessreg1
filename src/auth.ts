@@ -13,6 +13,8 @@ export type Role = 'viewer' | 'operator' | 'admin';
 const RANK: Record<Role, number> = { viewer: 1, operator: 2, admin: 3 };
 export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 
+/** How a supplier's look into a client's account is stored as a session: a name no user account can have. */
+const SUPPLIER = '~supplier:', SUPPLIER_VIEW_MS = 30 * 60_000;
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
@@ -23,6 +25,7 @@ export interface Principal { tenant: string; username: string; role: Role; /** S
   /** The fixed user type, when the account has one beyond a plain rank. */ type?: string;
   /** The account owner of this tenant. */ owner?: boolean;
   /** May look at everything an admin can, and change nothing (platform technician). */ readOnly?: boolean;
+  /** A supplier's platform user looking into a client's account: view only, for a short time, and written into the client's audit log. Holds that user's name. */ supplier?: string;
   /** Supplier-side standing, for accounts in the platform tenant. */ platform?: 'owner' | 'admin' | 'tech';
   /** A host account: the one person whose visitors it may see and book. */ hostPersonId?: string }
 
@@ -193,11 +196,27 @@ export class AuthService {
     return { token, role: rec.role, expiresAt };
   }
 
+  /**
+   * A platform user (owner, administrator or technician) opens a client's account to look, for support. View only, 30 minutes,
+   * and recorded in the client's own audit log and the supplier's. The client can switch this off.
+   */
+  enterClient(p: Principal, client: string, now = Date.now()): { token: string; expiresAt: number; tenant: string } {
+    if (!p.platform || !this.isPlatform(p.tenant)) throw new HttpError(403, 'only the supplier\'s platform users can do this');
+    if (this.isPlatform(client) || !this.store.allTenants().includes(client)) throw new HttpError(404, 'client not found');
+    if (this.store.getSetting(client, 'supplier.access') === 'off') throw new HttpError(403, 'This client has switched off supplier access to their account. Ask their account owner to switch it on under Users.');
+    const token = randomBytes(32).toString('base64url'), expiresAt = now + SUPPLIER_VIEW_MS;
+    this.store.putSession(sha(token), client, SUPPLIER + p.username, expiresAt);
+    this.store.audit(client, 'supplier:' + p.username, 'supplier.view', { minutes: SUPPLIER_VIEW_MS / 60_000, as: p.platform });
+    this.store.audit(p.tenant, p.username, 'platform.enter_client', { client });
+    return { token, expiresAt, tenant: client };
+  }
+
   authenticate(token: string, now = Date.now()): Principal | undefined {
     if (!token) return undefined;
     const s = this.store.getSession(sha(token));
     if (!s) return undefined;
     if (s.expires < now) { this.store.dropSession(sha(token)); return undefined; }
+    if (s.username.startsWith(SUPPLIER)) { const who = s.username.slice(SUPPLIER.length); return { tenant: s.tenant, username: 'supplier:' + who, role: 'admin', roleName: 'Supplier support (view only)', readOnly: true, supplier: who }; }
     const rec = this.store.getAdmin(s.tenant, s.username) as AdminRecord | undefined;
     if (!rec) return undefined;
     return this.principal(s.tenant, rec);
