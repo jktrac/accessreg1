@@ -6,7 +6,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A schedule (an access time zone) holds up to this many time bands (a start and an end time) for each day of the week. */
 export const MAX_BANDS = 5;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export function validateSchedule(s: { name?: unknown; windows?: unknown; holidays?: unknown }): string | undefined {
+export function validateSchedule(s: { name?: unknown; windows?: unknown; holidays?: unknown; onHoliday?: unknown; holidayWindows?: unknown }): string | undefined {
   if (typeof s.name !== 'string' || !s.name.trim()) return 'name required';
   if (!Array.isArray(s.windows)) return 'windows must be a list';
   if (s.windows.length > MAX_BANDS * 7) return `a schedule has at most ${MAX_BANDS} time bands (start and end times) for each day of the week`;
@@ -16,33 +16,39 @@ export function validateSchedule(s: { name?: unknown; windows?: unknown; holiday
     if (w.start === w.end) return 'a time band needs a start time and a different end time';
   }
   for (let d = 0; d < 7; d++) if ((s.windows as any[]).filter(w => w.days.includes(d)).length > MAX_BANDS) return `${DAY_NAMES[d]} has more than ${MAX_BANDS} time bands: a day takes at most ${MAX_BANDS}`;
+  if (s.onHoliday !== undefined && !['normal', 'closed', 'bands'].includes(s.onHoliday as string)) return 'onHoliday must be normal, closed or bands';
+  if (s.holidayWindows !== undefined) {
+    if (!Array.isArray(s.holidayWindows) || s.holidayWindows.length > MAX_BANDS) return `public holidays take at most ${MAX_BANDS} time bands`;
+    for (const w of s.holidayWindows as any[]) { if (!HHMM.test(w?.start) || !HHMM.test(w?.end)) return 'holiday times must be HH:MM'; if (w.start === w.end) return 'a time band needs a start time and a different end time'; }
+  }
   if (s.holidays !== undefined && (!Array.isArray(s.holidays) || !(s.holidays as unknown[]).every(h => typeof h === 'string' && DATE.test(h)))) return 'holidays must be YYYY-MM-DD dates';
   return undefined;
 }
 
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 
+/** Says whether a date is a public holiday of the account's calendar. */
+export type Calendar = (date: string) => boolean;
+/**
+ * The time bands a schedule has on one date. Its own closed dates give none. On a public holiday of the calendar the schedule's own
+ * choice counts: as a normal day, closed, or its holiday times.
+ */
+export function bandsOn(s: Schedule, date: string, day: number, cal?: Calendar): { start: string; end: string }[] {
+  if (s.holidays?.includes(date)) return [];
+  if ((cal ?? ((d: string) => !!s.calendar?.includes(d)))(date)) { if (s.onHoliday === 'closed') return []; if (s.onHoliday === 'bands') return s.holidayWindows ?? []; }
+  return s.windows.filter(w => w.days.includes(day));
+}
 /**
  * Is the schedule open at `at`? `tzOffsetMinutes` is the site's offset from UTC (SAST = 120).
  * A window whose end is before its start runs past midnight (e.g. 22:00-06:00 belongs to the day it starts on).
- * Holidays close the schedule for the whole local day.
  */
-export function isOpen(s: Schedule | undefined, at: Date, tzOffsetMinutes = 0): boolean {
+export function isOpen(s: Schedule | undefined, at: Date, tzOffsetMinutes = 0, cal?: Calendar): boolean {
   if (!s) return true; // no schedule = always open
   const local = new Date(at.getTime() + tzOffsetMinutes * 60_000);
-  const date = local.toISOString().slice(0, 10);
-  const prevDate = new Date(local.getTime() - 86_400_000).toISOString().slice(0, 10);
-  const day = local.getUTCDay(), prevDay = (day + 6) % 7;
-  const now = local.getUTCHours() * 60 + local.getUTCMinutes();
-  const holiday = (d: string) => !!s.holidays?.includes(d);
-  for (const w of s.windows) {
-    const a = mins(w.start), b = mins(w.end);
-    if (a < b) { if (w.days.includes(day) && !holiday(date) && now >= a && now < b) return true; }
-    else if (a > b) { // crosses midnight
-      if (w.days.includes(day) && !holiday(date) && now >= a) return true;
-      if (w.days.includes(prevDay) && !holiday(prevDate) && now < b) return true;
-    } // a === b: empty window
-  }
+  const date = local.toISOString().slice(0, 10), prevDate = new Date(local.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const day = local.getUTCDay(), now = local.getUTCHours() * 60 + local.getUTCMinutes();
+  for (const w of bandsOn(s, date, day, cal)) { const a = mins(w.start), b = mins(w.end); if (a < b ? now >= a && now < b : now >= a) return true; }
+  for (const w of bandsOn(s, prevDate, (day + 6) % 7, cal)) { const a = mins(w.start), b = mins(w.end); if (a > b && now < b) return true; }   // the tail of a band that began yesterday
   return false;
 }
 
@@ -69,14 +75,14 @@ export function mergeBands(list: DayBands): DayBands {
  * What a person may do today at a terminal that only knows "these times, every day": the bands of today, from every schedule of
  * the groups that give them this terminal. `null` means no restriction (a group without a schedule). A holiday closes that schedule for the day.
  */
-export function todaysBands(schedules: (Schedule | undefined)[], at: Date, tzOffsetMinutes: number): DayBands | null {
+export function todaysBands(schedules: (Schedule | undefined)[], at: Date, tzOffsetMinutes: number, cal?: Calendar): DayBands | null {
   const local = new Date(at.getTime() + tzOffsetMinutes * 60_000), day = local.getUTCDay(), date = local.toISOString().slice(0, 10), yesterday = new Date(local.getTime() - 86_400_000).toISOString().slice(0, 10);
   let out: DayBands = [];
   for (const s of schedules) {
     if (!s) return null;
-    // the early-morning tail of a band that began yesterday still counts unless yesterday was a holiday; today's own bands do not count on a holiday
-    const own: DayBands = s.holidays?.includes(date) ? [] : s.windows.filter(w => w.days.includes(day)).map(w => { const a = mins(w.start), b = mins(w.end); return (a < b ? [a, b] : [a, 1440]) as [number, number]; });
-    const tail: DayBands = s.holidays?.includes(yesterday) ? [] : s.windows.filter(w => w.days.includes((day + 6) % 7) && mins(w.end) < mins(w.start) && mins(w.end) > 0).map(w => [0, mins(w.end)] as [number, number]);
+    // today's own bands (a public holiday may close them or swap them), and the early-morning tail of a band that began yesterday
+    const own: DayBands = bandsOn(s, date, day, cal).map(w => { const a = mins(w.start), b = mins(w.end); return (a < b ? [a, b] : [a, 1440]) as [number, number]; });
+    const tail: DayBands = bandsOn(s, yesterday, (day + 6) % 7, cal).filter(w => mins(w.end) < mins(w.start) && mins(w.end) > 0).map(w => [0, mins(w.end)] as [number, number]);
     out = mergeBands([...out, ...own, ...tail]);
   }
   return out;

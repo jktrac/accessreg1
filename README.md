@@ -532,6 +532,17 @@ Options: `--level basic|standard|enterprise|flexible`, `--features a,b,c` (Globa
 
 Limits to be honest about: the check runs inside software the customer controls. A customer with the source code and the will can remove the check; a signed key stops casual changes and copied or edited keys, not a determined programmer. A key without `--install` works on any installation. If the private key is lost, new keys cannot be issued without sending every installation a new public key; if it leaks, anyone can issue keys.
 
+## Public holidays
+
+Public (bank) holidays are recorded once, under **Access > Public holidays**, and used in two places.
+
+- **Access control.** Each schedule says what it does on a public holiday: *as a normal day* (the default, so recording holidays never locks anyone out by surprise), *no access*, or *these times* (its own holiday time bands, up to 5, which may run past midnight). Terminals that hold schedules are sent the holiday dates; uFace terminals with "Enforce schedules" get each person's times for the day, so a holiday is applied on the day itself.
+- **Time and attendance.** Hours worked on a public holiday are holiday hours, paid at the public holiday rate in the pay rules.
+
+Each holiday has a date, a name, an optional **Every year** tick (the same day and month from that date on, for fixed days such as 25 December; not for days that move, such as Good Friday), and two ticks for whether it counts for access control and for time and attendance. **Load public holidays** fills in a year from a ready-made list. South Africa is included: the twelve days of the Public Holidays Act, Good Friday and Family Day worked out from Easter, and the Monday after any holiday that falls on a Sunday. Days declared for one year only (an election day) must be added by hand, so check the list against the official one.
+
+Still there from before: a schedule's own *extra closed dates* (for a company shutdown that is not a public holiday) and the pay rules' *extra holidays for time and attendance only*.
+
 ## PostgreSQL
 
 By default the data is in one SQLite file, which suits a single site well. For a hosted service, or where the customer's IT department wants the data in a database server they already run and back up, Access Register can keep its data in **PostgreSQL** instead. It has been tested on PostgreSQL 16 only; other recent versions should behave the same but have not been tried.

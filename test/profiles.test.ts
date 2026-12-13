@@ -86,7 +86,7 @@ test('access chart: which areas a group or a profile opens, day by day, with pas
   assert.deepEqual(weekOf(undefined)[3], [[0, 1440]]); assert.deepEqual(weekOf(day).map(d => d.map(b => b.join('-')).join(',')), ['', '360-840', '360-840', '360-840', '360-840', '360-840', '']);
   // nights Mon to Fri 22:00 to 06:00: Monday has only the late part, Tuesday to Friday both ends, Saturday only the early morning
   assert.deepEqual(weekOf(night).map(d => d.map(b => b.join('-')).join(',')), ['', '1320-1440', '0-360,1320-1440', '0-360,1320-1440', '0-360,1320-1440', '0-360,1320-1440', '0-360']);
-  const g = profiles.chart(T, 'group', gDay.id); assert.deepEqual([g.kind, g.name, g.groups, g.areas.map(a => [a.areaId, a.terminals, a.always, a.days[1], a.days[0]]), g.holidays], ['group', 'Plant days', [{ id: gDay.id, name: 'Plant days', schedule: 'Day shift' }], [['plant', ['Plant door'], false, [[360, 840]], []]], ['2027-12-25']]);
+  const g = profiles.chart(T, 'group', gDay.id); assert.deepEqual([g.kind, g.name, g.groups, g.areas.map(a => [a.areaId, a.terminals, a.always, a.days[1], a.days[0]]), g.holidays], ['group', 'Plant days', [{ id: gDay.id, name: 'Plant days', schedule: 'Day shift', onHoliday: 'as a normal day' }], [['plant', ['Plant door'], false, [[360, 840]], []]], ['2027-12-25']]);
   // a profile: its groups together. The plant is open days and nights (two groups), the yard always, the lab by day.
   const prof = svc.saveProfile(T, { name: 'Supervisor', groupIds: [gYard.id, gDay.id, gNight.id, gLab.id] }); const ann = svc.savePerson(T, { firstName: 'Ann', lastName: 'Able' }); svc.setPersonProfile(T, ann.id, prof.id);
   const c = profiles.chart(T, 'profile', prof.id);

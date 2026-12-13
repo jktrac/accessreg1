@@ -20,6 +20,7 @@ import { getBranding, setBranding } from '../branding.ts';
 import { getNaming, setNaming, previewNaming, fileBase, disposition, NO_NAMING } from '../filenames.ts';
 import { SsoError, type SsoService } from '../sso.ts';
 import { publicBase } from '../oauth.ts';
+import { PRESETS } from '../holidays.ts';
 import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
@@ -662,6 +663,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'areas' && opts.areas) {
         if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));
         if (b && !c && m === 'POST') { need('admin'); return send(200, opts.areas.setRule(tenant, b, body, actor)); }
+      }
+      if (a === 'holidays') {                                           // the public holiday calendar: one list for access control and for time and attendance
+        if (!b && m === 'GET') return send(200, { holidays: svc.holidays.list(tenant), presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, note: p.note })) });
+        need('admin');
+        if (!b && m === 'POST') return send(201, svc.holidays.save(tenant, body, actor));
+        if (b === 'preset' && m === 'POST') return send(200, svc.holidays.loadPreset(tenant, body.country, body.year, actor));
+        if (b && m === 'DELETE') { svc.holidays.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (a === 'schedules' && !b && m === 'GET') return send(200, svc.store.listSchedules(tenant));
       if (a === 'schedules' && !b && m === 'POST') { need('admin'); return send(201, svc.saveSchedule(tenant, body, actor)); }

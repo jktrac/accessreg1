@@ -12,7 +12,8 @@ const DATE = /^\d{4}-\d\d-\d\d$/;
 export interface RosterEntry { id: string; from: string; profileId: string | null }
 export interface AccessChart {
   kind: 'group' | 'profile'; id: string; name: string; people: number;
-  /** For a profile: the groups in it. */ groups: { id: string; name: string; schedule: string }[];
+  /** For a profile: the groups in it. */ groups: { id: string; name: string; schedule: string; /** What its schedule does on a public holiday. */ onHoliday: string }[];
+  /** The account's public holidays that count for access control. */ publicHolidays: { date: string; name: string; yearly: boolean }[];
   areas: { areaId: string; terminals: string[]; /** Sunday first. */ days: DayBands[]; always: boolean; via: string[] }[];
   /** Dates on which a schedule used here is closed all day. */ holidays: string[];
 }
@@ -86,7 +87,9 @@ export class ProfileService {
     }
     const people = this.store.listPeople(tenant).filter(p => p.status !== 'deleted' && (prof ? p.profileId === prof.id : p.accessGroupIds.includes(one!.id))).length;
     return { kind: prof ? 'profile' : 'group', id, name: (prof ?? one!).name, people, holidays: [...holidays].sort(),
-      groups: used.map(g => ({ id: g.id, name: g.name, schedule: g.scheduleId ? schedules.get(g.scheduleId)?.name ?? 'removed schedule' : 'Always' })),
+      groups: used.map(g => { const s = g.scheduleId ? schedules.get(g.scheduleId) : undefined; return { id: g.id, name: g.name, schedule: g.scheduleId ? s?.name ?? 'removed schedule' : 'Always',
+        onHoliday: !s || !s.onHoliday || s.onHoliday === 'normal' ? 'as a normal day' : s.onHoliday === 'closed' ? 'closed' : (s.holidayWindows ?? []).map(w => `${w.start}–${w.end}`).join(', ') }; }),
+      publicHolidays: this.svc.holidays.list(tenant).filter(h => h.access).map(h => ({ date: h.date, name: h.name, yearly: !!h.yearly })),
       areas: [...areas.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([areaId, v]) => ({ areaId, terminals: devices.filter(d => d.areaId === areaId).map(d => d.name), days: v.days, always: v.days.every(d => d.length === 1 && d[0][0] === 0 && d[0][1] === 1440), via: v.via })) };
   }
 }

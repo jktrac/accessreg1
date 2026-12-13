@@ -83,6 +83,9 @@ export class SyncEngine {
     }
     return n;
   }
+  /** The account's public holiday dates, for schedules. Set by the service. */ calendar?: (tenantId: string) => string[];
+  /** Today's times changed (a holiday was added, a schedule edited): terminals that hold each person's times for the day get them again. */
+  refreshDay(tenantId: string) { const devices = this.store.listDevices(tenantId).filter(d => d.enforceSchedules); if (!devices.length) return; const people = this.store.listPeople(tenantId); this.store.tx(() => { for (const d of devices) for (const p of people) this.store.enqueue(tenantId, d.id, 'upsertUser', p.id); }); }
   /** Send everyone to one terminal again (its settings changed). */
   resend(tenantId: string, deviceId: string) { this.store.tx(() => { for (const p of this.store.listPeople(tenantId)) this.store.enqueue(tenantId, deviceId, 'upsertUser', p.id); }); }
   personChanged(tenantId: string, personId: string, removed = false) {
@@ -146,7 +149,8 @@ export class SyncEngine {
                 this.warn({ deviceId: device.id, personId: CONFIG_KEY, message: 'device cannot enforce schedules; time restrictions are NOT applied on this device' });
               if (caps.schedules && driver.pushSchedules) {
                 const used = new Set(relevant.map(g => g.scheduleId).filter(Boolean));
-                await driver.pushSchedules(this.store.listSchedules(row.tenantId).filter(x => used.has(x.id)));
+                const calendar = this.calendar?.(row.tenantId) ?? [];
+                await driver.pushSchedules(this.store.listSchedules(row.tenantId).filter(x => used.has(x.id)).map(x => ({ ...x, calendar })));
               }
               if (caps.accessGroups && driver.pushAccessGroups) await driver.pushAccessGroups(relevant);
             } else if (row.op === 'deleteUser') await driver.deleteUser(row.personId);
@@ -158,7 +162,7 @@ export class SyncEngine {
                 const caps = driver.capabilities();
                 if (device.enforceSchedules && caps.dailyWindows) {          // a terminal that knows only "these times, every day" is told today's times
                   const all = this.store.listSchedules(row.tenantId), mine = groupsFor(device, groups).filter(g => person.accessGroupIds.includes(g.id));
-                  const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId));
+                  const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId), (set => (d: string) => set.has(d))(new Set(this.calendar?.(row.tenantId) ?? [])));
                   if (today === null || !mine.length) user.dayBands = null;
                   else { const fit = fitBands(today, caps.dailyWindows); user.dayBands = fit.bands; if (fit.widened) warnings.push(`today's schedule has more time bands than this terminal holds (${caps.dailyWindows}); the closest ones were joined, so access is slightly wider than the schedule`); }
                 }

@@ -143,7 +143,7 @@ export class TnaService {
   }
 
   private day(p: Person, shift: Shift | undefined, date: string, evs: AccessEvent[], adj: Adjustment | undefined, rules: TnaRules, today: string): DayRow {
-    const off = rules.tzOffsetMinutes, w = dow(date), holiday = rules.holidays.includes(date);
+    const off = rules.tzOffsetMinutes, w = dow(date), holiday = rules.holidays.includes(date) || this.svc.holidays.is(p.tenantId, date, 'tna');
     const working = !!shift && shift.days.includes(w);
     const dayType: DayRow['dayType'] = holiday ? 'holiday' : working ? 'weekday' : w === 0 ? 'sunday' : 'rest';
     const scheduledMin = working && !holiday && shift ? ((hm(shift.end) - hm(shift.start) + 1440) % 1440) - shift.breakMinutes : 0;

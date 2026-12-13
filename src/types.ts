@@ -115,7 +115,11 @@ export interface Credential {
 }
 
 export interface TimeWindow { days: number[]; start: string; end: string } // days 0=Sun, "HH:MM"
-export interface Schedule { id: string; tenantId: string; name: string; windows: TimeWindow[]; holidays?: string[] }
+export interface Schedule { id: string; tenantId: string; name: string; windows: TimeWindow[]; /** Dates on which this one schedule is closed all day. */ holidays?: string[];
+  /** On a public holiday of the account's calendar: as a normal day (default), closed all day, or the schedule's own holiday times. */ onHoliday?: 'normal' | 'closed' | 'bands';
+  /** The time bands on a public holiday, when `onHoliday` is 'bands'. */ holidayWindows?: { start: string; end: string }[];
+  /** Only on the copy sent to a terminal: the account's public holiday dates, this year and next. */ calendar?: string[];
+}
 export interface AccessGroup {
   id: string; tenantId: string; name: string; scheduleId?: string;
   /** Every area this group opens: those picked by hand plus every area under the places picked. Terminals and reports go by this. */

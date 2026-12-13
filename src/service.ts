@@ -1,3 +1,4 @@
+import { HolidayService } from './holidays.ts';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Place, PlaceType, AccessEvent, AccessGroup, AccessProfile, Credential, Device, DeviceUserSummary, Person, Schedule } from './types.ts';
 import { buildDeviceUser, eligible } from './sync/engine.ts';
@@ -49,10 +50,13 @@ export class AccessService {
   host: DriverHost;
   private listeners = new Set<(tenantId: string, e: AccessEvent) => void>();
 
+  /** The account's public holiday calendar. */ readonly holidays: HolidayService;
   constructor(store: Store, host: DriverHost, backoffMs?: number[]) {
     this.store = store;
     this.host = new EventingHost(host, (t, e) => this.ingestEvent(t, e));
     this.engine = new SyncEngine(store, this.host, backoffMs);
+    this.holidays = new HolidayService(store); this.engine.calendar = t => this.holidays.dates(t, 'access', [new Date().getUTCFullYear(), new Date().getUTCFullYear() + 1]);
+    this.holidays.onChange = t => { this.engine.configChanged(t); this.engine.refreshDay(t); };
   }
 
   /** Single entry point for device events, whether they come from an in-process driver or a site agent. */
@@ -181,10 +185,11 @@ export class AccessService {
   // ---- schedules and access groups
   saveSchedule(tenantId: string, input: Partial<Schedule> & { name: string }, actor = 'system'): Schedule {
     const err = validateSchedule(input); if (err) throw new HttpError(400, err);
-    const sc: Schedule = { windows: [], holidays: [], ...input, id: input.id ?? randomUUID(), tenantId } as Schedule;
+    const sc: Schedule = { windows: [], holidays: [], ...input, id: input.id ?? randomUUID(), tenantId } as Schedule; delete sc.calendar;
+    if (sc.onHoliday !== 'bands') delete sc.holidayWindows; else if (!sc.holidayWindows?.length) throw new HttpError(400, 'give the times for public holidays, or choose "closed"');
     this.store.saveSchedule(sc);
     this.store.audit(tenantId, actor, 'schedule.save', { id: sc.id, name: sc.name });
-    this.engine.configChanged(tenantId);
+    this.engine.configChanged(tenantId); this.engine.refreshDay(tenantId);
     return sc;
   }
   deleteSchedule(tenantId: string, id: string, actor = 'system') {
