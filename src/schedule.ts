@@ -3,17 +3,19 @@ import type { Schedule } from './types.ts';
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** A schedule (an access time zone) holds up to this many time bands, each a start and end time on chosen days. */
+/** A schedule (an access time zone) holds up to this many time bands (a start and an end time) for each day of the week. */
 export const MAX_BANDS = 5;
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export function validateSchedule(s: { name?: unknown; windows?: unknown; holidays?: unknown }): string | undefined {
   if (typeof s.name !== 'string' || !s.name.trim()) return 'name required';
   if (!Array.isArray(s.windows)) return 'windows must be a list';
-  if (s.windows.length > MAX_BANDS) return `a schedule has at most ${MAX_BANDS} time bands (start and end times)`;
+  if (s.windows.length > MAX_BANDS * 7) return `a schedule has at most ${MAX_BANDS} time bands (start and end times) for each day of the week`;
   for (const w of s.windows as any[]) {
     if (!Array.isArray(w?.days) || !w.days.length || !w.days.every((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6)) return 'window days must be 0 (Sunday) to 6';
     if (!HHMM.test(w.start) || !HHMM.test(w.end)) return 'window times must be HH:MM';
     if (w.start === w.end) return 'a time band needs a start time and a different end time';
   }
+  for (let d = 0; d < 7; d++) if ((s.windows as any[]).filter(w => w.days.includes(d)).length > MAX_BANDS) return `${DAY_NAMES[d]} has more than ${MAX_BANDS} time bands: a day takes at most ${MAX_BANDS}`;
   if (s.holidays !== undefined && (!Array.isArray(s.holidays) || !(s.holidays as unknown[]).every(h => typeof h === 'string' && DATE.test(h)))) return 'holidays must be YYYY-MM-DD dates';
   return undefined;
 }

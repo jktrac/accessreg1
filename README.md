@@ -517,7 +517,7 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 
 A schedule is an access time zone: the times at which people may transact. Access groups are linked to a schedule. On the Access screen an admin adds, edits and deletes schedules.
 
-- Each schedule has **up to 5 time bands**. A band is a start time, an end time and the days of the week it applies to.
+- Each day of the week has **up to 5 time bands**, each a start time and an end time, so a schedule can hold a different pattern for every day. "Copy to all days" gives the other days the same bands as one day.
 - A band whose end time is earlier than its start **runs past midnight**: 22:00 to 06:00 ticked for Friday is open from Friday 22:00 to Saturday 06:00. It belongs to the day it starts on.
 - Holidays (dates) close the schedule for the whole day.
 

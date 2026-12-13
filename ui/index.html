@@ -682,30 +682,37 @@ const views = {
     const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const sn = h('input', { placeholder: 'Schedule name' }), st = h('input', { type: 'time', value: '08:00' }), en = h('input', { type: 'time', value: '17:00' });
     const hol = h('input', { id: 'sc-hol', placeholder: 'Holidays YYYY-MM-DD, comma separated', style: 'min-width:260px' });
-    // a schedule is an access time zone: up to 5 time bands, each a start and end time on the days ticked
-    const MAXB = 5, bandBox = h('div', { id: 'sc-bands' }), bands = [], bandAdd = h('button', { id: 'sc-addband', onclick: () => band(null) }, 'Add a time band'), scMsg = h('span', { id: 'sc-msg', class: 'bad' });
-    let scId = null;
-    const band = w => {
-      if (bands.length >= MAXB) return;
-      const ticks = DAYS.map((d, i) => { const c = h('input', { type: 'checkbox', value: String(i) }); c.checked = w ? w.days.includes(i) : i > 0 && i < 6; return h('label', { style: 'font-size:13px' }, c, ' ' + d + ' '); });
-      const a = h('input', { type: 'time', class: 'sc-start', value: w ? w.start : '08:00' }), z = h('input', { type: 'time', class: 'sc-end', value: w ? w.end : '17:00' }), over = h('span', { class: 'sc-over mute', style: 'font-size:12.5px' }), rec = { ticks, a, z };
-      const night = () => { over.textContent = a.value && z.value && z.value < a.value ? 'ends the next day (past midnight); counts for the days ticked as the start day' : ''; }; a.oninput = z.oninput = night; night();
-      rec.row = h('div', { class: 'row sc-band', style: 'align-items:center;margin-top:6px' }, a, '–', z, h('span', {}, ticks), over, h('button', { title: 'Remove this time band', onclick: () => { if (bands.length === 1) return; rec.row.remove(); bands.splice(bands.indexOf(rec), 1); count(); } }, 'Remove'));
-      bands.push(rec); bandBox.append(rec.row); count();
-    };
-    const count = () => { bandAdd.disabled = bands.length >= MAXB; bandAdd.textContent = bands.length >= MAXB ? `${MAXB} time bands is the most` : `Add a time band (${bands.length} of ${MAXB})`; };
-    const scLoad = x => { scId = x ? x.id : null; sn.value = x ? x.name : ''; hol.value = x ? (x.holidays || []).join(', ') : ''; bands.length = 0; bandBox.replaceChildren(); for (const w of x && x.windows.length ? x.windows : [null]) band(w); scSave.textContent = x ? 'Save schedule' : 'Add schedule'; scCancel.hidden = !x; scMsg.textContent = ''; if (x) sn.focus(); };
+    // a schedule is an access time zone: for each day of the week, up to 5 time bands (a start and an end time)
+    const MAXB = 5, ORDER = [1, 2, 3, 4, 5, 6, 0], LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], bandBox = h('div', { id: 'sc-bands' }), scMsg = h('span', { id: 'sc-msg', class: 'bad' });
+    let scId = null, perDay = {};                                       // day number -> [{ start, end }]
+    const drawDays = () => bandBox.replaceChildren(table(['Day', `Time bands (up to ${MAXB} a day)`, ''], ORDER.map(d => {
+      const list = perDay[d] || (perDay[d] = []);
+      const cells = list.map((b, i) => { const a = h('input', { type: 'time', class: 'sc-start', value: b.start }), z = h('input', { type: 'time', class: 'sc-end', value: b.end }), over = h('span', { class: 'sc-over mute', style: 'font-size:12px' });
+        const sync = () => { b.start = a.value; b.end = z.value; over.textContent = a.value && z.value && z.value < a.value ? '+1 day' : ''; over.title = 'Ends the next day (past midnight)'; }; a.oninput = z.oninput = sync; sync();
+        return h('span', { class: 'sc-band', style: 'display:inline-flex;align-items:center;gap:4px;margin:2px 14px 2px 0;white-space:nowrap' }, a, '–', z, over, h('button', { title: 'Remove this time band', 'aria-label': `Remove time band ${i + 1} on ${LONG[d]}`, style: 'padding:2px 8px', onclick: () => { list.splice(i, 1); drawDays(); } }, '×')); });
+      return [h('strong', {}, LONG[d]), h('span', { style: 'white-space:normal', 'data-day': String(d) }, cells.length ? cells : h('span', { class: 'mute' }, 'No access')),
+        h('span', { class: 'acts' }, h('button', { class: 'sc-addband', 'data-day': String(d), ...(list.length >= MAXB ? { disabled: '' } : {}), title: list.length >= MAXB ? `${MAXB} time bands is the most for one day` : '', onclick: () => { const last = list[list.length - 1]; list.push(last ? { start: last.end, end: last.end < '23:00' ? String(Number(last.end.slice(0, 2)) + 1).padStart(2, '0') + last.end.slice(2) : '23:59' } : { start: '08:00', end: '17:00' }); drawDays(); } }, list.length >= MAXB ? `${MAXB} of ${MAXB}` : 'Add band'),
+          h('button', { class: 'sc-copy', 'data-day': String(d), title: `Give every other day the same time bands as ${LONG[d]}`, onclick: () => { for (const o of ORDER) if (o !== d) perDay[o] = list.map(b => ({ ...b })); drawDays(); } }, 'Copy to all days'))];
+    })));
+    const scLoad = x => { scId = x ? x.id : null; sn.value = x ? x.name : ''; hol.value = x ? (x.holidays || []).join(', ') : ''; perDay = {};
+      for (const w of x ? x.windows : [{ days: [1, 2, 3, 4, 5], start: '08:00', end: '17:00' }]) for (const d of w.days) (perDay[d] || (perDay[d] = [])).push({ start: w.start, end: w.end });
+      for (const d of ORDER) (perDay[d] || (perDay[d] = [])).sort((p, q) => p.start < q.start ? -1 : 1);
+      drawDays(); scSave.textContent = x ? 'Save schedule' : 'Add schedule'; scCancel.hidden = !x; scMsg.textContent = ''; if (x) sn.focus(); };
+    // days that share a band are stored together: 08:00-17:00 on Mon to Fri is one entry
+    const windowsOf = () => { const m = new Map(); for (const d of ORDER) for (const b of perDay[d] || []) { const k = b.start + '|' + b.end; if (!m.has(k)) m.set(k, { days: [], start: b.start, end: b.end }); if (!m.get(k).days.includes(d)) m.get(k).days.push(d); } return [...m.values()].map(w => ({ ...w, days: w.days.sort() })); };
     const scSave = h('button', { class: 'primary', id: 'sc-save', onclick: async () => { scMsg.textContent = ''; try {
-        await api('POST', 'schedules', { id: scId || undefined, name: sn.value, windows: bands.map(b => ({ days: b.ticks.map(l => l.firstChild).filter(c => c.checked).map(c => Number(c.value)), start: b.a.value, end: b.z.value })), holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
-        render(); } catch (e) { scMsg.textContent = /days must be/.test(e.message) ? 'Tick at least one day on every time band.' : e.message; } } }, 'Add schedule'), scCancel = h('button', { id: 'sc-cancel', hidden: '', onclick: () => scLoad(null) }, 'Cancel');
+        if (ORDER.some(d => (perDay[d] || []).some(b => !b.start || !b.end))) throw new Error('Every time band needs a start and an end time.');
+        await api('POST', 'schedules', { id: scId || undefined, name: sn.value, windows: windowsOf(), holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+        render(); } catch (e) { scMsg.textContent = e.message; } } }, 'Add schedule'), scCancel = h('button', { id: 'sc-cancel', hidden: '', onclick: () => scLoad(null) }, 'Cancel');
+    const scShow = x => ORDER.filter(d => x.windows.some(w => w.days.includes(d))).map(d => h('div', {}, h('strong', {}, DAYS[d] + ': '), x.windows.filter(w => w.days.includes(d)).sort((p, q) => p.start < q.start ? -1 : 1).map(w => w.start + '–' + w.end + (w.end < w.start ? ' (next day)' : '')).join(', ')));
     sn.id = 'sc-name'; scLoad(null);
     const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
     const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
     const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
     return [licensed('apb') || licensed('occupancy') ? areaCard : '', h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
-        h('p', { class: 'mute', style: 'font-size:13px' }, `A schedule is an access time zone: the times at which people may transact. Each has up to ${MAXB} time bands, each a start and end time on the days ticked. A band whose end time is earlier than its start runs past midnight, for example 22:00–06:00 for a night shift. Access groups are linked to a schedule.`),
-        role === 'admin' ? [h('div', { class: 'row' }, sn, hol), bandBox, h('div', { class: 'row', style: 'margin-top:8px' }, bandAdd, scSave, scCancel, scMsg)] : '',
-        table(['Name', 'Time bands', 'Holidays', ''], schedules.map(x => [x.name, h('span', { style: 'white-space:normal' }, x.windows.map(w => w.start + '–' + w.end + (w.end < w.start ? ' (next day)' : '') + ' ' + w.days.map(d => DAYS[d]).join(' ')).join('; ')), (x.holidays || []).join(', '), role === 'admin' ? h('span', { class: 'acts' }, h('button', { class: 'sc-edit', onclick: () => scLoad(x) }, 'Edit'), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')) : '']))),
+        h('p', { class: 'mute', style: 'font-size:13px' }, `A schedule is an access time zone: the times at which people may transact. Each day of the week has up to ${MAXB} time bands, each a start and an end time. A band whose end time is earlier than its start runs past midnight into the next day, for example 22:00–06:00 for a night shift. Access groups are linked to a schedule.`),
+        role === 'admin' ? [h('div', { class: 'row' }, sn, hol), bandBox, h('div', { class: 'row', style: 'margin-top:8px' }, scSave, scCancel, scMsg)] : '',
+        table(['Name', 'Time bands', 'Holidays', ''], schedules.map(x => [x.name, h('span', { style: 'white-space:normal' }, x.windows.length ? scShow(x) : 'No access at any time'), (x.holidays || []).join(', '), role === 'admin' ? h('span', { class: 'acts' }, h('button', { class: 'sc-edit', onclick: () => scLoad(x) }, 'Edit'), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')) : '']))),
       h('div', { class: 'card' }, h('h3', {}, 'Access groups'),
         h('div', { class: 'row' }, gn, ga, gs, h('button', { class: 'primary', onclick: async () => { try {
           await api('POST', 'groups', { name: gn.value, areaIds: ga.value.split(',').map(x => x.trim()).filter(Boolean), scheduleId: gs.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add group')),

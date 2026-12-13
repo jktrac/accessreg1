@@ -98,15 +98,21 @@ test('a device that cannot enforce schedules produces a warning instead of silen
   assert.ok(svc.engine.warnings.some(w => w.message.includes('cannot enforce schedules')));
 });
 
-test('a schedule (access time zone) holds up to 5 time bands, and can be changed in place', async () => {
+test('a schedule (access time zone) holds up to 5 time bands for each day of the week, and can be changed in place', async () => {
   const { validateSchedule, MAX_BANDS } = await import('../src/schedule.ts'), { Store } = await import('../src/store.ts'), { AccessService } = await import('../src/service.ts');
-  const band = (start: string, end: string, days = [1, 2, 3, 4, 5]) => ({ days, start, end }), five = [band('06:00', '08:00'), band('08:30', '12:00'), band('12:30', '15:00'), band('15:30', '18:00'), band('19:00', '22:00', [6])];
+  const band = (start: string, end: string, days = [1, 2, 3, 4, 5]) => ({ days, start, end }), five = [band('06:00', '08:00'), band('08:30', '12:00'), band('12:30', '15:00'), band('15:30', '18:00'), band('19:00', '22:00')];
   assert.equal(MAX_BANDS, 5); assert.equal(validateSchedule({ name: 'Shifts', windows: five }), undefined);
-  assert.match(validateSchedule({ name: 'Shifts', windows: [...five, band('22:30', '23:00')] })!, /at most 5 time bands/);
+  // five on the weekdays, and a different five on Saturday and on Sunday: every day has its own five
+  const week = [...five, ...five.map((w, i) => band(w.start, `${String(9 + i * 3).padStart(2, '0')}:59`, [6])), ...five.map(w => band(w.start, w.end, [0]))];
+  assert.equal(validateSchedule({ name: 'Whole week', windows: week }), undefined);
+  // a sixth band on one day is refused, naming the day; the other days are not the problem
+  assert.equal(validateSchedule({ name: 'X', windows: [...five, band('22:30', '23:00', [3])] }), 'Wednesday has more than 5 time bands: a day takes at most 5');
+  assert.equal(validateSchedule({ name: 'X', windows: [...five, band('22:30', '23:00', [6])] }), undefined, 'Saturday had none yet');
+  assert.match(validateSchedule({ name: 'X', windows: Array.from({ length: 36 }, (_, i) => band('01:00', '02:00', [i % 7])) })!, /at most 5 time bands \(start and end times\) for each day/);
   assert.match(validateSchedule({ name: 'X', windows: [band('08:00', '08:00')] })!, /different end time/); assert.match(validateSchedule({ name: 'X', windows: [band('08:00', '09:00', [])] })!, /days must be/);
   const svc = new AccessService(new Store(), { async driverFor() { throw new Error('none'); } } as any, [1]);
-  const made = svc.saveSchedule('t', { name: 'Shifts', windows: five }); assert.equal(made.windows.length, 5);
-  assert.throws(() => svc.saveSchedule('t', { name: 'Too many', windows: [...five, band('22:30', '23:00')] }), /at most 5 time bands/);
+  const made = svc.saveSchedule('t', { name: 'Shifts', windows: week }); assert.equal(made.windows.length, 15);
+  assert.throws(() => svc.saveSchedule('t', { name: 'Too many', windows: [...five, band('22:30', '23:00')] }), /Monday has more than 5 time bands/);
   const changed = svc.saveSchedule('t', { id: made.id, name: 'Day shift', windows: five.slice(0, 2) }); assert.deepEqual([changed.id, svc.store.listSchedules('t').map(s => [s.name, s.windows.length])], [made.id, [['Day shift', 2]]]);
 });
 
