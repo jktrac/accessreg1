@@ -3,12 +3,16 @@ import type { Schedule } from './types.ts';
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A schedule (an access time zone) holds up to this many time bands, each a start and end time on chosen days. */
+export const MAX_BANDS = 5;
 export function validateSchedule(s: { name?: unknown; windows?: unknown; holidays?: unknown }): string | undefined {
   if (typeof s.name !== 'string' || !s.name.trim()) return 'name required';
   if (!Array.isArray(s.windows)) return 'windows must be a list';
+  if (s.windows.length > MAX_BANDS) return `a schedule has at most ${MAX_BANDS} time bands (start and end times)`;
   for (const w of s.windows as any[]) {
     if (!Array.isArray(w?.days) || !w.days.length || !w.days.every((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6)) return 'window days must be 0 (Sunday) to 6';
     if (!HHMM.test(w.start) || !HHMM.test(w.end)) return 'window times must be HH:MM';
+    if (w.start === w.end) return 'a time band needs a start time and a different end time';
   }
   if (s.holidays !== undefined && (!Array.isArray(s.holidays) || !(s.holidays as unknown[]).every(h => typeof h === 'string' && DATE.test(h)))) return 'holidays must be YYYY-MM-DD dates';
   return undefined;

@@ -97,3 +97,22 @@ test('a device that cannot enforce schedules produces a warning instead of silen
   await svc.engine.runOnce(0);
   assert.ok(svc.engine.warnings.some(w => w.message.includes('cannot enforce schedules')));
 });
+
+test('a schedule (access time zone) holds up to 5 time bands, and can be changed in place', async () => {
+  const { validateSchedule, MAX_BANDS } = await import('../src/schedule.ts'), { Store } = await import('../src/store.ts'), { AccessService } = await import('../src/service.ts');
+  const band = (start: string, end: string, days = [1, 2, 3, 4, 5]) => ({ days, start, end }), five = [band('06:00', '08:00'), band('08:30', '12:00'), band('12:30', '15:00'), band('15:30', '18:00'), band('19:00', '22:00', [6])];
+  assert.equal(MAX_BANDS, 5); assert.equal(validateSchedule({ name: 'Shifts', windows: five }), undefined);
+  assert.match(validateSchedule({ name: 'Shifts', windows: [...five, band('22:30', '23:00')] })!, /at most 5 time bands/);
+  assert.match(validateSchedule({ name: 'X', windows: [band('08:00', '08:00')] })!, /different end time/); assert.match(validateSchedule({ name: 'X', windows: [band('08:00', '09:00', [])] })!, /days must be/);
+  const svc = new AccessService(new Store(), { async driverFor() { throw new Error('none'); } } as any, [1]);
+  const made = svc.saveSchedule('t', { name: 'Shifts', windows: five }); assert.equal(made.windows.length, 5);
+  assert.throws(() => svc.saveSchedule('t', { name: 'Too many', windows: [...five, band('22:30', '23:00')] }), /at most 5 time bands/);
+  const changed = svc.saveSchedule('t', { id: made.id, name: 'Day shift', windows: five.slice(0, 2) }); assert.deepEqual([changed.id, svc.store.listSchedules('t').map(s => [s.name, s.windows.length])], [made.id, [['Day shift', 2]]]);
+});
+
+test('a night-shift band runs past midnight: open from its start on the ticked day until its end the next morning', () => {
+  const night = { id: 's', tenantId: 't', name: 'Night', windows: [{ days: [1, 2, 3, 4, 5], start: '22:00', end: '06:00' }, { days: [1, 2, 3, 4, 5], start: '12:00', end: '13:00' }], holidays: [] } as any;
+  const at = (iso: string) => isOpen(night, new Date(iso), 120);           // site time UTC+2
+  // Friday 22:30 site time: open. Saturday 05:59: still open (Friday's band). Saturday 06:00: closed. Saturday 22:30: closed (Saturday is not ticked). Sunday night into Monday: closed until Monday 22:00.
+  assert.deepEqual([at('2027-03-12T20:30:00Z'), at('2027-03-13T03:59:00Z'), at('2027-03-13T04:00:00Z'), at('2027-03-13T20:30:00Z'), at('2027-03-15T01:00:00Z'), at('2027-03-15T20:00:00Z'), at('2027-03-15T10:30:00Z')], [true, true, false, false, false, true, true]);
+});

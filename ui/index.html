@@ -681,17 +681,31 @@ const views = {
     const sname = Object.fromEntries(schedules.map(x => [x.id, x.name]));
     const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const sn = h('input', { placeholder: 'Schedule name' }), st = h('input', { type: 'time', value: '08:00' }), en = h('input', { type: 'time', value: '17:00' });
-    const hol = h('input', { placeholder: 'Holidays YYYY-MM-DD, comma separated', style: 'min-width:260px' });
-    const days = DAYS.map((d, i) => h('label', {}, h('input', { type: 'checkbox', value: String(i), ...(i > 0 && i < 6 ? { checked: '' } : {}) }), ' ' + d + ' '));
+    const hol = h('input', { id: 'sc-hol', placeholder: 'Holidays YYYY-MM-DD, comma separated', style: 'min-width:260px' });
+    // a schedule is an access time zone: up to 5 time bands, each a start and end time on the days ticked
+    const MAXB = 5, bandBox = h('div', { id: 'sc-bands' }), bands = [], bandAdd = h('button', { id: 'sc-addband', onclick: () => band(null) }, 'Add a time band'), scMsg = h('span', { id: 'sc-msg', class: 'bad' });
+    let scId = null;
+    const band = w => {
+      if (bands.length >= MAXB) return;
+      const ticks = DAYS.map((d, i) => { const c = h('input', { type: 'checkbox', value: String(i) }); c.checked = w ? w.days.includes(i) : i > 0 && i < 6; return h('label', { style: 'font-size:13px' }, c, ' ' + d + ' '); });
+      const a = h('input', { type: 'time', class: 'sc-start', value: w ? w.start : '08:00' }), z = h('input', { type: 'time', class: 'sc-end', value: w ? w.end : '17:00' }), over = h('span', { class: 'sc-over mute', style: 'font-size:12.5px' }), rec = { ticks, a, z };
+      const night = () => { over.textContent = a.value && z.value && z.value < a.value ? 'ends the next day (past midnight); counts for the days ticked as the start day' : ''; }; a.oninput = z.oninput = night; night();
+      rec.row = h('div', { class: 'row sc-band', style: 'align-items:center;margin-top:6px' }, a, '–', z, h('span', {}, ticks), over, h('button', { title: 'Remove this time band', onclick: () => { if (bands.length === 1) return; rec.row.remove(); bands.splice(bands.indexOf(rec), 1); count(); } }, 'Remove'));
+      bands.push(rec); bandBox.append(rec.row); count();
+    };
+    const count = () => { bandAdd.disabled = bands.length >= MAXB; bandAdd.textContent = bands.length >= MAXB ? `${MAXB} time bands is the most` : `Add a time band (${bands.length} of ${MAXB})`; };
+    const scLoad = x => { scId = x ? x.id : null; sn.value = x ? x.name : ''; hol.value = x ? (x.holidays || []).join(', ') : ''; bands.length = 0; bandBox.replaceChildren(); for (const w of x && x.windows.length ? x.windows : [null]) band(w); scSave.textContent = x ? 'Save schedule' : 'Add schedule'; scCancel.hidden = !x; scMsg.textContent = ''; if (x) sn.focus(); };
+    const scSave = h('button', { class: 'primary', id: 'sc-save', onclick: async () => { scMsg.textContent = ''; try {
+        await api('POST', 'schedules', { id: scId || undefined, name: sn.value, windows: bands.map(b => ({ days: b.ticks.map(l => l.firstChild).filter(c => c.checked).map(c => Number(c.value)), start: b.a.value, end: b.z.value })), holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+        render(); } catch (e) { scMsg.textContent = /days must be/.test(e.message) ? 'Tick at least one day on every time band.' : e.message; } } }, 'Add schedule'), scCancel = h('button', { id: 'sc-cancel', hidden: '', onclick: () => scLoad(null) }, 'Cancel');
+    sn.id = 'sc-name'; scLoad(null);
     const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
     const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
     const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
     return [licensed('apb') || licensed('occupancy') ? areaCard : '', h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
-        h('div', { class: 'row' }, sn, st, '–', en, hol),
-        h('div', { class: 'row' }, days, h('button', { class: 'primary', onclick: async () => { try {
-          await api('POST', 'schedules', { name: sn.value, windows: [{ days: days.map(l => l.firstChild).filter(i => i.checked).map(i => Number(i.value)), start: st.value, end: en.value }], holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
-          render(); } catch (e) { warn(e); } } }, 'Add schedule')),
-        table(['Name', 'Windows', 'Holidays', ''], schedules.map(x => [x.name, x.windows.map(w => w.days.map(d => DAYS[d]).join(' ') + ' ' + w.start + '–' + w.end).join('; '), (x.holidays || []).join(', '), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')]))),
+        h('p', { class: 'mute', style: 'font-size:13px' }, `A schedule is an access time zone: the times at which people may transact. Each has up to ${MAXB} time bands, each a start and end time on the days ticked. A band whose end time is earlier than its start runs past midnight, for example 22:00–06:00 for a night shift. Access groups are linked to a schedule.`),
+        role === 'admin' ? [h('div', { class: 'row' }, sn, hol), bandBox, h('div', { class: 'row', style: 'margin-top:8px' }, bandAdd, scSave, scCancel, scMsg)] : '',
+        table(['Name', 'Time bands', 'Holidays', ''], schedules.map(x => [x.name, h('span', { style: 'white-space:normal' }, x.windows.map(w => w.start + '–' + w.end + (w.end < w.start ? ' (next day)' : '') + ' ' + w.days.map(d => DAYS[d]).join(' ')).join('; ')), (x.holidays || []).join(', '), role === 'admin' ? h('span', { class: 'acts' }, h('button', { class: 'sc-edit', onclick: () => scLoad(x) }, 'Edit'), h('button', { onclick: del('schedules/' + x.id, x.name) }, 'Delete')) : '']))),
       h('div', { class: 'card' }, h('h3', {}, 'Access groups'),
         h('div', { class: 'row' }, gn, ga, gs, h('button', { class: 'primary', onclick: async () => { try {
           await api('POST', 'groups', { name: gn.value, areaIds: ga.value.split(',').map(x => x.trim()).filter(Boolean), scheduleId: gs.value || undefined }); render(); } catch (e) { warn(e); } } }, 'Add group')),

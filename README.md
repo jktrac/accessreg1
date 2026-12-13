@@ -513,6 +513,16 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
 
+## Schedules (access time zones)
+
+A schedule is an access time zone: the times at which people may transact. Access groups are linked to a schedule. On the Access screen an admin adds, edits and deletes schedules.
+
+- Each schedule has **up to 5 time bands**. A band is a start time, an end time and the days of the week it applies to.
+- A band whose end time is earlier than its start **runs past midnight**: 22:00 to 06:00 ticked for Friday is open from Friday 22:00 to Saturday 06:00. It belongs to the day it starts on.
+- Holidays (dates) close the schedule for the whole day.
+
+A terminal enforces a schedule only if its driver supports schedules. The Uni-Ubi uFace driver does not send schedules to the terminal yet, so on those terminals a person in the group has access at any time.
+
 ## Deleted people kept on record, and the block list
 
 Two licence modules, both Enterprise by default and tickable per client on Global Flexible.
