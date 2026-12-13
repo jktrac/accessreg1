@@ -11,17 +11,24 @@ import { HttpError } from './service.ts';
 
 export const FEATURES: Record<string, string> = {
   visitors: 'Visitors and contractors', tna: 'Time & attendance', alerts: 'Email alerts', pdf: 'PDF reports', schedules: 'Reports emailed on a schedule',
-  branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback and occupancy limits',
+  branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback',
   agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)', whatsapp: 'WhatsApp notices to hosts', emap: 'E-map and alarm panel',
+  import: 'Import people from a CSV file', dooropen: 'Open a door from the screen', messaging: 'Social media and messaging contacts per person',
+  occupancy: 'Occupancy limits per area', apbreports: 'Anti-passback reports',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: [], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding'], enterprise: Object.keys(FEATURES) };
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen'], enterprise: Object.keys(FEATURES) };
+/** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
+const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
+/** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,
+ *  and what was split off anti-passback goes with anti-passback. Nobody loses something by an upgrade. */
+const carriedOver = (had: string[], known: string[]) => ['import', 'dooropen', 'messaging'].filter(f => !known.includes(f)).concat(['occupancy', 'apbreports'].filter(f => !known.includes(f) && had.includes('apb')));
 const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
 const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14;
 
 export interface Licence {
-  level: string; /** Global Flexible only: the modules ticked for this client. */ features?: string[];
+  level: string; /** Global Flexible only: the modules ticked for this client. */ features?: string[]; /** The modules that existed when `features` was saved. */ known?: string[];
   /** Active employees and contractors allowed (visitors are not counted). null: no limit. */ maxPeople: number | null;
   maxDevices: number | null;
   term: 'monthly' | 'annual'; /** Last day the licence is valid, YYYY-MM-DD. Empty: no end date. */ validTo?: string;
@@ -43,8 +50,8 @@ export class LicenceService {
 
   /** Which modules each fixed level contains. */
   levels(): Record<string, string[]> {
-    const raw = this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {};
-    return Object.fromEntries(Object.keys(DEFAULT_LEVELS).map(k => [k, (saved[k] ?? DEFAULT_LEVELS[k]).filter((f: string) => f in FEATURES)]));
+    const raw = this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {}, known: string[] = saved.known ?? OLD_FEATURES;
+    return Object.fromEntries(Object.keys(DEFAULT_LEVELS).map(k => { const had: string[] = saved[k] ?? DEFAULT_LEVELS[k], all = saved[k] ? [...had, ...carriedOver(had, known)] : had; return [k, Object.keys(FEATURES).filter(f => all.includes(f))]; }));
   }
   setLevels(input: any, actor = 'system') {
     const next: Record<string, string[]> = {};
@@ -52,7 +59,7 @@ export class LicenceService {
       const v = input?.[k]; if (!Array.isArray(v) || !v.every(f => typeof f === 'string' && f in FEATURES)) throw new HttpError(400, `the modules for ${LEVELS[k]} are not valid`);
       next[k] = Object.keys(FEATURES).filter(f => v.includes(f));
     }
-    this.store.setSetting(PLATFORM_KEY, 'levels', JSON.stringify(next));
+    this.store.setSetting(PLATFORM_KEY, 'levels', JSON.stringify({ ...next, known: Object.keys(FEATURES) }));
     this.store.audit(this.platformTenant ?? PLATFORM_KEY, actor, 'licence.levels', next);
     return next;
   }
@@ -71,7 +78,7 @@ export class LicenceService {
     if (input.validTo) { validTo = String(input.validTo); if (!/^\d{4}-\d\d-\d\d$/.test(validTo) || Number.isNaN(Date.parse(validTo + 'T00:00:00Z'))) throw new HttpError(400, 'the end date must look like 2027-01-31'); }
     let features: string[] | undefined;
     if (level === 'flexible') { const f = input.features ?? []; if (!Array.isArray(f) || !f.every((x: any) => typeof x === 'string' && x in FEATURES)) throw new HttpError(400, 'unknown module'); features = Object.keys(FEATURES).filter(x => f.includes(x)); }
-    const lic: Licence = { level, features, maxPeople: limit(input.maxPeople, 'people'), maxDevices: limit(input.maxDevices, 'terminals'), term, validTo, ai: input.ai === true, suspended: input.suspended === true || undefined,
+    const lic: Licence = { level, features, known: features ? Object.keys(FEATURES) : undefined, maxPeople: limit(input.maxPeople, 'people'), maxDevices: limit(input.maxDevices, 'terminals'), term, validTo, ai: input.ai === true, suspended: input.suspended === true || undefined,
       note: typeof input.note === 'string' ? input.note.trim().slice(0, 200) || undefined : undefined };
     this.store.setSetting(tenant, 'licence', JSON.stringify(lic));
     this.store.audit(this.platformTenant ?? tenant, actor, 'licence.set', { tenant, ...lic });
@@ -97,7 +104,7 @@ export class LicenceService {
     if (this.isPlatform(tenant)) return { status: 'platform', level: '', levelName: 'Platform', ...open };
     const lic = this.get(tenant);
     if (!lic) return { status: 'unlicensed', level: '', levelName: 'No licence set', ...open, ai: false };  // a client from before licensing: keeps working until the supplier sets a licence, but AI needs the explicit knock
-    const features = lic.level === 'flexible' ? lic.features ?? [] : this.levels()[lic.level] ?? [], levelName = LEVELS[lic.level];
+    const ticked = lic.features ?? [], features = lic.level === 'flexible' ? Object.keys(FEATURES).filter(f => ticked.includes(f) || carriedOver(ticked, lic.known ?? OLD_FEATURES).includes(f)) : this.levels()[lic.level] ?? [], levelName = LEVELS[lic.level];
     const base = { level: lic.level, levelName, features, ai: lic.ai && features.includes('ai'), maxPeople: lic.maxPeople, maxDevices: lic.maxDevices, ...u, term: lic.term, validTo: lic.validTo };
     if (lic.suspended) return { ...base, status: 'suspended', ai: false, readOnly: true, message: 'This licence is suspended. Everything can be viewed, nothing can be changed. Please contact your supplier.' };
     const over = [lic.maxPeople !== null && u.people > lic.maxPeople ? `${u.people} active people (licence: ${lic.maxPeople})` : '', lic.maxDevices !== null && u.devices > lic.maxDevices ? `${u.devices} terminals (licence: ${lic.maxDevices})` : ''].filter(Boolean);

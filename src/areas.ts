@@ -19,7 +19,7 @@ export const MANUAL = '(set by admin)';
 
 export class AreaMonitor {
   /** Set when licensing is on. */
-  licensed?: (tenant: string) => boolean;
+  licensed?: (tenant: string) => boolean; /** The same for occupancy limits, which are a module of their own. */ licensedOccupancy?: (tenant: string) => boolean;
   private store: Store; private svc: AccessService; private reports: ReportService;
   /** Where each person last went, per tenant: "area|person" -> their latest entry or exit. Rebuilt from the event log after a restart. */
   private last = new Map<string, Map<string, Move>>();
@@ -141,8 +141,8 @@ export class AreaMonitor {
     let raised = 0;
     for (const tenant of this.store.tenants()) {
       const rules = this.rules(tenant); if (!Object.values(rules).some(r => r.antiPassback || r.maxOccupancy)) continue;
-      if (this.licensed && !this.licensed(tenant)) continue;
-      try { raised += this.passback(tenant, rules, now) + this.occupancy(tenant, rules, now); } catch (e) { console.error('area rule error', tenant, e); }
+      const apb = !this.licensed || this.licensed(tenant), occ = !this.licensedOccupancy || this.licensedOccupancy(tenant); if (!apb && !occ) continue;
+      try { raised += (apb ? this.passback(tenant, rules, now) : 0) + (occ ? this.occupancy(tenant, rules, now) : 0); } catch (e) { console.error('area rule error', tenant, e); }
     }
     return raised;
   }

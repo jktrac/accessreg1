@@ -314,7 +314,7 @@ const views = {
         d.firmware || '',
         d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute' }, `UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}`) : '',
         d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
-        h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ...(has('devices', 'e') ? [h('button', { onclick: () => check(d) }, 'Check users'), h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')] : []))]))), dedit, chk];
+        h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ...(has('devices', 'e') ? [h('button', { onclick: () => check(d) }, 'Check users'), ...(licensed('dooropen') ? [h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')] : [])] : []))]))), dedit, chk];
   },
   async people() {
     const [list, groups, pset] = await Promise.all([api('GET', 'people'), api('GET', 'groups'), api('GET', 'settings/people').catch(() => ({ required: [], requirable: {} }))]);
@@ -473,7 +473,7 @@ const views = {
         sect('Contact'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Mobile number', ph, 'phone'), fld('Email', em, 'email'), fld('Address', adr, 'address')),
         h('label', { style: 'display:block;margin-top:8px;font-size:13px' }, wao, ' Has agreed to receive WhatsApp notices on their mobile number (used for hosts, where WhatsApp notices are switched on)'),
-        h('div', { style: 'margin-top:10px;font-size:13px' }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
+        h('div', { style: 'margin-top:10px;font-size:13px', ...(licensed('messaging') ? {} : { hidden: '' }) }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre')),
         h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
@@ -498,7 +498,7 @@ const views = {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, whatsappOptIn: wao.checked, messaging: messaging(), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, whatsappOptIn: wao.checked, ...(licensed('messaging') ? { messaging: messaging() } : {}), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';
@@ -562,7 +562,7 @@ const views = {
         out, h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: close }, 'Close')));
       imp.hidden = false; imp.scrollIntoView({ block: 'nearest' });
     };
-    const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count, role === 'admin' ? h('button', { id: 'imp-open', onclick: openImport }, 'Import from CSV') : ''), holder);
+    const peopleCard = h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, find, count, role === 'admin' && licensed('import') ? h('button', { id: 'imp-open', onclick: openImport }, 'Import from CSV') : ''), holder);
     draw();
     // Anti-passback: set many people's status at once (for whoever has that right)
     let bulk = '';
@@ -649,7 +649,7 @@ const views = {
         const ap = h('input', { type: 'checkbox', id: 'ar-apb-' + z.areaId }); ap.checked = z.antiPassback;
         const fh = h('input', { type: 'number', id: 'ar-forget-' + z.areaId, min: '1', max: '168', value: String(z.forgetHours), style: 'width:70px' });
         const mx = h('input', { type: 'number', id: 'ar-max-' + z.areaId, min: '1', value: z.maxOccupancy ? String(z.maxOccupancy) : '', placeholder: 'none', style: 'width:90px' });
-        const msg = h('span', { class: 'mute', style: 'margin-left:8px' }); const off = role !== 'admin'; ap.disabled = fh.disabled = mx.disabled = off;
+        const msg = h('span', { class: 'mute', style: 'margin-left:8px' }); const off = role !== 'admin'; ap.disabled = fh.disabled = off || !licensed('apb'); mx.disabled = off || !licensed('occupancy'); if (!licensed('apb')) ap.title = fh.title = 'Anti-passback is not part of your licence'; if (!licensed('occupancy')) mx.title = 'Occupancy limits are not part of your licence';
         return [h('span', { style: 'white-space:normal' }, h('strong', {}, z.areaId), z.problem ? h('div', { class: 'bad' }, z.problem) : ''), `${z.entryReaders} entry, ${z.exitReaders} exit` + (z.terminals - z.entryReaders - z.exitReaders ? `, ${z.terminals - z.entryReaders - z.exitReaders} other` : ''),
           h('span', { class: z.maxOccupancy && z.inside >= z.maxOccupancy ? 'bad' : '' }, String(z.inside) + (z.maxOccupancy ? ' of ' + z.maxOccupancy : '')), ap, h('span', {}, fh, ' hours'), mx,
           off ? '' : h('span', {}, h('button', { id: 'ar-save-' + z.areaId, onclick: async () => { try { await api('POST', 'areas/' + encodeURIComponent(z.areaId), { antiPassback: ap.checked, forgetHours: fh.value === '' ? undefined : Number(fh.value), maxOccupancy: mx.value === '' ? '' : Number(mx.value) }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg)];
@@ -662,7 +662,7 @@ const views = {
     const gn = h('input', { placeholder: 'Group name' }), ga = h('input', { placeholder: 'Areas, comma separated' });
     const gs = h('select', {}, h('option', { value: '' }, 'Always (no schedule)'), schedules.map(x => h('option', { value: x.id }, x.name)));
     const del = (path, what) => async () => { if (!confirm('Delete ' + what + '?')) return; try { await api('DELETE', path); render(); } catch (e) { warn(e); } };
-    return [licensed('apb') ? areaCard : '', h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
+    return [licensed('apb') || licensed('occupancy') ? areaCard : '', h('div', { class: 'card' }, h('h3', {}, 'Schedules'),
         h('div', { class: 'row' }, sn, st, '–', en, hol),
         h('div', { class: 'row' }, days, h('button', { class: 'primary', onclick: async () => { try {
           await api('POST', 'schedules', { name: sn.value, windows: [{ days: days.map(l => l.firstChild).filter(i => i.checked).map(i => Number(i.value)), start: st.value, end: en.value }], holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });

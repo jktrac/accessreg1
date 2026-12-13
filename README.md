@@ -432,16 +432,27 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 
 | Module | Basic | Standard | Enterprise |
 |---|---|---|---|
-| Visitors and contractors | | | yes |
-| Time & attendance | | yes | yes |
+| Time & attendance | yes | yes | yes |
+| PDF reports | yes | yes | yes |
+| Import people from a CSV file | | yes | yes |
+| Open a door from the screen | | yes | yes |
+| Anti-passback | | yes | yes |
 | Email alerts | | yes | yes |
-| PDF reports | | yes | yes |
 | Reports emailed on a schedule | | yes | yes |
 | Company name and logo | | yes | yes |
+| Visitors and contractors | | | yes |
+| WhatsApp notices to hosts | | | yes |
+| Social media and messaging contacts per person | | | yes |
+| Occupancy limits per area | | | yes |
+| Anti-passback reports | | | yes |
+| E-map and alarm panel | | | yes |
 | User types with rights, site/area limits | | | yes |
-| Anti-passback and occupancy limits | | | yes |
 | Site agents | | | yes |
 | AI connection | | | yes |
+
+Upgrading the software never takes a module away from a client. A level table or a Global Flexible licence saved before a module existed keeps what it had: import, door open and messaging contacts (which were in every level) stay, and occupancy limits and anti-passback reports stay wherever anti-passback was. From the next time the table or licence is saved, it means exactly what is ticked. So after upgrading an installation whose level table was changed by hand, open **Clients & licences** and set the table to the list above.
+
+Where only one of anti-passback and occupancy limits is in the licence, the other rule of an area is left as it was. A person's messaging contacts already on file are kept when the module is not in the licence; they are only hidden and not changed.
 
 **Global Flexible** has no fixed content: its modules are ticked client by client.
 

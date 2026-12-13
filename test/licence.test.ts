@@ -25,10 +25,10 @@ test('licence: levels decide the modules, Global Flexible is ticked per client, 
   assert.deepEqual(lic.state('acme', NOW).status, 'unlicensed'); assert.equal(lic.has('acme', 'tna', NOW), true, 'a client from before licensing keeps everything until a licence is set');
   assert.equal(lic.state('acme', NOW).ai, false, 'except AI, which always needs the supplier\'s explicit yes');
   lic.set('acme', { level: 'basic', maxPeople: 10, maxDevices: 2, term: 'monthly', validTo: '2027-01-31' }, 'sa');
-  let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', [], 10, 2, 1, false, false]);
+  let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', ['tna', 'pdf'], 10, 2, 1, false, false]);
   assert.throws(() => lic.require('acme', 'visitors', NOW), /Visitors and contractors is not part of your licence \(Basic\)\. Contact your supplier/);
   lic.set('acme', { level: 'standard' }); s = lic.state('acme', NOW);
-  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding'], null, undefined], 'no limits and no end date unless given');
+  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen'], null, undefined], 'no limits and no end date unless given');
   lic.set('acme', { level: 'enterprise', ai: true }); assert.deepEqual([lic.state('acme', NOW).features.length, lic.state('acme', NOW).ai], [Object.keys(FEATURES).length, true]);
   lic.set('acme', { level: 'enterprise' }); assert.equal(lic.state('acme', NOW).ai, false, 'AI is in the level but the supplier has not switched it on for this client');
   lic.set('acme', { level: 'flexible', features: ['apb', 'tna'], ai: true }); assert.deepEqual([lic.state('acme', NOW).features, lic.state('acme', NOW).ai], [['tna', 'apb'], false], 'AI ticked without the AI module does nothing');
@@ -101,13 +101,13 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   assert.ok(!store.allTenants().includes('acme'), 'a refused new client leaves nothing behind');
   assert.equal((await call(sa, 'POST', 'platform/tenants', { tenant: 'acme', username: 'admin1', password: PW, licence: { level: 'basic', maxPeople: 2, maxDevices: 1, term: 'monthly', validTo: '2099-01-31' } })).status, 201);
   const c = await login('acme', 'admin1'), meC = (await call(c, 'GET', 'me')).json;
-  assert.deepEqual([meC.superAdmin, meC.licence.levelName, meC.licence.maxPeople, meC.licence.features], [false, 'Basic', 2, []]);
+  assert.deepEqual([meC.superAdmin, meC.licence.levelName, meC.licence.maxPeople, meC.licence.features], [false, 'Basic', 2, ['tna', 'pdf']]);
   // Basic: the core works, modules outside it are refused by name
   assert.equal((await call(c, 'POST', 'people', { firstName: 'A', lastName: 'One' })).status, 201); assert.equal((await call(c, 'POST', 'people', { firstName: 'B', lastName: 'Two' })).status, 201);
   assert.match((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).json.error, /allows 2 active people/);
   assert.equal((await call(c, 'POST', 'devices', { id: 'd1', name: 'Gate', vendor: 'simulator', host: 'h', areaId: 'yard', direction: 'in' })).status, 201);
   assert.match((await call(c, 'POST', 'devices', { id: 'd2', name: 'Dock', vendor: 'simulator', host: 'h' })).json.error, /allows 1 terminal/);
-  for (const [m, p, word] of [['GET', 'visits', 'Visitors'], ['GET', 'tna/timesheet', 'Time & attendance'], ['GET', 'reports/tna.late', 'Time & attendance'], ['GET', 'reports/onsite?format=pdf', 'PDF reports'], ['POST', 'roles', 'User types'],
+  for (const [m, p, word] of [['GET', 'visits', 'Visitors'], ['POST', 'people/import', 'Import people from a CSV file'], ['POST', 'devices/d1/open', 'Open a door from the screen'], ['GET', 'reports/apb', 'Anti-passback reports'], ['POST', 'roles', 'User types'],
     ['POST', 'areas/yard', 'Anti-passback'], ['POST', 'branding', 'Company name and logo'], ['GET', 'report-schedules', 'Reports emailed']] as const) {
     const r = await call(c, m, p, m === 'POST' ? {} : undefined); assert.deepEqual([r.status, r.json.error.includes(word) && /not part of your licence \(Basic\)/.test(r.json.error)], [403, true], `${m} ${p}: ${r.json.error}`);
   }
@@ -115,7 +115,7 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   // the supplier upgrades the client: it applies on the client's next request
   assert.equal((await call(sa, 'POST', 'platform/tenants/acme/licence', { level: 'standard', maxPeople: 5, maxDevices: 1, term: 'annual', validTo: '2099-01-31' })).status, 200);
   assert.equal((await call(c, 'GET', 'visits')).status, 403, 'visitor management is Enterprise'); assert.equal((await call(c, 'GET', 'tna/timesheet')).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).status, 201);
-  assert.equal((await call(c, 'POST', 'areas/yard', {})).status, 403, 'anti-passback is Enterprise');
+  assert.equal((await call(c, 'POST', 'areas/yard', { maxOccupancy: 5 })).status, 403, 'occupancy limits are Enterprise');
   const list = (await call(sa, 'GET', 'platform/tenants')).json, row = list.tenants.find((x: any) => x.tenant === 'acme');
   assert.deepEqual([list.tenants.map((x: any) => x.tenant), row.levelName, row.people, row.maxPeople, row.devices, row.status, row.admins, Object.keys(list.levelNames)], [['acme'], 'Standard', 3, 5, 1, 'active', 1, ['basic', 'standard', 'enterprise', 'flexible']]);
   assert.equal((await call(sa, 'POST', 'platform/levels', { basic: ['visitors'], standard: list.levels.standard, enterprise: list.levels.enterprise })).status, 200);
@@ -131,4 +131,59 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   assert.equal((await call(sa, 'POST', 'platform/tenants/acme/renew', {})).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'D', lastName: 'Four' })).status, 201, 'renewed: working again');
   assert.equal((await call(c, 'POST', 'logout', {})).status, 200);
   assert.ok(store.auditLog('supplier').some((x: any) => x.action === 'licence.set') && store.auditLog('acme').some((x: any) => x.action === 'licence.changed'), 'on both audit trails');
+});
+
+test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterprise hold, and nobody loses a module by upgrading the software', async t => {
+  const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), areas = new AreaMonitor(svc, reports);
+  const has = (f: string) => ['basic', 'standard', 'enterprise'].map(l => lic.levels()[l].includes(f) ? 'Y' : 'n').join('');
+  assert.deepEqual(Object.fromEntries(Object.keys(FEATURES).map(f => [f, has(f)])), { visitors: 'nnY', tna: 'YYY', alerts: 'nYY', pdf: 'YYY', schedules: 'nYY', branding: 'nYY', roles: 'nnY', apb: 'nYY', agents: 'nnY', ai: 'nnY',
+    whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nnY' });
+  // a level table saved before the new modules existed: what used to be in every level stays in every level, and what was split off anti-passback follows it
+  store.setSetting('*platform', 'levels', JSON.stringify({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb', 'visitors'] }));
+  assert.deepEqual(lic.levels(), { basic: ['import', 'dooropen', 'messaging'], standard: ['tna', 'import', 'dooropen', 'messaging'], enterprise: ['visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'] });
+  // once the supplier saves the table again, it means exactly what it says
+  lic.setLevels({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] }); assert.deepEqual(lic.levels(), { basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] });
+  store.setSetting('*platform', 'levels', '');
+  // the same for a Global Flexible client ticked before the upgrade, and exact once it is saved again
+  store.setSetting('acme', 'licence', JSON.stringify({ level: 'flexible', features: ['apb'], maxPeople: null, maxDevices: null, term: 'monthly', ai: false }));
+  assert.deepEqual(lic.state('acme', NOW).features, ['apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports']);
+  lic.set('acme', { level: 'flexible', features: ['apb', 'occupancy'] }); assert.deepEqual(lic.state('acme', NOW).features, ['apb', 'occupancy']);
+
+  // over the API
+  await auth.createAdmin('acme', 'boss', PW, 'admin'); svc.addDevice('acme', { id: 'g1', name: 'Gate in', vendor: 'simulator', host: 'h1', areaId: 'yard', direction: 'in' }); svc.addDevice('acme', { id: 'g2', name: 'Gate out', vendor: 'simulator', host: 'h2', areaId: 'yard', direction: 'out' });
+  const server = createApi(svc, { auth, reports, areas, licence: lic, loginsPerMinute: 1000 }); await new Promise<void>(r => server.listen(0, r)); t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
+  const tok = ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'acme', username: 'boss', password: PW }) })).json()) as any).token;
+  const call = async (m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
+  const CSV = 'First name,Last name,WhatsApp\nImp,Orted,+27 82 000 1111\n', msg = [{ app: 'telegram', handle: '@ann' }];
+  // Basic: T&A and PDF are in; import, door open, anti-passback and messaging are not
+  lic.set('acme', { level: 'basic' });
+  assert.equal((await call('GET', 'reports/onsite?format=pdf')).status, 200, 'PDF reports are in Basic'); assert.equal(lic.has('acme', 'tna', NOW), true);
+  assert.match((await call('POST', 'people/import', { csv: CSV })).json.error, /Import people from a CSV file is not part of your licence \(Basic\)/);
+  assert.match((await call('POST', 'devices/g1/open')).json.error, /Open a door from the screen is not part of your licence/);
+  assert.match((await call('POST', 'areas/yard', { antiPassback: true })).json.error, /Anti-passback is not part of your licence/);
+  const ann = await call('POST', 'people', { firstName: 'Ann', lastName: 'Able', messaging: msg }); assert.deepEqual([ann.status, ann.json.messaging ?? []], [201, []], 'saved, without the contacts this level does not include');
+  assert.ok(!Object.keys((await call('GET', 'reports/options')).json.reports).some(k => k.startsWith('apb')));
+  // Standard: import, door open and anti-passback; not occupancy limits, anti-passback reports or messaging
+  lic.set('acme', { level: 'standard' });
+  const imp = await call('POST', 'people/import', { csv: CSV, dryRun: false }); assert.deepEqual([imp.status, imp.json.created], [200, 1]);
+  assert.deepEqual(svc.store.listPeople('acme').find(p => p.firstName === 'Imp')!.messaging ?? [], [], 'the messaging column is left out, the person still comes in');
+  assert.equal((await call('POST', 'devices/g1/open')).status, 200);
+  assert.deepEqual([(await call('POST', 'areas/yard', { antiPassback: true, forgetHours: 12, maxOccupancy: '' })).status, areas.rules('acme').yard], [200, { antiPassback: true, forgetHours: 12 }]);
+  assert.match((await call('POST', 'areas/yard', { antiPassback: true, forgetHours: 12, maxOccupancy: 50 })).json.error, /Occupancy limits per area is not part of your licence \(Standard\)/);
+  assert.match((await call('GET', 'reports/apb')).json.error, /Anti-passback reports is not part of your licence/);
+  assert.deepEqual((await call('PATCH', 'people/' + ann.json.id, { messaging: msg })).json.messaging ?? [], []);
+  // Enterprise: all of it
+  lic.set('acme', { level: 'enterprise' });
+  assert.deepEqual([(await call('POST', 'areas/yard', { antiPassback: true, forgetHours: 12, maxOccupancy: 50 })).status, areas.rules('acme').yard.maxOccupancy, (await call('GET', 'reports/apb')).status], [200, 50, 200]);
+  assert.deepEqual((await call('PATCH', 'people/' + ann.json.id, { messaging: msg })).json.messaging.map((m: any) => m.app), ['telegram']);
+  assert.ok('apb' in (await call('GET', 'reports/options')).json.reports);
+  // back down to Standard: the limit that was set stays as it was, anti-passback can still be changed, and what is on file for a person is not wiped
+  lic.set('acme', { level: 'standard' });
+  assert.deepEqual([(await call('POST', 'areas/yard', { antiPassback: false, forgetHours: 8, maxOccupancy: '' })).status, areas.rules('acme').yard], [200, { antiPassback: false, forgetHours: 8, maxOccupancy: 50 }]);
+  assert.deepEqual((await call('PATCH', 'people/' + ann.json.id, { firstName: 'Anna', messaging: [] })).json.messaging.map((m: any) => m.app), ['telegram']);
+  // Global Flexible with occupancy limits only: the limit can be set, anti-passback cannot be switched on
+  lic.set('acme', { level: 'flexible', features: ['occupancy'] });
+  assert.deepEqual([(await call('POST', 'areas/yard', { antiPassback: false, maxOccupancy: 20 })).status, areas.rules('acme').yard.maxOccupancy], [200, 20]);
+  assert.match((await call('POST', 'areas/yard', { antiPassback: true, maxOccupancy: 20 })).json.error, /Anti-passback is not part of your licence/);
 });

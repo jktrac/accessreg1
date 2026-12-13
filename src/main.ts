@@ -85,7 +85,7 @@ const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM);
 const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
-if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
+if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');

@@ -61,7 +61,7 @@ export interface ImportResult {
  * Create or update people from a CSV. Existing people are matched by employee number.
  * A dry run reports exactly what would happen and writes nothing. Rows with a problem are skipped and reported; the rest go in.
  */
-export function importPeople(svc: AccessService, tenant: string, csv: string, opts: { dryRun: boolean; updateExisting: boolean }, actor = 'system'): ImportResult {
+export function importPeople(svc: AccessService, tenant: string, csv: string, opts: { dryRun: boolean; updateExisting: boolean; /** Leave the messaging columns out (the licence does not include them). */ noMessaging?: boolean }, actor = 'system'): ImportResult {
   const rows = parseCsv(csv);
   if (rows.length < 2) throw new HttpError(400, 'the file needs a header row and at least one person');
   if (rows.length - 1 > MAX_ROWS) throw new HttpError(413, `at most ${MAX_ROWS} people per file; split the file`);
@@ -97,7 +97,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
       if (get('gender')) body.gender = ({ m: 'M', male: 'M', f: 'F', female: 'F', other: 'Other' } as Record<string, string>)[get('gender').toLowerCase()] ?? get('gender');
       if (get('dateOfBirth')) body.dateOfBirth = toDate(get('dateOfBirth')).slice(0, 10);
-      const msgs = Object.keys(MESSAGING_COLUMNS).filter(a => get('msg:' + a)).map(a => ({ app: a, handle: get('msg:' + a) })); if (msgs.length) body.messaging = msgs;
+      const msgs = opts.noMessaging ? [] : Object.keys(MESSAGING_COLUMNS).filter(a => get('msg:' + a)).map(a => ({ app: a, handle: get('msg:' + a) })); if (msgs.length) body.messaging = msgs;
       if (get('skills')) body.skills = get('skills').split(/[;|]/).map(x => x.trim()).filter(Boolean);
       if (groupIds.length) body.accessGroupIds = groupIds; // an empty cell leaves an existing person's groups (and every other field) as they are
       if (get('status')) body.status = get('status').toLowerCase();

@@ -233,8 +233,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
           : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
-          : (a === 'areas' && m !== 'GET') || a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
+          : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
+          : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
+        if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
+          if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
+          const cur = opts.areas?.rules(tenant)[b ?? ''], wantsMax = body.maxOccupancy !== undefined && body.maxOccupancy !== null && body.maxOccupancy !== '';
+          if (!lic.has(tenant, 'apb')) { if (body.antiPassback === true && !cur?.antiPassback) lic.require(tenant, 'apb'); body.antiPassback = cur?.antiPassback === true; body.forgetHours = cur?.forgetHours; }       // the other module's rule stays as it is
+          if (!lic.has(tenant, 'occupancy')) { if (wantsMax && Number(body.maxOccupancy) !== cur?.maxOccupancy) lic.require(tenant, 'occupancy'); body.maxOccupancy = cur?.maxOccupancy ?? ''; }
+        }
+        if (a === 'people' && m !== 'GET' && 'messaging' in body && !lic.has(tenant, 'messaging')) delete body.messaging;   // not in this level: what is on file stays as it is
       }
 
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
@@ -410,7 +419,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'people' && b === 'import' && !c && m === 'POST') {
         need('admin');
         if (typeof body.csv !== 'string' || !body.csv.trim()) throw new HttpError(400, 'csv required');
-        return send(200, importPeople(svc, tenant, body.csv, { dryRun: body.dryRun !== false, updateExisting: body.updateExisting === true }, actor));
+        return send(200, importPeople(svc, tenant, body.csv, { dryRun: body.dryRun !== false, updateExisting: body.updateExisting === true, noMessaging: !!lic && !lic.has(tenant, 'messaging') }, actor));
       }
       if (a === 'people' && b && c === 'apb' && opts.areas) {
         if (!svc.store.getPerson(tenant, b)) throw new HttpError(404, 'person not found');
@@ -508,7 +517,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apb')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))));
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))));
           return send(200, { reports, departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
