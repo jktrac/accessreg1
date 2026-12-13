@@ -570,6 +570,12 @@ What is in it, so that nothing is empty:
 
 Things to know: everything in it is invented. Every account has the same password, printed when the data is built (`DEMO_PASSWORD=...` sets your own), so this is for demonstrations on your own computer and not for a server others can reach. The data is the same on every run except that it always ends "now": build it again on the day, so that people are on site. The terminals are simulated and are loaded again at each start, which takes about two minutes in the background; the screens work meanwhile. Entries in the audit trail carry the time the data was built, not the dates of the events. Timesheet reports cover at most 63 days at a time, so the 90 days are read in two parts. People have cards and PINs but no face photos.
 
+### On Windows
+
+`scripts/start-demo-windows.cmd` does the same on Windows 10 or 11: put it in an empty folder and double-click it. It needs
+Node.js 22 or newer. Windows may show "Windows protected your PC" the first time: choose More info, then Run anyway.
+**Not yet run on a Windows computer**: it was written without one to test on.
+
 ## Public holidays
 
 Public (bank) holidays are recorded once, under **Access > Public holidays**, and used in two places.
