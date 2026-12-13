@@ -599,6 +599,19 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           alarms: opts.alarms && (!lic || lic.has(tenant, 'emap')) ? (() => { const open = opts.alarms!.list(tenant, { open: true, devices: scope?.deviceIds }, 2000), m2 = new Map<string, number>(); for (const x of open) m2.set(x.what, (m2.get(x.what) ?? 0) + 1);
             return { open: open.length, new: open.filter(x => x.status === 'new').length, byType: [...m2.entries()].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([what, n]) => ({ what, n })),
               latest: open.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 8).map(x => ({ at: x.at, what: x.what, device: x.deviceName, status: x.status })) }; })() : null,
+          // attendance today: of the people due to work today, who is in, who came late, who has not come
+          attendance: opts.tna && (!lic || lic.has(tenant, 'tna')) ? (() => {
+            const off = siteOffset(svc.store, tenant), date = new Date(now + off * 60_000).toISOString().slice(0, 10), nowMin = Math.floor(((now + off * 60_000) % 86_400_000) / 60_000), mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+            const shifts = new Map(opts.tna!.shifts(tenant).map(s => [s.id, s])), people = new Map(svc.store.listPeople(tenant).map(x => [x.id, x]));
+            const list = opts.tna!.timesheet(tenant, date, date, undefined, now).filter(r => !scope || scope.hasPerson(r.personId)).map(r => {
+              const p = people.get(r.personId), sh = p?.shiftId ? shifts.get(p.shiftId) : undefined, due = !!sh && r.dayType === 'weekday', leave = (p?.suspensions ?? []).some(x => x.from <= date && date <= x.to);
+              const inAt = r.firstIn ? Math.floor(((Date.parse(r.firstIn) + off * 60_000) % 86_400_000) / 60_000) : undefined, lateMin = sh && inAt !== undefined && due && inAt - mins(sh.start) > sh.graceLateMinutes ? inAt - mins(sh.start) : 0;
+              const state = r.firstIn ? (lateMin ? 'late' : due ? 'ontime' : 'extra') : leave ? 'leave' : !due || p?.status !== 'active' ? 'off' : nowMin > mins(sh!.start) + sh!.graceLateMinutes ? 'notin' : 'later';
+              return { name: r.name, employeeNo: r.employeeNo, department: p?.department ?? '', shift: r.shift, state, firstIn: r.firstIn ?? null, lateMin, out: !!r.lastOut };
+            }).filter(x => x.state !== 'off');
+            const n = (s: string) => list.filter(x => x.state === s).length;
+            return { date, scheduled: n('ontime') + n('late') + n('notin') + n('later'), ontime: n('ontime'), late: n('late'), notin: n('notin'), later: n('later'), leave: n('leave'), extra: n('extra'), list: list.slice(0, 1500) };
+          })() : null,
           last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length, passback: last24.filter(e => e.type === 'antipassback').length },
           devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online && !d.checking).length, checking: devices.filter(d => d.checking).length,
             problems: devices.filter(d => !d.checking && (!d.online || (d.issues ?? []).length)).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },

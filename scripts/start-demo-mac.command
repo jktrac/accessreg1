@@ -52,7 +52,7 @@ sed -n '/^Sign in with any of these/,/^Start the app on this data/p' "$LOGINS" |
 
 ( for _ in $(seq 1 40); do sleep 0.5; if curl -fs -o /dev/null "http://localhost:$PORT/"; then command -v open >/dev/null 2>&1 && open "http://localhost:$PORT"; break; fi; done ) &
 say "Starting the demonstration on http://localhost:$PORT"
-echo "The first minute is a little slow while the 100 simulated terminals are loaded."
+echo "The 100 simulated terminals are loaded in the first two minutes; the screens work meanwhile."
 echo "Leave this window open while you use it. Press Control+C to stop."
 PORT="$PORT" ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BACKUP=off node --no-warnings src/main.ts
 CODE=$?
