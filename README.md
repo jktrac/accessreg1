@@ -942,6 +942,13 @@ messages already sent. A person on the block list, or one with a user account ti
 until that is dealt with. Deciding whether a request must be granted, and what other laws require you to keep, is the
 Information Officer's job; this is a tool for carrying the decision out.
 
+## Guided tours
+
+The **? Guide** button beside your name lists a tour for each screen you have: finding your way around, the dashboard,
+People, Events, Access, Visitors, Reports and Roll call. A tour rings one control at a time and explains it, with
+Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
+passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
+
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),
 T&A, reports, anti-passback, vendor drivers.

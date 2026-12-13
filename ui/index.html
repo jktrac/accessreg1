@@ -24,6 +24,10 @@
   header button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   /* the user menu: account, settings (with users, devices and sync under it) and sign out */
   #userbox { position:relative; } #userbtn { display:flex; align-items:center; gap:7px; border-color:rgba(255,255,255,.3); } #userbtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #tourmenu { position:absolute; right:0; top:calc(100% + 6px); min-width:250px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; } #tourmenu button { display:block; width:100%; text-align:left; border:none; background:none; padding:8px 10px; border-radius:6px; } #tourmenu button:hover { background:rgba(127,127,127,.15); } #tourmenu .grp { font-size:12px; color:var(--mute); padding:6px 10px 2px; }
+  @media (max-width:1700px) { #tourbtn .tb-l { display:none; } }
+  #tour-ring { position:fixed; border:3px solid #ffcc33; border-radius:10px; box-shadow:0 0 0 9999px rgba(4,10,20,.55); z-index:9000; pointer-events:none; transition:all .2s; }
+  #tour-card { position:fixed; z-index:9001; width:min(380px, calc(100vw - 24px)); background:var(--card); color:var(--ink); border:1px solid var(--accent); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:14px 16px; } #tour-card h4 { margin:2px 0 6px; font-size:16px; } #tour-card p { margin:0 0 10px; font-size:14px; line-height:1.45; white-space:normal; } #tour-card small { color:var(--mute); } #tour-card .row { margin:0; justify-content:space-between; align-items:center; }
   #usermenu { position:absolute; right:0; top:calc(100% + 6px); min-width:230px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; }
   #usermenu button { display:block; width:100%; text-align:left; background:transparent; border-color:transparent; color:var(--ink); padding:7px 10px; } #usermenu button:hover { background:rgba(120,140,170,.16); } #usermenu button.on { background:var(--accent); color:#fff; }
   #usermenu button.sub { padding-left:26px; } #usermenu .grp { font-size:11.5px; font-weight:600; color:var(--mute); padding:8px 10px 2px; text-transform:uppercase; letter-spacing:.04em; }
@@ -52,7 +56,7 @@
   .db-p { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
   .db-p.w2 { grid-column:span 2; } .db-p.warn { border-color:var(--bad); } .db-p:focus-visible { outline:2px solid var(--accent2); }
   .db-h { display:flex; align-items:center; gap:6px; margin-bottom:6px; } .db-h h3 { font-size:13px; margin:0 auto 0 0; color:var(--mute); font-weight:600; } .db-h button { padding:1px 8px; font-size:12px; }
-  .db-b { flex:1; min-height:0; display:flex; flex-direction:column; gap:7px; overflow:hidden; }
+  .db-b { flex:1; min-height:0; display:flex; flex-direction:column; gap:7px; overflow:hidden; } .db-b > * { flex-shrink:0; }
   .db-n { font-size:34px; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; } .db-n small { font-size:13px; font-weight:400; color:var(--mute); margin-left:8px; } .db-n.bad { color:var(--bad); }
   .db-stack { display:flex; height:14px; border-radius:7px; overflow:hidden; background:rgba(120,130,150,.18); flex:none; } .db-stack i { display:block; }
   .db-leg { display:flex; flex-wrap:wrap; gap:3px 14px; font-size:12.5px; } .db-leg b { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
@@ -131,7 +135,7 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><div id="userbox"><button id="userbtn" aria-haspopup="true" aria-expanded="false" title="Your account, settings and sign out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="username"></span><span aria-hidden="true" style="font-size:10px">▼</span></button><div id="usermenu" role="menu" hidden><div id="userwho"></div><div id="useritems"></div><button id="out" role="menuitem">Sign out</button></div></div></header>
+  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><div id="tourbox" style="position:relative"><button id="tourbtn" aria-haspopup="true" aria-expanded="false" title="Guide: be shown how each screen works" aria-label="Guide"><b>?</b><span class="tb-l">&nbsp;Guide</span></button><div id="tourmenu" hidden></div></div><div id="userbox"><button id="userbtn" aria-haspopup="true" aria-expanded="false" title="Your account, settings and sign out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="username"></span><span aria-hidden="true" style="font-size:10px">▼</span></button><div id="usermenu" role="menu" hidden><div id="userwho"></div><div id="useritems"></div><button id="out" role="menuitem">Sign out</button></div></div></header>
   <div id="subnav" hidden></div>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <div id="supmsg" class="card" role="status" hidden style="margin:10px 0 0;border-color:var(--accent)"></div>
@@ -1946,9 +1950,86 @@ const views = {
     return [bar, h('div', { class: 'card' }, h('div', { style: 'overflow-x:auto' }, table(['Time', 'Actor', 'Action', 'Detail'], list.map(a => [fmt(a.at), a.actor, a.action, h('span', { style: 'white-space:normal;word-break:break-word' }, a.detail)]))), pager)];
   },
 };
+
+// ---- Guided tours: each screen explained in place, one control at a time. The page stays usable while a tour runs.
+const TOURS = {
+  start: { label: 'Finding your way around', steps: [
+    { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
+    { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings, Users, Devices and Sync here.' },
+    { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
+  dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
+    { sel: '.db-grid', title: 'The site at a glance', text: 'Each panel answers one question: who is on site, what is moving, which alarms are open. The dashboard refreshes by itself.' },
+    { sel: '.db-p', title: 'A panel', text: 'The big number is the answer; the bars underneath break it down. A panel edged in red needs attention.' },
+    { sel: '.db-p button', title: 'See what is behind a number', text: 'Press Detail, or double-click the panel, for the list behind the number and buttons to the right screen.' },
+    { sel: '#db-arrange', title: 'Make it yours', text: 'Arrange lets you move the panels you use most to the front and hide the rest. The arrangement is your own and is remembered.' }] },
+  people: { tab: 'people', label: 'People', steps: [
+    { sel: '#people-find', title: 'Find a person', text: 'Type part of a name, an employee number or a user number. The list narrows as you type.' },
+    { sel: '#people-dep', title: 'Filter the list', text: 'Narrow the list to one department or branch. The filter next to it shows only people with a certificate or permit that is due or has expired.' },
+    { sel: '#people-group', title: 'Group the list', text: 'Group by department or branch. Each group gets a heading with its manager and supervisors.' },
+    { sel: 'tr.dbl', title: 'Open a person', text: 'Double-click a row, or press Edit at the end of it, to open the record: details, certificates, access groups, card, PIN and face.' },
+    { sel: '#new-full', title: 'Add a person', text: 'Opens an empty record. Only the name is always required. When you save, the person is sent to the terminals by itself.' },
+    { sel: '#imp-open', title: 'Add many at once', text: 'Import people from a CSV file. A template shows the columns; the result lists every line that was not accepted and why.' }] },
+  events: { tab: 'events', label: 'Events', steps: [
+    { sel: '#view .card', title: 'Every transaction', text: 'Each swipe at each terminal is listed, newest first: who, where, when, how, and whether it was granted or refused. Use the filters at the top to narrow by time, terminal, area, result or person.' },
+    { sel: '.ev-drill', title: 'Click to narrow', text: 'Click a value in a row, such as a name or a terminal, to see only the events with that value.' },
+    { sel: '#ev-count', title: 'Pages', text: 'This shows how many events match. Older events are on the next pages.' }] },
+  access: { tab: 'access', label: 'Access: who may go where, and when', steps: [
+    { sel: '#pl-card', title: 'Locations', text: 'Where things are: campuses, buildings, floors and areas. Terminals sit in areas.' },
+    { sel: '#ho-card', title: 'Public holidays', text: 'Holidays can close a schedule or give it special times, and they are used by Time & Attendance. Load the standard ones, then add your own.' },
+    { sel: '#gr-card', title: 'Access groups', text: 'An access group is a set of areas with a schedule: where, and when. Clone copies one under a new name.' },
+    { sel: '#pr-card', title: 'Access profiles', text: 'A profile combines several access groups, so a person can be given one thing instead of many.' },
+    { sel: '#ac-card', title: 'Access chart', text: 'Pick a group or profile to see, per area and per day of the week, exactly when it gives access. Check a set-up here before handing it out.' },
+    { sel: '#ro-card', title: 'Profile roster', text: 'For shift work: from a chosen date, the people you tick change to another profile.' }] },
+  visitors: { tab: 'visitors', label: 'Visitors', steps: [
+    { sel: '#vi-first', title: 'Book a visit', text: 'Start with the visitor\'s name, company and email. An ID number is only used to check the blacklist; just its last four characters are kept.' },
+    { sel: '#vi-host', title: 'Every visit has a host', text: 'Choose the person being visited, or type their four-digit host ID. The host is told when their visitor arrives and leaves.' },
+    { sel: '#vi-invite', title: 'Invite', text: 'Books the visit. The visitor has no access until they are checked in, and loses it when they are checked out.' },
+    { sel: '#view table', title: 'Check in and out', text: 'Find the visit in this list and press Check in when the visitor arrives, and Check out when they leave.' }] },
+  reports: { tab: 'reports', label: 'Reports', steps: [
+    { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and time and attendance reports are in one list. The filters next to it change to suit the report you pick.' },
+    { sel: '#rp-run', title: 'Run it', text: 'Shows the result on screen. The screen remembers your last report and filters.' },
+    { sel: '#rp-pdf', title: 'Download', text: 'Every report downloads as PDF, Excel or CSV.' },
+    { sel: '#rp-sched', title: 'By email, on a schedule', text: 'Administrators can have this report emailed daily, weekly or monthly.' }] },
+  rollcall: { tab: 'rollcall', label: 'Emergency roll call', steps: [
+    { sel: '#rc-start-card', title: 'In an emergency', text: 'Starting a roll call lists everyone whose last swipe was in. Marshals open this same screen on their phones and tick people off.' },
+    { sel: '#rc-start', title: 'Start', text: 'Enter the reason and press here. Do not press it now unless you mean to: run a drill when everyone knows about it.' },
+    { sel: '#rc-points-card', title: 'Assembly points', text: 'Tick the terminals that stand at assembly points. A swipe there during a roll call marks the person safe.' },
+    { sel: '#rc-history', title: 'Afterwards', text: 'Closed roll calls are kept here, with how long each took and who was never accounted for.' }] },
+};
+let tourOn = null, tourTick;
+function tourStop() { $('tour-ring')?.remove(); $('tour-card')?.remove(); clearInterval(tourTick); if (tourOn) holdRefresh = false; tourOn = null; }
+function tourPlace() {
+  if (!tourOn) return; const st = TOURS[tourOn.key].steps[tourOn.i], el = document.querySelector(st.sel), ring = $('tour-ring'), card = $('tour-card'); if (!ring || !card) return;
+  holdRefresh = true;                                                   // a screen that refreshes by itself stands still while it is being explained
+  if (!el) { ring.style.display = 'none'; card.style.left = '12px'; card.style.top = '80px'; return; }
+  const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, top = Math.max(4, r.top - 6), left = Math.max(4, r.left - 6), w = Math.min(vw - left - 4, r.width + 12), ht = Math.min(vh - top - 4, r.height + 12);
+  Object.assign(ring.style, { display: '', top: top + 'px', left: left + 'px', width: w + 'px', height: ht + 'px' });
+  const ch = card.offsetHeight, cw = card.offsetWidth, below = top + ht + 12, y = below + ch < vh ? below : top - ch - 12 > 0 ? top - ch - 12 : Math.max(8, vh - ch - 12);
+  card.style.top = y + 'px'; card.style.left = Math.max(8, Math.min(vw - cw - 8, left)) + 'px';
+}
+async function tourShow(dir = 1) {
+  if (!tourOn) return; const t = TOURS[tourOn.key], n = t.steps.length;
+  for (;;) {                                                            // a step whose control this user does not have is passed over
+    if (tourOn.i < 0) tourOn.i = 0; if (tourOn.i >= n) return tourStop();
+    let el; for (let k = 0, tries = tourOn.i === 0 ? 8 : 1; k < tries && !(el = document.querySelector(t.steps[tourOn.i].sel)); k++) if (k < tries - 1) await new Promise(r => setTimeout(r, 150));   // only the first step may have to wait for its screen to load
+    if (el || (dir < 0 && tourOn.i === 0)) break; if (!tourOn) return; tourOn.i += dir; if (tourOn.i < 0) { tourOn.i = 0; dir = 1; }
+  }
+  if (!tourOn) return; const st = t.steps[tourOn.i], el = document.querySelector(st.sel); el?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  $('tour-ring')?.remove(); $('tour-card')?.remove();
+  const go = d => () => { tourOn.i += d; tourShow(d); }, last = tourOn.i === n - 1;
+  document.body.append(h('div', { id: 'tour-ring' }), h('div', { id: 'tour-card', role: 'dialog', 'aria-label': 'Guided tour' }, h('small', {}, `${t.label} · step ${tourOn.i + 1} of ${n}`), h('h4', {}, st.title), h('p', {}, st.text),
+    h('div', { class: 'row' }, h('button', { id: 'tour-end', onclick: tourStop }, 'End tour'), h('span', { class: 'acts' }, tourOn.i ? h('button', { id: 'tour-back', onclick: go(-1) }, 'Back') : '', h('button', { class: 'primary', id: 'tour-next', onclick: last ? tourStop : go(1) }, last ? 'Finish' : 'Next')))));
+  tourPlace(); $('tour-next').focus(); clearInterval(tourTick); tourTick = setInterval(tourPlace, 400);
+}
+async function tourStart(key) { tourStop(); const t = TOURS[key]; $('tourmenu').hidden = true; closeDetail?.(); if (t.tab && tab !== t.tab) { tab = t.tab; await render(); } tourOn = { key, i: 0 }; tourShow(1); }
+function tourMenu() {
+  const keys = Object.keys(TOURS).filter(k => !TOURS[k].tab || allowedTab(TOURS[k].tab)), here = keys.find(k => TOURS[k].tab === tab);
+  $('tourmenu').replaceChildren(h('div', { class: 'grp' }, 'Show me how'), ...(here ? [h('button', { 'data-tour': here, onclick: () => tourStart(here) }, h('strong', {}, 'This screen: ' + TOURS[here].label))] : []), ...keys.filter(k => k !== here).map(k => h('button', { 'data-tour': k, onclick: () => tourStart(k) }, TOURS[k].label)));
+}
+addEventListener('resize', tourPlace); addEventListener('scroll', tourPlace, true); addEventListener('keydown', e => { if (tourOn && e.key === 'Escape') tourStop(); });
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
 async function render() {
-  camStop?.(); scanStop?.(); rcStop?.(); holdRefresh = false; if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
+  camStop?.(); scanStop?.(); rcStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
   const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
@@ -1986,7 +2067,7 @@ async function enterClient(client) {
   try { const j = await api('POST', `platform/tenants/${encodeURIComponent(client)}/enter`); homeToken = token; token = j.token; alCounts = null; shown = ''; await loadMe(); tab = 'dashboard'; render(); } catch (e) { warn(e); }
 }
 async function leaveClient() { if (!homeToken) return signOut(); try { await api('POST', 'logout'); } catch { /* it ends by itself */ } token = homeToken; homeToken = ''; alCounts = null; shown = ''; await loadMe(); tab = 'platform'; render(); }
-function signOut() { closeDetail(); prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { tourStop(); closeDetail(); prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
@@ -2028,6 +2109,8 @@ $('loginForm').onsubmit = async ev => {
   } catch (e) { $('msg').textContent = e.message; }
 };
 $('out').onclick = async () => { $('usermenu').hidden = true; try { await api('POST', 'logout'); } catch {} signOut(); };
+$('tourbtn').onclick = e => { e.stopPropagation(); const m = $('tourmenu'); if (m.hidden) tourMenu(); m.hidden = !m.hidden; $('tourbtn').setAttribute('aria-expanded', String(!m.hidden)); $('usermenu').hidden = true; };
+document.addEventListener('click', e => { if (!$('tourbox').contains(e.target)) { $('tourmenu').hidden = true; $('tourbtn').setAttribute('aria-expanded', 'false'); } });
 $('userbtn').onclick = e => { e.stopPropagation(); const m = $('usermenu'); m.hidden = !m.hidden; $('userbtn').setAttribute('aria-expanded', String(!m.hidden)); if (!m.hidden) m.querySelector('button').focus(); };
 document.addEventListener('click', e => { if (!$('userbox').contains(e.target)) { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); } });
 $('userbox').addEventListener('keydown', e => { if (e.key === 'Escape') { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); $('userbtn').focus(); } });
