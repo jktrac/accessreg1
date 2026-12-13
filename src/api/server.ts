@@ -228,7 +228,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       // supplier-side standing: a static token for the platform tenant counts as an owner, as it always has
       const platform = superAdmin ? me.platform ?? 'owner' : undefined;
       if (lic) {
-        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '')) lic.requireWritable(tenant);
+        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
           ['visits', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
@@ -268,6 +268,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'logout' && m === 'POST') { opts.auth?.logout((req.headers.authorization ?? '').slice(7)); return send(200, { ok: true }); }
       if (me.supplier) {                                               // a supplier looking in: nothing that would hand over data in bulk, or secrets
         if (a === 'backup' || a === 'ai' || a === 'mcp' || (a === 'reports' && REPORT_DEFS[b ?? '']?.admin) || (a === 'reports' && url.searchParams.get('format'))) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.');
+      }
+      if (a === 'settings' && b === 'licence-key' && lic) {            // on-premises: the key from the supplier
+        const view = () => { const k = lic.keyOf(tenant), s = lic.state(tenant); return { keyMode: lic.keyMode, installId: lic.keyMode ? lic.installId() : null, key: k.key ? { id: k.key.id, customer: k.key.customer, level: s.levelName, maxPeople: k.key.maxPeople, maxDevices: k.key.maxDevices, validTo: k.key.validTo ?? null, issuedAt: k.key.issuedAt, boundToInstall: !!k.key.installId } : null, problem: k.problem ?? null, status: s.status, message: s.message ?? null, daysLeft: s.daysLeft ?? null, people: s.people, devices: s.devices, modules: s.features.map(f => FEATURES[f]) }; };
+        if (m === 'GET') return send(200, view());
+        if (m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can enter a licence key'); lic.applyKey(tenant, body.key, actor); return send(200, view()); }
       }
       if (a === 'settings' && b === 'supplier-access' && m === 'GET') return send(200, { allowed: svc.store.getSetting(tenant, 'supplier.access') !== 'off' });
       if (a === 'settings' && b === 'supplier-access' && m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can change this'); svc.store.setSetting(tenant, 'supplier.access', body.allowed === false ? 'off' : 'on'); svc.store.audit(tenant, actor, 'supplier.access', { allowed: body.allowed !== false }); return send(200, { allowed: body.allowed !== false }); }

@@ -1488,6 +1488,19 @@ const views = {
           T.log.length ? [h('h3', { style: 'margin:16px 0 4px;font-size:14px' }, 'Recent messages (since the server last started)'), table(['Time', 'To', 'Message', 'Result'], T.log.map(x => [fmt(x.at), x.to, h('span', { style: 'white-space:normal' }, x.text), h('span', { class: x.result === 'sent' ? 'ok' : 'bad', style: 'white-space:normal' }, x.result)]))] : ''));
       }
     }
+    if (admin) {                                                        // on-premises: the licence key from the supplier
+      const K = await api('GET', 'settings/licence-key').catch(() => null);
+      if (K && K.keyMode) {
+        const ta = h('textarea', { id: 'lk-key', rows: '4', placeholder: 'Paste the licence key here. It starts with ARL1.', style: 'width:100%;max-width:760px;font:12.5px ui-monospace,Menlo,monospace;padding:8px;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:7px' }), msg = h('span', { id: 'lk-msg', class: 'mute' });
+        cards.push(h('div', { class: 'card', id: 'lk-card' }, h('h3', {}, 'Licence key'),
+          K.key ? table(['Licensed to', 'Level', 'Active people', 'Terminals', 'Valid until', 'Key number'], [[K.key.customer, K.key.level, `${K.people} of ${K.key.maxPeople === null ? 'no limit' : K.key.maxPeople}`, `${K.devices} of ${K.key.maxDevices === null ? 'no limit' : K.key.maxDevices}`, K.key.validTo || 'no end date', h('span', { class: 'mute', style: 'font-size:12px' }, K.key.id)]])
+            : h('p', { class: K.status === 'trial' ? '' : 'bad', id: 'lk-none' }, K.status === 'trial' ? `No licence key yet. Trial: ${K.daysLeft} day(s) left, with every module.` : 'No valid licence key. Everything can be viewed, nothing can be changed.'),
+          K.problem ? h('p', { class: 'bad', id: 'lk-problem' }, K.problem) : '', K.key && K.message ? h('p', { class: K.status === 'active' ? 'mute' : 'bad' }, K.message) : '',
+          h('p', {}, 'Installation ID: ', h('strong', { id: 'lk-install', style: 'font-family:ui-monospace,Menlo,monospace' }, K.installId), h('span', { class: 'mute' }, '  Give this to your supplier when you ask for a key.')),
+          readOnly ? '' : [ta, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'lk-save', onclick: async () => { msg.textContent = ''; try { await api('POST', 'settings/licence-key', { key: ta.value }); await loadMe(); await render(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, K.key ? 'Replace key' : 'Enter key'), msg)],
+          K.key ? h('p', { class: 'mute', style: 'font-size:13px' }, 'Modules: ' + (K.modules.length ? K.modules.join('; ') : 'the basic set only')) : ''));
+      }
+    }
     if (admin && licensed('keeprecords')) {
       const D = await api('GET', 'settings/deleted-people').catch(() => null);
       if (D) {

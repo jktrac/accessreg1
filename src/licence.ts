@@ -6,6 +6,8 @@
 //
 // What a level contains is a table the super admins can change. "Global Flexible" has no fixed content: its modules are
 // ticked client by client.
+import { randomBytes, type KeyObject } from 'node:crypto';
+import { verifyLicence, readPublicKey, KeyError, type KeyLicence } from './licence-key.ts';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
@@ -26,7 +28,7 @@ const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding
  *  and what was split off anti-passback goes with anti-passback. Nobody loses something by an upgrade. */
 const carriedOver = (had: string[], known: string[]) => ['import', 'dooropen', 'messaging'].filter(f => !known.includes(f)).concat(['occupancy', 'apbreports'].filter(f => !known.includes(f) && had.includes('apb')));
 const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
-const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14;
+const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14, TRIAL_DAYS = 14;
 
 export interface Licence {
   level: string; /** Global Flexible only: the modules ticked for this client. */ features?: string[]; /** The modules that existed when `features` was saved. */ known?: string[];
@@ -36,7 +38,7 @@ export interface Licence {
   /** The supplier's half of the AI double knock. The client's admin still has to switch it on and create a key. */ ai: boolean;
   suspended?: boolean; note?: string;
 }
-export type LicenceStatus = 'off' | 'platform' | 'unlicensed' | 'active' | 'expiring' | 'grace' | 'expired' | 'suspended';
+export type LicenceStatus = 'off' | 'platform' | 'unlicensed' | 'trial' | 'nokey' | 'active' | 'expiring' | 'grace' | 'expired' | 'suspended';
 export interface LicenceState {
   status: LicenceStatus; level: string; levelName: string; features: string[]; ai: boolean;
   maxPeople: number | null; people: number; maxDevices: number | null; devices: number;
@@ -45,13 +47,37 @@ export interface LicenceState {
 
 export class LicenceService {
   private store: Store; readonly platformTenant?: string;
-  constructor(store: Store, platformTenant?: string) { this.store = store; this.platformTenant = platformTenant?.trim() || undefined; }
-  get enabled() { return !!this.platformTenant; }
+  /** The supplier's public keys, where this installation is licensed by signed keys (no platform tenant). */ private publicKeys: KeyObject[] = [];
+  constructor(store: Store, platformTenant?: string, opts: { publicKeys?: string[] } = {}) { this.store = store; this.platformTenant = platformTenant?.trim() || undefined; this.publicKeys = (opts.publicKeys ?? []).filter(k => k && k.trim()).map(readPublicKey); }
+  /** Licensed by signed keys: an installation the supplier does not run, with the supplier's public key in place. */
+  get keyMode() { return !this.platformTenant && this.publicKeys.length > 0; }
+  get enabled() { return !!this.platformTenant || this.keyMode; }
+  /** This installation's own ID, shown on its licence screen. A key can be made for one installation only. */
+  installId(): string { let id = this.store.getSetting(PLATFORM_KEY, 'installId'); if (!id) { id = randomBytes(6).toString('hex').toUpperCase().replace(/(.{4})(?=.)/g, '$1-'); this.store.setSetting(PLATFORM_KEY, 'installId', id); } return id; }
+  /** The key an account holds, checked: the licence in it, or why it is not good. */
+  keyOf(tenant: string): { key?: KeyLicence; problem?: string } {
+    const raw = this.store.getSetting(tenant, 'licence.key'); if (!raw) return {};
+    try { return { key: this.fits(tenant, verifyLicence(raw, this.publicKeys)) }; } catch (e: any) { return { problem: e.message }; }
+  }
+  private fits(tenant: string, k: KeyLicence): KeyLicence {
+    if (k.installId && k.installId.replace(/-/g, '').toUpperCase() !== this.installId().replace(/-/g, '')) throw new KeyError(`This key was issued for another installation (${k.installId}). This one is ${this.installId()}.`);
+    if (k.tenant && k.tenant !== tenant) throw new KeyError(`This key was issued for the account "${k.tenant}", not "${tenant}".`);
+    for (const f of k.features ?? []) if (!(f in FEATURES)) throw new KeyError('This key names a module this version does not have. Update Access Register, then enter the key again.');
+    return k;
+  }
+  /** Enter a licence key. It is checked before it is kept; a key that is not good changes nothing. */
+  applyKey(tenant: string, key: unknown, actor = 'system'): KeyLicence {
+    if (!this.keyMode) throw new HttpError(400, 'this installation is not licensed by keys');
+    let k: KeyLicence; try { k = this.fits(tenant, verifyLicence(String(key ?? ''), this.publicKeys)); } catch (e: any) { throw new HttpError(400, e.message); }
+    this.store.setSetting(tenant, 'licence.key', String(key).replace(/\s+/g, ''));
+    this.store.audit(tenant, actor, 'licence.key', { id: k.id, customer: k.customer, level: k.level, maxPeople: k.maxPeople, maxDevices: k.maxDevices, validTo: k.validTo ?? null });
+    return k;
+  }
   isPlatform(tenant: string) { return this.enabled && tenant === this.platformTenant; }
 
   /** Which modules each fixed level contains. */
   levels(): Record<string, string[]> {
-    const raw = this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {}, known: string[] = saved.known ?? OLD_FEATURES;
+    const raw = this.keyMode ? null : this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {}, known: string[] = saved.known ?? OLD_FEATURES;   // with keys, what a level holds is the product's own table: it cannot be changed on the installation
     return Object.fromEntries(Object.keys(DEFAULT_LEVELS).map(k => { const had: string[] = saved[k] ?? DEFAULT_LEVELS[k], all = saved[k] ? [...had, ...carriedOver(had, known)] : had; return [k, Object.keys(FEATURES).filter(f => all.includes(f))]; }));
   }
   setLevels(input: any, actor = 'system') {
@@ -65,9 +91,13 @@ export class LicenceService {
     return next;
   }
 
-  get(tenant: string): Licence | undefined { const raw = this.store.getSetting(tenant, 'licence'); return raw ? JSON.parse(raw) : undefined; }
+  get(tenant: string): Licence | undefined {
+    if (this.keyMode) { const k = this.keyOf(tenant).key; return k ? { level: k.level, features: k.features, known: k.features ? Object.keys(FEATURES) : undefined, maxPeople: k.maxPeople, maxDevices: k.maxDevices, term: k.term ?? 'annual', validTo: k.validTo, ai: k.ai === true, note: k.customer } : undefined; }
+    const raw = this.store.getSetting(tenant, 'licence'); return raw ? JSON.parse(raw) : undefined;
+  }
   set(tenant: string, input: any, actor = 'system'): Licence {
     if (this.isPlatform(tenant)) throw new HttpError(400, 'the platform tenant needs no licence');
+    if (this.keyMode) throw new HttpError(400, 'this installation is licensed by a key from the supplier: enter the key under Settings');
     const level = String(input?.level ?? ''); if (!(level in LEVELS)) throw new HttpError(400, 'choose a level: Basic, Standard, Enterprise or Global Flexible');
     const limit = (v: any, what: string): number | null => {
       if (v === null || v === undefined || v === '') return null;
@@ -104,6 +134,12 @@ export class LicenceService {
     if (!this.enabled) return { status: 'off', level: '', levelName: '', ...open };
     if (this.isPlatform(tenant)) return { status: 'platform', level: '', levelName: 'Platform', ...open };
     const lic = this.get(tenant);
+    if (!lic && this.keyMode) {                                      // no key yet, or one that is not good: a trial with everything, then view only
+      const problem = this.keyOf(tenant).problem; let start = Number(this.store.getSetting(tenant, 'licence.trialStart')); if (!start) { start = now; this.store.setSetting(tenant, 'licence.trialStart', String(now)); }
+      const left = TRIAL_DAYS - Math.floor((now - start) / DAY), where = ' Enter the licence key from your supplier under Settings > Licence key.';
+      if (left > 0) return { status: 'trial', level: '', levelName: 'Trial', ...open, ai: false, daysLeft: left, message: (problem ? problem + ' ' : '') + `Trial: ${left} day(s) left.` + where };
+      return { status: 'nokey', level: '', levelName: 'No licence', features: [], ai: false, maxPeople: 0, maxDevices: 0, ...u, readOnly: true, message: (problem ?? 'The trial has ended.') + ' Everything can be viewed, nothing can be changed. Doors and terminals keep working.' + where };
+    }
     if (!lic) return { status: 'unlicensed', level: '', levelName: 'No licence set', ...open, ai: false };  // a client from before licensing: keeps working until the supplier sets a licence, but AI needs the explicit knock
     const ticked = lic.features ?? [], features = lic.level === 'flexible' ? Object.keys(FEATURES).filter(f => ticked.includes(f) || carriedOver(ticked, lic.known ?? OLD_FEATURES).includes(f)) : this.levels()[lic.level] ?? [], levelName = LEVELS[lic.level];
     const base = { level: lic.level, levelName, features, ai: lic.ai && features.includes('ai'), maxPeople: lic.maxPeople, maxDevices: lic.maxDevices, ...u, term: lic.term, validTo: lic.validTo };

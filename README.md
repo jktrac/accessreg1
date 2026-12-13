@@ -483,6 +483,39 @@ Settings > "Company name and logo" (admins). Each tenant sets its own.
 - Logo file: PNG or JPEG, up to 300 KB, 16 to 2000 pixels a side. Transparent PNGs keep their transparency. A file that could not be printed (16-bit or interlaced PNG, CMYK JPEG, SVG) is refused when it is uploaded, with the reason.
 - Not on the sign-in page (the tenant is not known until someone signs in), not in the text of alert emails, and no choice of colours.
 
+## Licence keys for on-premises installations
+
+Where the customer runs Access Register on their own server, there is no supplier tenant to set the licence from. Instead the supplier issues a **signed licence key**, and the customer pastes it in under **Settings > Licence key**.
+
+How it works: the supplier holds a private key and signs each licence with it (Ed25519). The installation holds only the matching public key. It can check a key, but nobody at the customer can make one or alter one: changing a single character, such as the number of people or the end date, makes the key invalid.
+
+**Once, at the supplier:**
+
+```
+node scripts/licence-key.ts keygen
+```
+
+This writes `licence-private.pem` (keep it secret and backed up; never put it on a customer's server; it is in `.gitignore`) and `licence-public.pem` (ship it with every installation, beside `package.json`, or put its contents in `ACCESSCTL_LICENCE_PUBLIC_KEY`, or point `ACCESSCTL_LICENCE_PUBLIC_KEY_FILE` at it).
+
+**For each customer:**
+
+```
+node scripts/licence-key.ts sign --private licence-private.pem --customer "Acme Mining" --level enterprise \
+     --people 500 --terminals 20 --until 2027-12-31 --install 1DC2-79EA-844D
+```
+
+Options: `--level basic|standard|enterprise|flexible`, `--features a,b,c` (Global Flexible), `--people`, `--terminals` (leave out for no limit), `--until YYYY-MM-DD` (leave out for no end date), `--term annual|monthly`, `--ai`, `--install <installation ID>` (the key then works on that installation only; the ID is shown on the customer's licence screen and in the start-up log), `--tenant <account>`. `show --public ... --key ...` prints what is in a key.
+
+**On the installation:**
+
+- With a public key in place and no `ACCESSCTL_PLATFORM`, the installation is licensed by key. Without a public key, and without a platform tenant, licensing stays off as before.
+- Before a key is entered there is a 14-day trial with every module. After that, everything can be viewed and nothing changed until a key is entered. Doors and terminals keep working throughout.
+- A key sets the level, the modules, the limits and the end date. The warning, the 7 days of grace and view-only after expiry work as for any licence. A new key can always be entered, also after expiry.
+- What each level contains comes from the product, not from a table on the installation, so it cannot be widened locally.
+- Only the account owner or a system admin can enter a key. Every key entered is written to the audit log.
+
+Limits to be honest about: the check runs inside software the customer controls. A customer with the source code and the will can remove the check; a signed key stops casual changes and copied or edited keys, not a determined programmer. A key without `--install` works on any installation. If the private key is lost, new keys cannot be issued without sending every installation a new public key; if it leaks, anyone can issue keys.
+
 ## Backups
 
 - **Automatic.** Once a day the app writes a complete copy of the database into a `backups` folder beside the database file, checks that the copy can be read, and keeps the newest 14. The first one is made about half a minute after start. It is a consistent snapshot, taken while the app runs.
