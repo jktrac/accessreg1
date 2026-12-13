@@ -403,6 +403,11 @@ export class Store {
     return (this.db.prepare('select json from event where tenant=? and time>=? and time<=? order by time asc').all(tenant, from, to) as any[]).map(r => JSON.parse(r.json));
   }
   /** Events, newest first, narrowed by time, terminal, kind and person, one page at a time. `devices` limits the search to those terminals (a scoped user type); `userIds` to those people. */
+  /** The latest granted transaction of each person, by method. */
+  lastUses(tenant: string): { userId: string; type?: string; time: string }[] {
+    return (this.db.prepare("select json_extract(json,'$.userId') u, json_extract(json,'$.credentialType') ct, max(time) t from event where tenant=? and json_extract(json,'$.type')='access_granted' and json_extract(json,'$.userId') is not null group by u, ct").all(tenant) as any[])
+      .map(r => ({ userId: r.u, type: r.ct ?? undefined, time: r.t }));
+  }
   findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string> } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
     const w = ['tenant=?'], a: any[] = [tenant], list = (xs: string[]) => xs.map(() => '?').join(',');
     if (f.from) { w.push('time>=?'); a.push(f.from); }

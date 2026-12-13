@@ -596,13 +596,16 @@ export class AccessService {
   }
 
   /** Credential values (card numbers, templates) are never returned by the API. */
+  /** Send a person to the terminals again after something outside this class changed them. */
+  pushPerson(tenantId: string, personId: string) { this.engine.personChanged(tenantId, personId); }
+
   listPeople(tenantId: string, opts: { maskSensitive?: boolean } = {}) {
     const tail = (v?: string) => v ? '•••• ' + v.slice(-4) : undefined;
     return this.store.listPeople(tenantId).map(({ idHash: _h, ...p }) => ({
       ...p,
       // viewers see that these exist, not what they are
       ...(opts.maskSensitive ? { idNumber: tail(p.idNumber), passportNumber: tail(p.passportNumber), dateOfBirth: p.dateOfBirth ? '••••' : undefined, address: p.address ? '••••' : undefined, payRate: undefined } : {}),
-      credentials: this.store.credentialsOf(tenantId, p.id).map(c => ({ id: c.id, type: c.type, revokedAt: c.revokedAt })),
+      credentials: this.store.credentialsOf(tenantId, p.id).map(c => ({ id: c.id, type: c.type, revokedAt: c.revokedAt, suspendedAt: c.suspendedAt, tail: c.type === 'card' ? c.value.slice(-4) : undefined })),
     }));
   }
 }

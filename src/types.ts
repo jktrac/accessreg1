@@ -52,6 +52,15 @@ export interface Person {
   mealCode?: string;
   /** Has agreed to be sent WhatsApp notices on their mobile number (WhatsApp requires the person's consent). */
   whatsappOptIn?: boolean;
+  // ---- automatic and planned suspension (lifecycle.ts)
+  /** Planned periods, such as leave: suspended from the first day to the last. Dates are the site's own, YYYY-MM-DD. */
+  suspensions?: { id: string; from: string; to: string; reason?: string }[];
+  /** Set while the system itself has suspended this person, so it knows what it may undo. */
+  autoSuspended?: { kind: 'inactive' | 'leave'; at: string; periodId?: string };
+  /** "No activity" is counted from here when there is no later transaction: first seen, or last put back in use. */
+  activeBase?: string;
+  /** Left out of automatic suspension for no activity (their methods too). */
+  neverAutoSuspend?: boolean;
   /** Messaging and social media contacts: WhatsApp, Telegram, KakaoTalk and so on (messaging.ts). */
   messaging?: { app: string; name?: string; handle: string }[];
   // ---- hosting visitors (employees and contractors only)
@@ -79,6 +88,12 @@ export interface Credential {
   validFrom?: string;
   validTo?: string;
   revokedAt?: string;
+  /** Suspended automatically because it was not used (lifecycle.ts). It stays this person's, and can be put back in use. */
+  suspendedAt?: string;
+  /** "Not used" is counted from here when there is no later use. */
+  usedBase?: string;
+  /** When it last opened a door, as far as the terminals said which method was used. Kept here because card numbers are removed from old events. */
+  lastUsedAt?: string;
 }
 
 export interface TimeWindow { days: number[]; start: string; end: string } // days 0=Sun, "HH:MM"

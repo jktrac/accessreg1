@@ -395,6 +395,20 @@ const views = {
       const hostRow = h('div', { class: 'row', id: 'ed-hostrow', style: 'align-items:flex-end;margin-top:10px' }, fld('Host ID (4 digits)', hpin), fld('Their visitors get this access group', hgrp),
         h('span', { class: 'mute', style: 'font-size:13px;max-width:420px' }, 'The host is emailed when their visitor checks in, at each door the visitor enters or leaves by, and at check-out. That needs the email address above; the mobile number is kept for reception.'));
       const hostShow = () => { hostRow.style.display = hb.checked ? '' : 'none'; }; hb.onchange = hostShow; hostShow();
+      // automatic and planned suspension (Enterprise module)
+      const life = licensed('lifecycle') && p.kind !== 'visitor', nas = h('input', { type: 'checkbox', id: 'ed-noauto' }); nas.checked = !!p.neverAutoSuspend;
+      const lifeBox = h('div', { id: 'ed-life' });
+      const drawLife = () => {
+        const today = new Date().toISOString().slice(0, 10), f = h('input', { type: 'date', id: 'ed-susfrom', min: today }), t = h('input', { type: 'date', id: 'ed-susto', min: today }), why = h('input', { id: 'ed-suswhy', placeholder: 'Reason, e.g. Annual leave', maxlength: '100', style: 'min-width:200px' }), msg = h('span', { id: 'ed-susmsg', class: 'bad' });
+        const took = q => { Object.assign(p, q, { credentials: p.credentials }); st.value = p.status; drawLife(); try { draw(); } catch { /* the list is redrawn on the next visit */ } };
+        const auto = p.autoSuspended && p.status === 'suspended' ? h('p', { class: 'bad', id: 'ed-autonote', style: 'margin:6px 0' }, p.autoSuspended.kind === 'leave' ? 'Suspended now by a planned suspension. Access comes back by itself the day after it ends.' : `Suspended automatically on ${fmt(p.autoSuspended.at)} for no activity. Set the status to Active to give access again.`) : '';
+        const susCards = p.credentials.filter(x => x.suspendedAt && !x.revokedAt).map(x => h('p', { class: 'ed-suscard', style: 'margin:6px 0' }, h('span', { class: 'bad' }, `${x.type === 'card' ? 'Card ending ' + x.tail : x.type.toUpperCase()} was suspended on ${fmt(x.suspendedAt)} because it was not used. `),
+          has('people', 'e') ? h('button', { class: 'ed-react', onclick: async () => { try { await api('POST', `people/${p.id}/credentials/${x.id}/reactivate`); x.suspendedAt = undefined; drawLife(); } catch (e) { warn(e); } } }, 'Reactivate') : ''));
+        lifeBox.replaceChildren(auto, ...susCards,
+          (p.suspensions || []).length ? table(['From', 'To (last day)', 'Reason', ''], p.suspensions.map(x => [x.from, x.to, x.reason || '', has('people', 'e') ? h('button', { class: 'ed-susdel', onclick: async () => { if (x.from <= today && today <= x.to && !confirm(`${p.firstName} is suspended by this period now. Remove it and give access again today?`)) return; try { took(await api('DELETE', `people/${p.id}/suspensions/${x.id}`)); } catch (e) { warn(e); } } }, 'Remove') : ''])) : h('p', { class: 'mute', style: 'margin:6px 0' }, 'No planned suspensions.'),
+          has('people', 'e') ? h('div', { class: 'row', style: rowS }, fld('Suspend from', f), fld('To (last day)', t), fld('Reason', why), h('button', { id: 'ed-susadd', onclick: async () => { msg.textContent = ''; try { took(await api('POST', `people/${p.id}/suspensions`, { from: f.value, to: t.value, reason: why.value })); } catch (e) { msg.textContent = e.message; } } }, 'Add planned suspension'), msg) : '',
+          h('label', { style: 'display:block;margin-top:10px;font-size:13px' }, nas, ' Never suspend this person, or their card, automatically for no activity'));
+      };
       const apx = h('input', { type: 'checkbox', id: 'ed-apbx' }); apx.checked = !!p.apbExempt; apx.disabled = !can.apbExempt; if (!can.apbExempt) apx.title = 'Your role may not change this. An admin can give a role that right under Users.';
       // Anti-passback status: where the rule believes this person is, per area, and a way for an admin to put it right
       const apbBox = h('div', { id: 'ed-apb' });
@@ -493,12 +507,13 @@ const views = {
         h('p', { style: 'margin:8px 0 0' }, pinOut)]),
         h('label', { style: 'display:block;margin-top:10px;font-size:13px' }, apx, ' Leave this person out of anti-passback (their swipes are never reported as breaches)'), apbBox,
         ...(hostOk ? [sect('Visitors'), h('label', { style: 'display:block;font-size:13px' }, hb, ' May host visitors (can be chosen as the host when a visitor is booked)'), hostRow] : []),
+        ...(life && !isNew ? [sect('Suspension'), h('p', { class: 'mute', style: 'margin:0 0 4px;font-size:13px' }, 'A planned suspension (leave, for example) takes access away from its first day to its last, and gives it back the day after.'), (drawLife(), lifeBox)] : []),
         h('p', { class: 'mute' }, 'Card numbers are never shown after saving. Changes reach the terminals within a few seconds.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'ed-save', onclick: async () => {
           err.textContent = '';
           try {
             const core = { firstName: fn.value, lastName: ln.value, employeeNo: no.value, email: em.value, phone: ph.value, company: co.value, status: st.value,
-              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, whatsappOptIn: wao.checked, ...(licensed('messaging') ? { messaging: messaging() } : {}), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
+              expiresAt: ex.value ? ex.value + 'T23:59:59' : '', accessGroupIds: [...gs.selectedOptions].map(o => o.value), apbExempt: apx.checked, ...(life ? { neverAutoSuspend: nas.checked } : {}), whatsappOptIn: wao.checked, ...(licensed('messaging') ? { messaging: messaging() } : {}), ...(hostOk ? { canHost: hb.checked, hostPin: hpin.value.trim(), hostGroupId: hgrp.value } : {}), ...details() };
             if (isNew) {
               const made = await api('POST', 'people', core);
               let cardNote = '';
@@ -989,16 +1004,19 @@ const views = {
           catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } } }, 'Save user type'), h('button', { onclick: () => box.replaceChildren() }, 'Cancel'), msg));
       nm.focus();
     };
-    return [h('div', { class: 'card', id: 'ad-card' }, h('h3', {}, 'User accounts'), readOnly ? '' : h('div', { class: 'row' }, u, p, r, rp,
-        h('button', { class: 'primary', id: 'ad-add', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value, personId: needsPerson(r.value) ? rp.value : undefined }); render(); } catch (e) { warn(e); } } }, 'Add account')), readOnly ? '' : about,
-      table(['Username', 'User type', '2FA', ''], list.map(a => {
+    const em = h('input', { id: 'ad-email', type: 'email', placeholder: 'Email (for automatic notices)', style: 'min-width:220px' });
+    const mailCell = a => { const b = h('button', { class: 'ad-mail', title: 'Automatic notices chosen for this user under Settings are sent here', onclick: async () => { const v = prompt(`Email address for ${a.username} (leave empty to remove it):`, a.email || ''); if (v === null) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/email`, { email: v.trim() }); render(); } catch (e) { warn(e); } } }, a.email ? 'Change' : 'Add');
+      return h('span', {}, a.email || h('span', { class: 'mute' }, 'none'), readOnly ? '' : [' ', b]); };
+    return [h('div', { class: 'card', id: 'ad-card' }, h('h3', {}, 'User accounts'), readOnly ? '' : h('div', { class: 'row' }, u, p, em, r, rp,
+        h('button', { class: 'primary', id: 'ad-add', onclick: async () => { try { await api('POST', 'admins', { username: u.value, password: p.value, role: r.value, email: em.value.trim() || undefined, personId: needsPerson(r.value) ? rp.value : undefined }); render(); } catch (e) { warn(e); } } }, 'Add account')), readOnly ? '' : about,
+      table(['Username', 'User type', 'Email', '2FA', ''], list.map(a => {
         // the account owner is fixed here; a host account says whose it is
-        if (a.owner || readOnly) return [a.username, h('span', {}, a.typeLabel + (a.personName ? ` (${a.personName})` : ''), a.owner ? h('span', { class: 'pill ok', style: 'margin-left:8px', title: 'Other admins cannot remove or change this account' }, 'owner') : ''), a.totpEnabled ? 'on' : 'off', ''];
+        if (a.owner || readOnly) return [a.username, h('span', {}, a.typeLabel + (a.personName ? ` (${a.personName})` : ''), a.owner ? h('span', { class: 'pill ok', style: 'margin-left:8px', title: 'Other admins cannot remove or change this account' }, 'owner') : ''), mailCell(a), a.totpEnabled ? 'on' : 'off', ''];
         const pick = roleSelect('ad-role-' + a.username, a.type);
         pick.onchange = async () => {
           let personId; if (needsPerson(pick.value)) { const names = ty.hosts.map((x, i) => `${i + 1}. ${x.name} (host ID ${x.hostPin})`).join('\n'), n = Number(prompt(`Which host is the account ${a.username} for? Type the number.\n\n${names || 'Nobody may host visitors yet.'}`)); personId = (ty.hosts[n - 1] || {}).id; if (!personId) return render(); }
           try { await api('POST', `admins/${encodeURIComponent(a.username)}/role`, { role: pick.value, personId }); render(); } catch (e) { warn(e); render(); } };
-        return [a.username, h('span', {}, pick, a.personName ? h('span', { class: 'mute', style: 'margin-left:8px' }, a.personName) : ''), a.totpEnabled ? 'on' : 'off',
+        return [a.username, h('span', {}, pick, a.personName ? h('span', { class: 'mute', style: 'margin-left:8px' }, a.personName) : ''), mailCell(a), a.totpEnabled ? 'on' : 'off',
           h('span', { class: 'acts' }, ty.iAmOwner && a.type === 'admin' ? h('button', { class: 'ad-owner', title: 'Hand the account to this system admin. You stay on as a system admin.', onclick: async () => { if (!confirm(`Make ${a.username} the account owner? You stay on as a system admin, and only ${a.username} can hand it back.`)) return; try { await api('POST', `admins/${encodeURIComponent(a.username)}/owner`); await signInAgain(); } catch (e) { warn(e); } } }, 'Make account owner') : '',
             h('button', { onclick: async () => { if (!confirm('Remove ' + a.username + '?')) return; try { await api('DELETE', 'admins/' + encodeURIComponent(a.username)); render(); } catch (e) { warn(e); } } }, 'Remove'))]; }))),
       h('div', { class: 'card', id: 'ro-card' }, h('h3', {}, 'User types and their rights'),
@@ -1241,7 +1259,7 @@ const views = {
       : bk.lastAt ? h('p', { class: (Date.now() - Date.parse(bk.lastAt) > 36 * 3600e3) ? 'bad' : '' }, `Last backup: ${fmt(bk.lastAt)} (${Math.max(1, Math.round(bk.lastBytes / 1024))} KB). ${bk.kept} kept.`)
       : h('p', { class: 'mute' }, 'No backup yet. The first one is made about half a minute after the app starts.'),
       h('p', { class: 'mute' }, 'A complete copy of the database is made once a day into the "backups" folder beside it, and the newest 14 are kept. Copy that folder somewhere else as well: a backup on the same disk does not survive the disk. The secret key is needed to use a backup.'))); }
-    if (admin && (licensed('alerts') || licensed('schedules'))) {   // the mail server serves both alerts and scheduled reports
+    if (admin && (licensed('alerts') || licensed('schedules') || licensed('lifecycle'))) {   // the mail server serves both alerts and scheduled reports
       const [mail, al, log, devs, ppl] = await Promise.all([api('GET', 'settings/email'), licensed('alerts') ? api('GET', 'alerts') : { rules: [], triggers: {} }, api('GET', 'alerts/log'), api('GET', 'devices/areas').catch(() => []), api('GET', 'people').catch(() => [])]);
       const dnames = await api('GET', 'devices').then(l => Object.fromEntries(l.map(x => [x.id, x.name]))).catch(() => ({}));
       const mh = h('input', { id: 'em-host', value: mail.host || '', placeholder: 'smtp.example.co.za' }), mp = h('input', { id: 'em-port', type: 'number', value: String(mail.port || 587), style: 'width:90px' });
@@ -1298,6 +1316,33 @@ const views = {
         h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { id: 'al-new', onclick: () => form(null) }, 'New alert')), box));
       cards.push(h('div', { class: 'card' }, h('h3', {}, 'Email log'), log.length ? table(['Queued', 'Alert', 'To', 'Subject', 'Result'], log.map(e => [fmt(e.queuedAt), e.rule || '', h('span', { style: 'white-space:normal' }, e.to.join(', ')), h('span', { style: 'white-space:normal' }, e.subject),
         e.sentAt ? h('span', { class: 'ok' }, 'sent ' + fmt(e.sentAt)) : h('span', { class: 'bad', style: 'white-space:normal' }, (e.givenUp ? 'gave up after 5 tries: ' : `try ${e.attempts} failed, will retry: `) + (e.error || 'waiting to be sent'))])) : h('p', { class: 'mute' }, 'Nothing sent yet.')));
+    }
+    if (admin && licensed('lifecycle')) {
+      const L = await api('GET', 'lifecycle/settings').catch(() => null);
+      if (L) {
+        const S = L.settings, off = readOnly;
+        const days = (id, v) => { const el = h('input', { id, type: 'number', min: '1', max: '3650', value: v ? String(v) : '', placeholder: 'off', style: 'width:90px' }); el.disabled = off; return el; };
+        const pd = days('lc-people', S.inactiveDays), md = days('lc-methods', S.methodDays);
+        const meth = Object.entries(L.methods).map(([k, v]) => { const c = h('input', { type: 'checkbox', id: 'lc-m-' + k }); c.checked = S.methods.includes(k); c.dataset.v = k; c.disabled = off; return h('label', { style: 'display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:13.5px' }, c, v); });
+        const ticks = {};
+        const grid = table(['Automatic notice', ...L.users.map(u => h('span', { title: u.typeLabel + (u.email ? '\n' + u.email : '\nNo email address: add one under Users') }, u.username, u.email ? '' : h('span', { class: 'bad' }, ' (no email)')))],
+          Object.entries(L.notices).map(([k, v]) => { ticks[k] = {}; return [h('span', { style: 'white-space:normal' }, v), ...L.users.map(u => { const c = h('input', { type: 'checkbox', id: `lc-n-${k}-${u.username}`, 'aria-label': `${v}: ${u.username}` }); c.checked = (S.notices[k] || []).includes(u.username); c.disabled = off; ticks[k][u.username] = c; return c; })]; }));
+        const msg = h('span', { id: 'lc-msg', class: 'mute' }), out = h('p', { id: 'lc-out', class: 'mute', style: 'margin:8px 0 0' });
+        const picked = L.users.filter(u => !u.email && Object.values(S.notices).some(x => x.includes(u.username))).map(u => u.username);
+        cards.push(h('div', { class: 'card', id: 'lc-card' }, h('h3', {}, 'Automatic suspension and notices'),
+          h('div', { class: 'row', style: 'align-items:center' }, 'Suspend a person after', pd, 'days without a granted transaction.'),
+          h('div', { class: 'row', style: 'align-items:center;margin-top:8px' }, 'Suspend a card or other method after', md, 'days without use:', h('span', {}, meth)),
+          h('p', { class: 'mute', style: 'font-size:13px' }, 'Leave a number empty to switch that rule off. The count starts on the day the rule is switched on, or at the last transaction if that is later, so nobody is suspended the moment you save. Visitors, and people ticked "never suspend automatically", are left out. A suspended card stays with its holder and is put back in use from the person\'s record.'),
+          h('h3', { style: 'margin:16px 0 6px;font-size:14px' }, 'Who receives which automatic notice'), h('div', { style: 'overflow-x:auto' }, grid),
+          L.mailReady ? '' : h('p', { class: 'bad', id: 'lc-nomail' }, 'No mail server is set up yet, so nothing can be sent. Fill in "Mail server" above.'),
+          picked.length ? h('p', { class: 'bad', id: 'lc-noaddr' }, `Ticked but without an email address: ${picked.join(', ')}. Add the address under Users.`) : '',
+          h('p', { class: 'mute', style: 'font-size:13px' }, 'Notices go to the email address of each ticked user (Users screen). Planned suspensions, such as leave, are set on each person under People.'),
+          off ? '' : h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'lc-save', onclick: async () => { try {
+              await api('POST', 'lifecycle/settings', { inactiveDays: pd.value === '' ? '' : Number(pd.value), methodDays: md.value === '' ? '' : Number(md.value), methods: meth.map(l => l.querySelector('input')).filter(c => c.checked).map(c => c.dataset.v),
+                notices: Object.fromEntries(Object.entries(ticks).map(([k, us]) => [k, Object.entries(us).filter(([, c]) => c.checked).map(([u]) => u)])) });
+              await render(); $('lc-msg').textContent = 'Saved.'; $('lc-msg').className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'),
+            h('button', { id: 'lc-run', title: 'The check runs by itself: planned suspensions every 5 minutes, activity once an hour', onclick: async () => { try { const r = await api('POST', 'lifecycle/run'); out.textContent = `Checked now: ${r.peopleSuspended} people and ${r.methodsSuspended} cards or methods suspended, ${r.leaveStarted} planned suspensions started, ${r.leaveEnded} ended.`; } catch (e) { out.textContent = e.message; out.className = 'bad'; } } }, 'Check now'), msg), out));
+      }
     }
     return cards;
   },

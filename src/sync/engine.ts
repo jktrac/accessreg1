@@ -10,7 +10,7 @@ export function buildDeviceUser(
   now = new Date().toISOString(),
 ): { user: DeviceUser; warnings: string[] } {
   const warnings: string[] = [];
-  const live = creds.filter(c => !c.revokedAt && (!c.validTo || c.validTo >= now));
+  const live = creds.filter(c => !c.revokedAt && !c.suspendedAt && (!c.validTo || c.validTo >= now));
   const cards = live.filter(c => c.type === 'card').map(c => c.value);
   if (cards.length > caps.maxCardsPerUser) {
     warnings.push(`${cards.length} cards, device holds ${caps.maxCardsPerUser}; extra cards not sent`);

@@ -1,4 +1,5 @@
 import { randomBytes, createHash, scrypt, timingSafeEqual, createHmac } from 'node:crypto';
+import { EMAIL } from './mail.ts';
 import { promisify } from 'node:util';
 import { Store } from './store.ts';
 import { HttpError } from './service.ts';
@@ -15,7 +16,7 @@ export const roleAtLeast = (have: Role, need: Role) => RANK[have] >= RANK[need];
 export interface AdminRecord {
   username: string; role: Role; /** A custom role narrowing `role` screen by screen. */ roleId?: string; hash: string; salt: string;
   /** A fixed user type that is more than a plain rank: owner, receptionist, support, host, or a platform type (usertypes.ts). */
-  type?: string; /** A host account: the person on file it belongs to. */ personId?: string;
+  type?: string; /** A host account: the person on file it belongs to. */ personId?: string; /** Where automatic notices for this user are sent. */ email?: string;
   failed: number; lockedUntil: number; totpSecret?: string; totpEnabled?: boolean; totpPending?: string; /** The 30-second step of the last code accepted, so a code cannot be used twice. */ totpLastStep?: number; createdAt: string;
 }
 export interface Principal { tenant: string; username: string; role: Role; /** Set for a custom role: its name and what each screen allows. */ roleName?: string; access?: Access; /** Special rights ticked on a custom role (a full admin has them all). */ extras?: string[]; /** Sites and areas a custom role is limited to. */ scope?: RoleScope;
@@ -114,7 +115,7 @@ export class AuthService {
     if (this.isPlatform(by.tenant) && by.platform !== 'owner' && rec.role === 'admin' && !rec.roleId && !rec.type) throw new HttpError(403, 'only a platform owner manages platform user accounts');
   }
 
-  async createAdmin(tenant: string, username: string, password: string, roleInput: string, actor = 'system', opts: { by?: Principal; personId?: unknown; owner?: boolean } = {}) {
+  async createAdmin(tenant: string, username: string, password: string, roleInput: string, actor = 'system', opts: { by?: Principal; personId?: unknown; owner?: boolean; email?: unknown } = {}) {
     if (!/^[A-Za-z0-9._@-]{3,64}$/.test(username)) throw new HttpError(400, 'username must be 3-64 chars: letters, digits . _ @ -');
     const { role, roleId, type, personId, label } = opts.owner ? { role: 'admin' as Role, roleId: undefined, type: 'owner', personId: undefined, label: TENANT_TYPES.owner.label } : this.resolveRole(tenant, String(roleInput), opts.personId);
     this.mayAssign(opts.by, type);
@@ -123,9 +124,19 @@ export class AuthService {
     if (this.store.getAdmin(tenant, username)) throw new HttpError(409, 'username already exists');
     checkPasswordPolicy(password, username, this.policy);
     const salt = randomBytes(16);
-    const rec: AdminRecord = { username, role, roleId, type, personId, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
+    const email = this.emailOf(opts.email);
+    const rec: AdminRecord = { username, role, roleId, type, personId, email, salt: salt.toString('hex'), hash: await this.hashPw(password, salt), failed: 0, lockedUntil: 0, createdAt: new Date().toISOString() };
     this.store.putAdmin(tenant, username, rec);
     this.store.audit(tenant, actor, 'admin.create', { username, role: label });
+  }
+
+  private emailOf(v: unknown): string | undefined { if (v === undefined || v === null || v === '') return undefined; const s = String(v).trim(); if (!EMAIL.test(s) || s.length > 200) throw new HttpError(400, `"${s.slice(0, 60)}" is not an email address`); return s; }
+  /** The address automatic notices for this user go to. Empty takes it away. */
+  setEmail(p: Principal, username: string, email: unknown) {
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
+    if (username !== p.username) this.guard(p, rec, 'change');
+    rec.email = this.emailOf(email); this.store.putAdmin(p.tenant, username, rec);
+    this.store.audit(p.tenant, p.username, 'admin.email', { username, set: !!rec.email });
   }
 
   async login(tenant: string, username: string, password: string, code?: string, now = Date.now()): Promise<{ token: string; role: Role; expiresAt: number }> {
@@ -205,7 +216,7 @@ export class AuthService {
       // `type` is what to select for this account in a list of user types; `typeLabel` is what to call it
       const type = a.roleId ?? (isOwner ? 'owner' : plat ? 'platform-owner' : a.type ?? a.role);
       return { username: a.username, role: a.role, roleId: a.roleId, roleName: a.roleId ? names.get(a.roleId) ?? 'removed role' : undefined, type, typeLabel: a.roleId ? names.get(a.roleId) ?? 'removed user type' : fixedType(type)?.label ?? type,
-        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
+        owner: isOwner || undefined, personId: a.personId, personName: person(a.personId), email: a.email, totpEnabled: !!a.totpEnabled, createdAt: a.createdAt };
     });
   }
   /** The user types an account here can be given, for the person asking. */

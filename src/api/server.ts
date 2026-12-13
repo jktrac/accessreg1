@@ -24,6 +24,7 @@ import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
 import { EMAP_ICONS, type EmapService } from '../emap.ts';
 import { ALARM_EVENTS, type AlarmService } from '../alarms.ts';
+import { NOTICES, METHODS, type LifecycleService } from '../lifecycle.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
@@ -53,7 +54,7 @@ export interface ApiOptions {
   /** The two-switch AI connection and its keys; with it, the /mcp endpoint. */
   ai?: AiService;
   /** Site maps with terminals on them, and the alarm panel. */
-  emaps?: EmapService; alarms?: AlarmService;
+  emaps?: EmapService; alarms?: AlarmService; lifecycle?: LifecycleService;
   /** WhatsApp notices to hosts. */
   whatsapp?: WhatsAppService;
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
@@ -180,7 +181,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
 
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') ? await readBody(req) : {};
       const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
-      const [a, b, c, d] = parts;
+      const [a, b, c, d, e] = parts;
       const m = req.method;
 
       if (a === 'login' && m === 'POST') {
@@ -235,6 +236,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
           : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
           : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
+          : a === 'lifecycle' || (a === 'people' && c === 'suspensions') ? 'lifecycle'
           : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
@@ -261,7 +263,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         need('admin');
         if (!b && m === 'GET') return send(200, opts.auth.listAdmins(tenant));
         if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
-        if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId }); return send(201, { ok: true }); }
+        if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId, email: body.email }); return send(201, { ok: true }); }
+        if (b && c === 'email' && m === 'POST') { opts.auth.setEmail(me, b, body.email); return send(200, { ok: true }); }
         if (b && c === 'role' && m === 'POST') { opts.auth.setRole(me, b, body.role, body.personId); return send(200, { ok: true }); }
         if (b && c === 'owner' && m === 'POST') { opts.auth.transferOwner(me, b); return send(200, { ok: true }); }
         if (b && !c && m === 'DELETE') { opts.auth.removeAdmin(me, b); return send(200, { ok: true }); }
@@ -387,6 +390,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const cur = svc.store.getPerson(tenant, b);
         if (!cur) throw new HttpError(404, 'person not found');
         const fields = personFields(body);
+        if (opts.lifecycle && fields.status === 'active' && cur.status !== 'active') { const on = opts.lifecycle.currentPeriod(tenant, cur); if (on) throw new HttpError(409, `${cur.firstName} ${cur.lastName} is on a planned suspension until ${on.to}. Remove that suspension to bring them back early.`); }
         if (fields.apbExempt !== undefined && !!fields.apbExempt !== !!cur.apbExempt) mustMay('apbExempt'); // only a change needs the right: saving the form as it was does not
         if (scope && fields.accessGroupIds) {
           // groups for other areas are not shown to this role, so the screen cannot send them back: keep them as they are
@@ -450,6 +454,20 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         }
         const cred = svc.addCredential(tenant, b, { type: body.type, value: body.value, format: typeof body.format === 'string' ? body.format : undefined }, actor);
         return send(201, { id: cred.id, type: cred.type });
+      }
+      if (opts.lifecycle) {
+        const life = opts.lifecycle;
+        if (a === 'lifecycle') {
+          need('admin');
+          const view = () => ({ settings: life.settings(tenant), notices: NOTICES, methods: METHODS, mailReady: life.mailReady?.(tenant) ?? false,
+            users: (opts.auth?.listAdmins(tenant) ?? []).map(u => ({ username: u.username, typeLabel: u.typeLabel, email: life.users(tenant).find(x => x.username === u.username)?.email, own: !!u.email })) });
+          if (b === 'settings' && m === 'GET') return send(200, view());
+          if (b === 'settings' && m === 'POST') { life.setSettings(tenant, body, actor); return send(200, view()); }
+          if (b === 'run' && m === 'POST') return send(200, life.sweep(Date.now(), { full: true, tenant }));
+        }
+        if (a === 'people' && b && c === 'suspensions' && !d && m === 'POST') { const { idHash: _h, ...p } = life.addPeriod(tenant, b, body, actor); return send(201, p); }
+        if (a === 'people' && b && c === 'suspensions' && d && m === 'DELETE') { const { idHash: _h, ...p } = life.removePeriod(tenant, b, d, actor); return send(200, p); }
+        if (a === 'people' && b && c === 'credentials' && d && e === 'reactivate' && m === 'POST') { life.reactivateCredential(tenant, b, d, actor); return send(200, { ok: true }); }
       }
       if (a === 'people' && b && c === 'credentials' && d && m === 'DELETE') { svc.revokeCredential(tenant, b, d, actor); return send(200, { ok: true }); }
 

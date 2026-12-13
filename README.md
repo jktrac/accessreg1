@@ -446,6 +446,7 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 | Occupancy limits per area | | | yes |
 | Anti-passback reports | | | yes |
 | E-map and alarm panel | | | yes |
+| Automatic suspension, planned suspension (leave) and their notices | | | yes |
 | User types with rights, site/area limits | | | yes |
 | Site agents | | | yes |
 | AI connection | | | yes |
@@ -509,6 +510,35 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - **Audit**: filter by from/to time, who, what (one action, or a whole group such as all "person" actions) and any text in the entry. Paged the same way. "Download CSV" gives every matching entry (up to 50,000), and the download is itself recorded as `audit.export`.
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
+
+## Automatic suspension, planned suspension (leave) and notices
+
+Licence module **Automatic suspension, planned suspension (leave) and their notices**: Enterprise by default, and tickable per client on Global Flexible. Set up under **Settings > Automatic suspension and notices**; planned suspensions are set on each person under **People**.
+
+**People with no activity.** "Suspend a person after N days without a granted transaction." A suspended person is blocked on every terminal. The count runs from the latest of: the person's last granted transaction, the day the rule first saw them, and the day they were last made active again. So switching the rule on never suspends everyone at once, and someone an admin re-activates gets a fresh N days. Refused attempts do not count as activity. Visitors are left out, and so is anyone ticked "Never suspend this person, or their card, automatically" on their record. To give access again, set the status back to Active.
+
+**Planned suspension (leave).** On a person's record: first day, last day and a reason. From the first day to the last the person is suspended; the day after, they are active again without anyone doing anything. Days are the site's own dates. A period that starts today takes effect at once. Up to 20 periods per person; they may not overlap. Removing a period that is in force gives access back immediately; setting the status to Active by hand while a period runs is refused with that advice. Someone who was already suspended by hand is not touched by a period and is not made active when it ends.
+
+**Unused cards and other methods.** "Suspend a card or other method after N days without use", for the methods ticked (card, PIN, face, fingerprint, QR code). Only that method stops working; the person stays active and their other methods keep working. A suspended card still belongs to its holder (it cannot be given to someone else), and **Reactivate** on the person's record puts it back in use with a fresh count. Each method's last use is noted when it happens. For a person with several cards this needs a terminal that reports which card was used; with one card, any card transaction of theirs counts.
+
+**A suspended person or card at a terminal.** When a suspended person transacts, or a suspended card is presented, an email goes out saying who, where, when, why they are suspended (the leave dates and reason, automatic suspension, or plain Suspended) and whether the terminal granted or refused. At most one email per person every 10 minutes. Records older than 15 minutes being caught up from a terminal's log are not emailed.
+
+**Who receives which automatic notice.** A grid of notices against user accounts:
+
+| Notice | When |
+|---|---|
+| A suspended person, or a suspended card, is used at a terminal | as it happens |
+| People suspended automatically for no activity | when the hourly check suspends anyone, as one list |
+| Cards and other methods suspended automatically for no use | the same |
+| Planned suspensions (leave) that start or end | when any start or end, as one list |
+
+Notices go to the email address of each ticked user. User accounts have an **Email** field for this on the Users screen; a host account without one uses the address of its person on file. The mail server is the one under Settings (the same as for email alerts). Sent and failed notices appear in the email log.
+
+**Timing.** Planned suspensions are checked every 5 minutes; activity once an hour. **Check now** on the settings card runs both at once.
+
+**Audit.** Every automatic suspension, re-activation after leave, suspended method and re-activated method is in the audit log with actor "system" or the user who did it.
+
+Limits to know: a terminal that removes a blocked person entirely may report a suspended person's face or fingerprint as "unknown", and then there is nobody to name in a notice; cards are recognised by number either way. Scheduled reports keep their own recipient lists, as before.
 
 ## E-map and alarm panel
 
