@@ -2,7 +2,8 @@
 
 export type CredentialType = 'card' | 'pin' | 'fingerprint' | 'face' | 'iris' | 'mobile' | 'qr';
 export type PersonKind = 'employee' | 'contractor' | 'visitor';
-export type PersonStatus = 'active' | 'suspended' | 'inactive' | 'blacklist';
+/** 'blacklist' is the block list: no access, and an attempt raises an alarm. 'deleted' is a person removed but kept on record (their history stays readable). */
+export type PersonStatus = 'active' | 'suspended' | 'inactive' | 'blacklist' | 'deleted';
 
 export interface Person {
   id: string;
@@ -52,6 +53,12 @@ export interface Person {
   mealCode?: string;
   /** Has agreed to be sent WhatsApp notices on their mobile number (WhatsApp requires the person's consent). */
   whatsappOptIn?: boolean;
+  // ---- block list, and deletion that keeps the record
+  blockedAt?: string; blockedBy?: string; blockReason?: string;
+  /** Deleted but kept on record: off every terminal, cards and PIN withdrawn. */
+  deletedAt?: string; deletedBy?: string; statusBeforeDelete?: PersonStatus;
+  /** Face, fingerprint and iris data are kept until this moment, then removed for good. */
+  bioUntil?: string; bioPurgedAt?: string;
   // ---- automatic and planned suspension (lifecycle.ts)
   /** Planned periods, such as leave: suspended from the first day to the last. Dates are the site's own, YYYY-MM-DD. */
   suspensions?: { id: string; from: string; to: string; reason?: string }[];
@@ -156,6 +163,8 @@ export type EventType =
   | 'door_held_open' | 'tamper' | 'power_fail' | 'duress' | 'device_online' | 'device_offline'
   /** Recorded by the server, not by a terminal: an anti-passback breach, and an area reaching its occupancy limit. */
   | 'antipassback' | 'area_full'
+  /** Recorded by the server when someone on the block list uses a terminal. */
+  | 'blocklist'
   /** An admin set a person's anti-passback position by hand (direction in = inside, out = outside, none = unknown). */
   | 'apb_reset';
 

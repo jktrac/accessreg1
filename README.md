@@ -447,6 +447,8 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 | Anti-passback reports | | | yes |
 | E-map and alarm panel | | | yes |
 | Automatic suspension, planned suspension (leave) and their notices | | | yes |
+| Deleted people stay on record, with biometric data kept for a set time | | | yes |
+| Block list, with an alarm and a notice | | | yes |
 | User types with rights, site/area limits | | | yes |
 | Site agents | | | yes |
 | AI connection | | | yes |
@@ -510,6 +512,29 @@ Screens no longer wait for a terminal that is switched off or unreachable. The D
 - **Audit**: filter by from/to time, who, what (one action, or a whole group such as all "person" actions) and any text in the entry. Paged the same way. "Download CSV" gives every matching entry (up to 50,000), and the download is itself recorded as `audit.export`.
 - API: `GET /api/events?paged=1&from=&to=&deviceId=&type=&person=&limit=&offset=` and `GET /api/audit?paged=1&from=&to=&actor=&action=&q=&limit=&offset=` answer `{ rows, total }`. Without `paged` both answer the plain list they always did.
 - Not built: saving a filter under a name, an Events download (use the "Access history" report, which has the same filters and CSV, Excel and PDF).
+
+## Deleted people kept on record, and the block list
+
+Two licence modules, both Enterprise by default and tickable per client on Global Flexible.
+
+**Deleted people stay on record** (Settings > When a person is deleted). With "Keep their record" ticked, Delete on the People screen no longer erases the person:
+
+- They are removed from every terminal and cannot transact. Their cards and PIN are withdrawn at once, so a card can be issued to someone else.
+- Their details and their history stay: events and reports still show their name.
+- Their biometric data (face, fingerprint, iris) is kept for the number of days set (30 by default), then removed for good by the system. 0 removes it with the delete.
+- They no longer count towards the licence, cannot host visitors, and are hidden on the People screen until "Show deleted" is ticked.
+- **Restore** brings them back as Suspended, with their biometric data if it is still held; cards and PIN have to be issued again. Making them Active is a separate step.
+- **Delete for good** on a deleted person erases the record. Where records are kept this is for admins only (`DELETE /api/people/<id>?permanent=1` does it in one step). Past events then remain without a name.
+
+Visitors are always removed outright. Without the tick, or without the module, Delete works as before. Deleting, restoring and the removal of biometric data are in the audit log.
+
+**Block list.** "Block list" on a person (People screen) asks for a reason and sets their status to the block list. They are refused at every terminal. When they use or try to use a terminal:
+
+- an event "block list" is recorded in the Events list, with the reason and whether the terminal refused or granted;
+- an alarm "Block-listed person at a terminal" opens on the alarm panel, naming the person, whatever alarm events are ticked (it needs the e-map and alarm panel module);
+- the notice "A person on the block list uses, or tries to use, a terminal" is emailed to the users ticked for it under Settings, at most once per person every 10 minutes.
+
+A card is recognised by its number even when the terminal reports only the number. **Unblock** takes the person off the list as Suspended. A person on the visitor blacklist is treated the same way if they have a record. Blocking and unblocking are in the audit log with the reason.
 
 ## Automatic suspension, planned suspension (leave) and notices
 

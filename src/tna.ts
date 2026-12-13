@@ -112,7 +112,7 @@ export class TnaService {
     if ((Date.parse(to) - Date.parse(from)) / DAY > 62) throw new HttpError(400, 'a timesheet period is limited to 63 days');
     const rules = this.rules(tenant), off = rules.tzOffsetMinutes;
     const shifts = new Map(this.shifts(tenant).map(s => [s.id, s]));
-    const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (!personId || p.id === personId));
+    const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (p.status !== 'deleted' || (p.deletedAt ?? '').slice(0, 10) >= from) && (!personId || p.id === personId)); // someone deleted but kept on record still has a timesheet for the period they left in
     const adjusts = new Map<string, Adjustment>(this.store.listAdjusts(tenant, from, to).map((a: Adjustment) => [a.personId + '|' + a.date, a]));
     const events = this.store.eventsBetween(tenant, new Date(localToMs(addDays(from, -1), 0, off)).toISOString(), new Date(localToMs(addDays(to, 2), 0, off)).toISOString())
       .filter(e => e.type === 'access_granted' && e.userId); // every reader counts unless it is excluded: one with no direction (or 'both') is a T&A clock

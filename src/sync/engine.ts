@@ -45,6 +45,7 @@ export function buildDeviceUser(
  * A device in an area only holds people who belong to at least one group covering that area.
  */
 export function eligible(person: Person, device: Device, groups: AccessGroup[]): boolean {
+  if (person.status === 'deleted') return false;                     // kept on record, but on no terminal
   if (!device.areaId) return true;
   return groups.some(g => person.accessGroupIds.includes(g.id) && g.areaIds.includes(device.areaId!));
 }

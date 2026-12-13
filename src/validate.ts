@@ -35,7 +35,7 @@ export function personFields(body: any): Record<string, unknown> {
   if (body.lastName !== undefined) { if (typeof body.lastName !== 'string' || body.lastName.length > 80) throw new HttpError(400, 'lastName must be text of at most 80 characters'); out.lastName = body.lastName.trim(); }
   if (out.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(out.email))) throw new HttpError(400, 'email does not look like an email address');
   const pick = (k: string, allowed: string[]) => { if (body[k] === undefined) return; if (!allowed.includes(body[k])) throw new HttpError(400, `${k} must be one of: ${allowed.join(', ')}`); out[k] = body[k]; };
-  pick('kind', ['employee', 'contractor', 'visitor']); pick('status', ['active', 'suspended', 'inactive', 'blacklist']);
+  pick('kind', ['employee', 'contractor', 'visitor']); pick('status', ['active', 'suspended', 'inactive', 'blacklist']);   // 'deleted' is set only by deleting
   for (const k of ['activeFrom', 'expiresAt']) {
     if (body[k] === undefined) continue;
     if (body[k] === null || body[k] === '') { out[k] = undefined; continue; }

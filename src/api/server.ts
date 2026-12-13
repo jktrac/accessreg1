@@ -24,7 +24,7 @@ import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
 import { EMAP_ICONS, type EmapService } from '../emap.ts';
 import { ALARM_EVENTS, type AlarmService } from '../alarms.ts';
-import { NOTICES, METHODS, type LifecycleService } from '../lifecycle.ts';
+import { NOTICES, NOTICE_MODULE, METHODS, type LifecycleService } from '../lifecycle.ts';
 import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
@@ -236,7 +236,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
           : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
           : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
-          : a === 'lifecycle' || (a === 'people' && c === 'suspensions') ? 'lifecycle'
+          : (a === 'people' && c === 'suspensions') || (a === 'lifecycle' && b === 'run') ? 'lifecycle'
+          : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
           : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
@@ -245,6 +246,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (!lic.has(tenant, 'apb')) { if (body.antiPassback === true && !cur?.antiPassback) lic.require(tenant, 'apb'); body.antiPassback = cur?.antiPassback === true; body.forgetHours = cur?.forgetHours; }       // the other module's rule stays as it is
           if (!lic.has(tenant, 'occupancy')) { if (wantsMax && Number(body.maxOccupancy) !== cur?.maxOccupancy) lic.require(tenant, 'occupancy'); body.maxOccupancy = cur?.maxOccupancy ?? ''; }
         }
+        if (a === 'lifecycle' && b === 'settings' && !lic.has(tenant, 'lifecycle') && !lic.has(tenant, 'blocklist')) lic.require(tenant, 'lifecycle');
+        if (a === 'people' && b && !c && m === 'PATCH' && body.status === 'blacklist' && svc.store.getPerson(tenant, b)?.status !== 'blacklist') lic.require(tenant, 'blocklist');
         if (a === 'people' && m !== 'GET' && 'messaging' in body && !lic.has(tenant, 'messaging')) delete body.messaging;   // not in this level: what is on file stays as it is
       }
 
@@ -403,9 +406,18 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const { idHash: _h, ...saved } = svc.savePerson(tenant, { ...cur, ...fields }, actor, { enforceRequired: detailEdit });
         return send(200, saved);
       }
+      if (a === 'settings' && b === 'deleted-people' && m === 'GET') return send(200, svc.deletedPolicy(tenant));
+      if (a === 'settings' && b === 'deleted-people' && m === 'POST') { need('admin'); return send(200, svc.setDeletedPolicy(tenant, body, actor)); }
+      if (a === 'people' && b && c === 'block' && m === 'POST') { const { idHash: _h, ...p } = svc.blockPerson(tenant, b, body.reason, actor); return send(200, p); }
+      if (a === 'people' && b && c === 'unblock' && m === 'POST') { const { idHash: _h, ...p } = svc.unblockPerson(tenant, b, actor); return send(200, p); }
+      if (a === 'people' && b && c === 'restore' && m === 'POST') { const { idHash: _h, ...p } = svc.restorePerson(tenant, b, actor); return send(200, p); }
       if (a === 'people' && b && !c && m === 'DELETE') {
         if (scope) { const cur = svc.store.getPerson(tenant, b); if (cur && !cur.accessGroupIds.every(id => { const g = scope.group(id); return !g || scope.assignable(g); })) throw new HttpError(403, 'This person also has access outside your areas. Take away their access groups for your areas instead, or ask an admin to delete them.'); }
-        svc.deletePerson(tenant, b, actor); return send(200, { ok: true });
+        // kept on record where the client has chosen that and the licence includes it; a person who is already deleted, a visitor, or ?permanent=1 from an admin, goes for good
+        const cur = svc.store.getPerson(tenant, b), policy = svc.deletedPolicy(tenant), keeps = policy.keepRecords && (!lic || lic.has(tenant, 'keeprecords'));
+        if (cur && keeps && cur.status !== 'deleted' && cur.kind !== 'visitor' && url.searchParams.get('permanent') !== '1') { svc.archivePerson(tenant, b, policy.bioDays, actor); return send(200, { ok: true, kept: true }); }
+        if (cur && keeps && cur.kind !== 'visitor') need('admin');     // removing a record for good, where records are kept, is for admins
+        svc.deletePerson(tenant, b, actor); return send(200, { ok: true, kept: false });
       }
       if (opts.alerts && (a === 'alerts' || (a === 'settings' && b === 'email'))) {
         need('admin'); // mail settings and recipient lists are an admin matter, to read as well as to change
@@ -459,7 +471,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const life = opts.lifecycle;
         if (a === 'lifecycle') {
           need('admin');
-          const view = () => ({ settings: life.settings(tenant), notices: NOTICES, methods: METHODS, mailReady: life.mailReady?.(tenant) ?? false,
+          const mine = (k: string) => !lic || lic.has(tenant, NOTICE_MODULE[k]);
+          const view = () => ({ settings: life.settings(tenant), notices: Object.fromEntries(Object.entries(NOTICES).filter(([k]) => mine(k))), rules: !lic || lic.has(tenant, 'lifecycle'), methods: METHODS, mailReady: life.mailReady?.(tenant) ?? false,
             users: (opts.auth?.listAdmins(tenant) ?? []).map(u => ({ username: u.username, typeLabel: u.typeLabel, email: life.users(tenant).find(x => x.username === u.username)?.email, own: !!u.email })) });
           if (b === 'settings' && m === 'GET') return send(200, view());
           if (b === 'settings' && m === 'POST') { life.setSettings(tenant, body, actor); return send(200, view()); }

@@ -121,7 +121,7 @@ test('an unused card is suspended while its holder stays active; it stops workin
 });
 
 test('suspension over the API: user email addresses, who receives which notice, periods on a person, the licence module, and coming back early', async t => {
-  const { svc, auth, life, store } = await world(), lic = new LicenceService(store, 'supplier'); life.licensed = x => lic.has(x, 'lifecycle');
+  const { svc, auth, life, store } = await world(), lic = new LicenceService(store, 'supplier'); life.licensed = (x, mod) => lic.has(x, mod);
   const server = createApi(svc, { auth, lifecycle: life, licence: lic, loginsPerMinute: 1000 }); await new Promise<void>(r => server.listen(0, r)); t.after(() => { server.close(); server.closeAllConnections(); });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
   const login = async (u: string) => ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: T, username: u, password: PW }) })).json()) as any).token as string;
@@ -134,7 +134,7 @@ test('suspension over the API: user email addresses, who receives which notice, 
   assert.equal((await call(boss, 'POST', `people/${ann.id}/suspensions`, { from: today, to: later })).status, 403);
   // Enterprise
   lic.set(T, { level: 'enterprise' });
-  const s = await call(boss, 'GET', 'lifecycle/settings'); assert.deepEqual([s.status, s.json.settings, Object.keys(s.json.notices).length, s.json.methods.card, s.json.users.map((u: any) => [u.username, u.email ?? ''])], [200, { inactiveDays: null, methodDays: null, methods: ['card'], notices: {} }, 4, 'Card', [['boss', 'boss@example.com'], ['hr.lead', 'hr@example.com'], ['nomail', '']]]);
+  const s = await call(boss, 'GET', 'lifecycle/settings'); assert.deepEqual([s.status, s.json.settings, Object.keys(s.json.notices).length, s.json.methods.card, s.json.users.map((u: any) => [u.username, u.email ?? ''])], [200, { inactiveDays: null, methodDays: null, methods: ['card'], notices: {} }, 5, 'Card', [['boss', 'boss@example.com'], ['hr.lead', 'hr@example.com'], ['nomail', '']]]);
   assert.deepEqual([(await call(hr, 'GET', 'lifecycle/settings')).status, (await call(hr, 'POST', 'lifecycle/settings', { inactiveDays: 5 })).status, (await call(hr, 'POST', 'lifecycle/run')).status], [403, 403, 403], 'settings are for admins');
   // a user gets an address; a new user can be given one at creation; a host account uses the address of its person on file
   assert.match((await call(boss, 'POST', 'admins/nomail/email', { email: 'not-an-address' })).json.error, /is not an email address/);

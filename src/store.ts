@@ -276,6 +276,12 @@ export class Store {
   purgeSessions(now = Date.now()): number { return Number(this.db.prepare('delete from session where expires<?').run(now).changes); }
   dropSession(hash: string) { this.db.prepare('delete from session where hash=?').run(hash); }
   dropSessionsOf(t: string, u: string) { this.db.prepare('delete from session where tenant=? and username=?').run(t, u); }
+  /** Remove credentials for good (their values too), for example a deleted person's biometric data once its retention has run out. */
+  dropCredentials(t: string, personId: string, types: string[]): number {
+    const rows = (this.db.prepare('select id, json from credential where tenant=? and person=?').all(t, personId) as any[]).filter(r => types.includes(JSON.parse(r.json).type));
+    for (const r of rows) this.db.prepare('delete from credential where tenant=? and id=?').run(t, r.id);
+    this.credCache.delete(t); return rows.length;
+  }
   deletePerson(t: string, id: string) {
     this.db.prepare('delete from credential where tenant=? and person=?').run(t, id);
     this.db.prepare('delete from person where tenant=? and id=?').run(t, id);

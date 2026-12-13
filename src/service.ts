@@ -41,6 +41,7 @@ class EventingHost implements DriverHost {
 }
 
 /** Application service: the only thing the API (or a future UI/CLI) talks to. */
+const BIOMETRIC = ['face', 'fingerprint', 'iris'];
 export class AccessService {
   store: Store;
   engine: SyncEngine;
@@ -289,6 +290,7 @@ export class AccessService {
     // someone who starts to count towards the licence: new and active, re-activated, or a visitor turned into staff
     const counts = (x?: Person) => !!x && x.status === 'active' && x.kind !== 'visitor';
     if (counts(p) && !counts(existing)) this.limits?.person(tenantId);
+    if (existing?.status === 'deleted') throw new HttpError(409, 'this person is deleted: restore them before changing anything');
     if (!Array.isArray(p.accessGroupIds)) throw new HttpError(400, 'accessGroupIds must be a list');
     if (p.shiftId && !this.store.listShifts(tenantId).some(s => s.id === p.shiftId)) throw new HttpError(400, 'unknown shift');
     const known = new Set(this.store.listGroups(tenantId).map(g => g.id));
@@ -339,6 +341,71 @@ export class AccessService {
       this.engine.personChanged(tenantId, p.id); n++;
     }
     return n;
+  }
+
+  // ---- deletion that keeps the record (an option, see settings 'people.deleted')
+  /** What happens when a person is deleted: gone for good, or kept on record with biometric data held for some days. */
+  deletedPolicy(tenantId: string): { keepRecords: boolean; bioDays: number } {
+    try { const v = JSON.parse(this.store.getSetting(tenantId, 'people.deleted') ?? '{}'); return { keepRecords: v.keepRecords === true, bioDays: Number.isInteger(v.bioDays) ? v.bioDays : 30 }; } catch { return { keepRecords: false, bioDays: 30 }; }
+  }
+  setDeletedPolicy(tenantId: string, input: any, actor = 'system') {
+    const days = input?.bioDays === '' || input?.bioDays === undefined || input?.bioDays === null ? 0 : Number(input.bioDays);
+    if (!Number.isInteger(days) || days < 0 || days > 3650) throw new HttpError(400, 'the number of days to keep biometric data is a whole number from 0 to 3650 (0: remove it at once)');
+    const v = { keepRecords: input?.keepRecords === true, bioDays: days };
+    this.store.setSetting(tenantId, 'people.deleted', JSON.stringify(v)); this.store.audit(tenantId, actor, 'people.deleted_policy', v); return v;
+  }
+  /** Delete a person but keep them on record: off every terminal, cards and PIN withdrawn (a card can be issued again), history and details kept. Biometric data is held for `bioDays`, then removed. */
+  archivePerson(tenantId: string, id: string, bioDays: number, actor = 'system', now = Date.now()): Person {
+    const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
+    if (p.status === 'deleted') throw new HttpError(409, 'this person is already deleted');
+    const at = new Date(now).toISOString();
+    for (const c of this.store.credentialsOf(tenantId, id)) if (!BIOMETRIC.includes(c.type) && !c.revokedAt) this.store.saveCredential({ ...c, revokedAt: at });
+    const next: Person = { ...p, status: 'deleted', deletedAt: at, deletedBy: actor, statusBeforeDelete: p.status, canHost: undefined, autoSuspended: undefined, bioUntil: bioDays > 0 ? new Date(now + bioDays * 86_400_000).toISOString() : at, bioPurgedAt: undefined };
+    this.store.savePerson(next);
+    this.store.audit(tenantId, actor, 'person.delete_keep', { id, name: `${p.firstName} ${p.lastName}`.trim(), biometricsKeptDays: bioDays });
+    this.engine.personChanged(tenantId, id, true);
+    if (bioDays <= 0) this.purgeBiometrics(tenantId, now);
+    return this.store.getPerson(tenantId, id)!;
+  }
+  /** Bring a deleted person back. They come back Suspended, so access is a deliberate second step; cards and PIN have to be issued again. */
+  restorePerson(tenantId: string, id: string, actor = 'system'): Person {
+    const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
+    if (p.status !== 'deleted') throw new HttpError(409, 'this person is not deleted');
+    const next: Person = { ...p, status: p.statusBeforeDelete === 'blacklist' ? 'blacklist' : 'suspended', deletedAt: undefined, deletedBy: undefined, statusBeforeDelete: undefined, bioUntil: undefined };
+    this.store.savePerson(next); this.store.audit(tenantId, actor, 'person.restore', { id, biometrics: p.bioPurgedAt ? 'removed' : 'kept' });
+    this.engine.personChanged(tenantId, id);
+    return next;
+  }
+  /** Remove the biometric data of deleted people whose retention has run out. Run periodically. */
+  purgeBiometrics(tenantId: string, now = Date.now()): number {
+    let n = 0;
+    for (const p of this.store.listPeople(tenantId)) {
+      if (p.status !== 'deleted' || p.bioPurgedAt || !p.bioUntil || Date.parse(p.bioUntil) > now) continue;
+      const removed = this.store.dropCredentials(tenantId, p.id, BIOMETRIC);
+      this.store.savePerson({ ...p, bioPurgedAt: new Date(now).toISOString(), terminalFaces: undefined, keepTerminalPhotos: undefined });
+      this.store.audit(tenantId, 'system', 'person.biometrics_removed', { id: p.id, items: removed }); n++;
+    }
+    return n;
+  }
+
+  // ---- the block list
+  blockPerson(tenantId: string, id: string, reason: unknown, actor = 'system'): Person {
+    const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
+    if (p.status === 'deleted') throw new HttpError(409, 'this person is deleted: restore them first');
+    const why = typeof reason === 'string' ? reason.trim().slice(0, 200) : ''; if (!why) throw new HttpError(400, 'give the reason for putting this person on the block list');
+    const next: Person = { ...p, status: 'blacklist', blockedAt: new Date().toISOString(), blockedBy: actor, blockReason: why, autoSuspended: undefined, canHost: undefined };
+    this.store.savePerson(next); this.store.audit(tenantId, actor, 'person.block', { id, name: `${p.firstName} ${p.lastName}`.trim(), reason: why });
+    this.engine.personChanged(tenantId, id);
+    return next;
+  }
+  /** Off the block list. They come off as Suspended: giving access again is a separate, deliberate step. */
+  unblockPerson(tenantId: string, id: string, actor = 'system'): Person {
+    const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
+    if (p.status !== 'blacklist') throw new HttpError(409, 'this person is not on the block list');
+    const next: Person = { ...p, status: 'suspended', blockedAt: undefined, blockedBy: undefined, blockReason: undefined };
+    this.store.savePerson(next); this.store.audit(tenantId, actor, 'person.unblock', { id, name: `${p.firstName} ${p.lastName}`.trim() });
+    this.engine.personChanged(tenantId, id);
+    return next;
   }
 
   deletePerson(tenantId: string, id: string, actor = 'system') {

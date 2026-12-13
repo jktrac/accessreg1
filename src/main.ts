@@ -87,7 +87,7 @@ const areas = new AreaMonitor(svc, reports);
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM);
 const schedules = new ReportScheduler({ store, reports, tna, areas }, t => !!alerts.mailSettings(t));
 if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
-lifecycle.mailReady = t => !!alerts.mailSettings(t); if (licence.enabled) lifecycle.licensed = t => licence.has(t, 'lifecycle');
+lifecycle.mailReady = t => !!alerts.mailSettings(t); if (licence.enabled) lifecycle.licensed = (t, mod) => licence.has(t, mod);
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
 const backup = new BackupJob(dbPath, process.env.ACCESSCTL_BACKUP_DIR ?? (dbPath === ':memory:' ? '' : join(dirname(dbPath), 'backups')), Number(process.env.ACCESSCTL_BACKUP_KEEP ?? 14) || 14, process.env.ACCESSCTL_BACKUP !== 'off');
@@ -133,7 +133,7 @@ if (demo) {
   svc.addCredential(t, p.id, { type: 'card', value: '0004521' });
 }
 
-setInterval(() => { try { store.purgeSessions(); } catch (e) { console.error('session purge error', e); } for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); store.scrubCardNumbers(t, { before: new Date(Date.now() - 7 * 86_400_000).toISOString() }); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
+setInterval(() => { try { store.purgeSessions(); } catch (e) { console.error('session purge error', e); } for (const t of store.tenants()) { try { visits.expire(t); svc.sweepExpiries(t); svc.purgeBiometrics(t); store.scrubCardNumbers(t, { before: new Date(Date.now() - 7 * 86_400_000).toISOString() }); } catch (e) { console.error('expiry sweep error', e); } } }, 60_000).unref();
 
 setInterval(() => { svc.pollLogs().catch(e => console.error('log poll error', e)); }, 5000).unref();
 

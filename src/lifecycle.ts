@@ -20,7 +20,10 @@ export const NOTICES: Record<string, string> = {
   inactive_people: 'People suspended automatically for no activity',
   unused_methods: 'Cards and other methods suspended automatically for no use',
   leave: 'Planned suspensions (leave) that start or end',
+  blocklist_use: 'A person on the block list uses, or tries to use, a terminal',
 };
+/** The licence module each notice belongs to. */
+export const NOTICE_MODULE: Record<string, string> = { suspended_use: 'lifecycle', inactive_people: 'lifecycle', unused_methods: 'lifecycle', leave: 'lifecycle', blocklist_use: 'blocklist' };
 export const METHODS: Record<string, string> = { card: 'Card', pin: 'PIN', face: 'Face', fingerprint: 'Fingerprint', qr: 'QR code' };
 export interface LifecycleSettings {
   /** Suspend a person after this many days without a granted transaction. null: off. */ inactiveDays: number | null;
@@ -34,7 +37,8 @@ const nameOf = (p: Person) => `${p.firstName} ${p.lastName}`.trim() + (p.employe
 
 export class LifecycleService {
   private svc: AccessService; private lastFull = new Map<string, number>(); private lastNotice = new Map<string, number>();
-  /** Set when licensing is on. */ licensed?: (tenant: string) => boolean;
+  /** Set when licensing is on: says whether a module ('lifecycle', 'blocklist') is in the tenant's licence. */ licensed?: (tenant: string, module: string) => boolean;
+  private has(tenant: string, module: string) { return !this.licensed || this.licensed(tenant, module); }
   /** Says whether a mail server is set up, for the settings screen. */ mailReady?: (tenant: string) => boolean;
   constructor(svc: AccessService) { this.svc = svc; svc.subscribe((t, e) => { try { this.onEvent(t, e); } catch (err) { console.error('lifecycle notice error', t, err); } }); }
   private get store() { return this.svc.store; }
@@ -132,7 +136,7 @@ export class LifecycleService {
   sweep(now = Date.now(), opts: { full?: boolean; tenant?: string } = {}) {
     const out = { leaveStarted: 0, leaveEnded: 0, peopleSuspended: 0, methodsSuspended: 0 };
     for (const tenant of opts.tenant ? [opts.tenant] : this.store.tenants()) {
-      if (this.licensed && !this.licensed(tenant)) continue;
+      if (!this.has(tenant, 'lifecycle')) continue;
       try {
         const l = this.applyLeave(tenant, now); out.leaveStarted += l.started.length; out.leaveEnded += l.ended.length;
         if (l.started.length || l.ended.length) this.mail(tenant, 'leave', 'Planned suspensions: ' + [l.started.length ? `${l.started.length} started` : '', l.ended.length ? `${l.ended.length} ended` : ''].filter(Boolean).join(', '),
@@ -189,9 +193,18 @@ export class LifecycleService {
       for (const c of type === 'card' && e.cardNumber ? mine.filter(x => x.value === e.cardNumber) : type === 'card' && mine.length > 1 ? [] : mine)
         if (!c.lastUsedAt || Date.parse(e.time) - Date.parse(c.lastUsedAt) > 3_600_000) this.store.saveCredential({ ...c, lastUsedAt: e.time });
     }
-    if (this.licensed && !this.licensed(tenant)) return;
     if (Math.abs(now - Date.parse(e.time)) > FRESH_MS) return;       // old records caught up from a terminal's log are not news
     const p = e.userId ? this.store.getPerson(tenant, e.userId) : e.cardNumber ? this.svc.cardHolder(tenant, e.cardNumber) : undefined; if (!p) return;
+    if (p.status === 'blacklist') {                                   // the block list: an event of its own (so it is in the Events list and raises an alarm), and a notice
+      if (!this.has(tenant, 'blocklist')) return;
+      const devName = this.store.listDevices(tenant).find(d => d.id === e.deviceId)?.name ?? e.deviceId, granted = e.type === 'access_granted';
+      this.svc.ingestEvent(tenant, { deviceId: e.deviceId, deviceEventId: 'blocklist-' + e.deviceEventId, time: e.time, type: 'blocklist', userId: p.id, areaId: e.areaId, direction: e.direction,
+        reason: `${granted ? 'ACCESS WAS GRANTED' : 'Refused'}. On the block list${p.blockReason ? ': ' + p.blockReason : ''}` });
+      const k = `${tenant}|bl|${p.id}`; if (now - (this.lastNotice.get(k) ?? 0) < QUIET_MS) return; this.lastNotice.set(k, now);
+      this.mail(tenant, 'blocklist_use', `BLOCK LIST: ${nameOf(p)} at ${devName}`, `${nameOf(p)} is on the block list and used ${devName}${e.areaId ? ` (${e.areaId})` : ''} on ${this.localTime(tenant, e.time)}.\nReason for the block: ${p.blockReason ?? 'none recorded'}${p.blockedBy ? ` (by ${p.blockedBy})` : ''}.\nThe terminal ${granted ? 'GRANTED access' : 'refused access'}${e.reason ? `: ${e.reason}` : ''}.\nAn alarm is open on the alarm panel.`, now);
+      return;
+    }
+    if (!this.has(tenant, 'lifecycle')) return;
     const card: Credential | undefined = e.cardNumber ? this.store.credentialsOf(tenant, p.id).find(c => c.type === 'card' && !c.revokedAt && c.value === e.cardNumber && c.suspendedAt) : undefined;
     if (p.status !== 'suspended' && !card) return;
     const key = `${tenant}|${p.id}`; if (now - (this.lastNotice.get(key) ?? 0) < QUIET_MS) return; this.lastNotice.set(key, now);

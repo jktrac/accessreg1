@@ -15,6 +15,7 @@ export const FEATURES: Record<string, string> = {
   agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)', whatsapp: 'WhatsApp notices to hosts', emap: 'E-map and alarm panel',
   import: 'Import people from a CSV file', dooropen: 'Open a door from the screen', messaging: 'Social media and messaging contacts per person',
   occupancy: 'Occupancy limits per area', apbreports: 'Anti-passback reports', lifecycle: 'Automatic suspension, planned suspension (leave) and their notices',
+  keeprecords: 'Deleted people stay on record, with biometric data kept for a set time', blocklist: 'Block list, with an alarm and a notice when a block-listed person tries',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */

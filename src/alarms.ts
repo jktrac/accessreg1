@@ -12,6 +12,8 @@ export const ALARM_EVENTS: Record<string, string> = {
   door_forced: 'Door forced open', door_held_open: 'Door held open', tamper: 'Terminal tampered with', duress: 'Duress signal', power_fail: 'Power failure at the terminal',
   device_offline: 'Terminal offline', antipassback: 'Anti-passback breach', area_full: 'Occupancy limit reached', access_denied: 'Access refused',
 };
+/** Raised whatever is ticked: a person on the block list used, or tried to use, a terminal. */
+export const BLOCKLIST_ALARM = 'Block-listed person at a terminal';
 export const DEFAULT_TRIGGERS = ['door_forced', 'door_held_open', 'tamper', 'duress', 'power_fail', 'device_offline', 'antipassback'];
 export const DEFAULT_ISSUES = ['False alarm', 'Door left open, now closed', 'Door forced: checked, area secure', 'Tailgating', 'Unauthorised person', 'Equipment fault: reported to support', 'Power or network failure', 'Test or maintenance', 'Other (see notes)'];
 export type AlarmStatus = 'new' | 'acknowledged' | 'resolved';
@@ -52,11 +54,11 @@ export class AlarmService {
       if (a && !a.clearedAt) { const next: Alarm = { ...a, clearedAt: e.time }; this.svc.store.updateAlarm(tenant, a.id, next); }
       return;
     }
-    if (!this.settings(tenant).triggers.includes(e.type)) return;
+    if (e.type !== 'blocklist' && !this.settings(tenant).triggers.includes(e.type)) return;   // someone on the block list is always an alarm
     const open = this.svc.store.openAlarm(tenant, e.deviceId, e.type) as Alarm | undefined;
-    if (open) { const next: Alarm = { ...open, count: open.count + 1, lastAt: e.time > open.lastAt ? e.time : open.lastAt, clearedAt: undefined }; this.svc.store.updateAlarm(tenant, open.id, next); return; }
+    if (open && (e.type !== 'blocklist' || open.personId === e.userId)) { /* two different block-listed people are two alarms */ const next: Alarm = { ...open, count: open.count + 1, lastAt: e.time > open.lastAt ? e.time : open.lastAt, clearedAt: undefined }; this.svc.store.updateAlarm(tenant, open.id, next); return; }
     const dev = this.svc.store.listDevices(tenant).find(d => d.id === e.deviceId), p = e.userId ? this.svc.store.getPerson(tenant, e.userId) : undefined;
-    this.svc.store.addAlarm(tenant, { type: e.type, what: ALARM_EVENTS[e.type], deviceId: e.deviceId, deviceName: dev?.name ?? e.deviceId, areaId: e.areaId ?? dev?.areaId, personId: p?.id, personName: p ? `${p.firstName} ${p.lastName}`.trim() : undefined,
+    this.svc.store.addAlarm(tenant, { type: e.type, what: ALARM_EVENTS[e.type] ?? BLOCKLIST_ALARM, deviceId: e.deviceId, deviceName: dev?.name ?? e.deviceId, areaId: e.areaId ?? dev?.areaId, personId: p?.id, personName: p ? `${p.firstName} ${p.lastName}`.trim() : undefined,
       reason: e.reason ? tidy(e.reason, 200) : undefined, at: e.time, lastAt: e.time, count: 1, status: 'new' } as Omit<Alarm, 'id'>);
   }
 
