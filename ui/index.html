@@ -22,7 +22,15 @@
   header button { background:transparent; border-color:transparent; color:#dbe6f7; }
   header button:hover { background:rgba(255,255,255,.1); }
   header button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  header #out { border-color:rgba(255,255,255,.3); }
+  /* the user menu: account, settings (with users, devices and sync under it) and sign out */
+  #userbox { position:relative; } #userbtn { display:flex; align-items:center; gap:7px; border-color:rgba(255,255,255,.3); } #userbtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #usermenu { position:absolute; right:0; top:calc(100% + 6px); min-width:230px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; }
+  #usermenu button { display:block; width:100%; text-align:left; background:transparent; border-color:transparent; color:var(--ink); padding:7px 10px; } #usermenu button:hover { background:rgba(120,140,170,.16); } #usermenu button.on { background:var(--accent); color:#fff; }
+  #usermenu button.sub { padding-left:26px; } #usermenu .grp { font-size:11.5px; font-weight:600; color:var(--mute); padding:8px 10px 2px; text-transform:uppercase; letter-spacing:.04em; }
+  #userwho { padding:6px 10px 8px; border-bottom:1px solid var(--line); margin-bottom:4px; font-size:13px; } #userwho strong { display:block; font-size:14px; } #userwho span { color:var(--mute); }
+  #usermenu #out { border-top:1px solid var(--line); border-radius:0 0 6px 6px; margin-top:4px; }
+  #subnav { display:flex; gap:4px; flex-wrap:wrap; align-items:center; padding:8px 16px; border-bottom:1px solid var(--line); background:var(--card); } #subnav[hidden] { display:none; } #subnav span { color:var(--mute); font-size:13px; margin-right:6px; }
+  #subnav button { padding:4px 12px; font-size:14px; }
   a { color:var(--accent); }
   button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent2); outline-offset:1px; }
   button, input, select { font:inherit; color:inherit; }
@@ -74,7 +82,7 @@
   .ac-bar { position:relative; height:22px; background:rgba(120,130,150,.16); border-radius:4px; overflow:hidden; } .ac-bar i { position:absolute; top:0; bottom:0; background:#1a7f37; }
   .ac-bar::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(255,255,255,.55) calc(25% - 1px) 25%); pointer-events:none; }
   .ac-scale { display:flex; justify-content:space-between; font-size:10.5px; color:var(--mute); }
-  @media print { header, #nav, .no-print { display:none !important; } .card { border:none; } .ac-bar { -webkit-print-color-adjust:exact; print-color-adjust:exact; } body.print-chart #view > *:not(#ac-card) { display:none; } }
+  @media print { header, #nav, #subnav, .no-print { display:none !important; } .card { border:none; } .ac-bar { -webkit-print-color-adjust:exact; print-color-adjust:exact; } body.print-chart #view > *:not(#ac-card) { display:none; } }
   /* e-map: a picture with terminals on it; green is well, red needs attention */
   .em-wrap { display:grid; grid-template-columns:230px 1fr; gap:14px; align-items:start; } @media (max-width:820px) { .em-wrap { grid-template-columns:1fr; } }
   .em-tree button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; margin:2px 0; } .em-tree button.on { font-weight:600; }
@@ -111,7 +119,8 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><button id="out">Sign out</button></header>
+  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><div id="userbox"><button id="userbtn" aria-haspopup="true" aria-expanded="false" title="Your account, settings and sign out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="username"></span><span aria-hidden="true" style="font-size:10px">▼</span></button><div id="usermenu" role="menu" hidden><div id="userwho"></div><div id="useritems"></div><button id="out" role="menuitem">Sign out</button></div></div></header>
+  <div id="subnav" hidden></div>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <div id="supmsg" class="card" role="status" hidden style="margin:10px 0 0;border-color:var(--accent)"></div>
   <main id="view"></main>
@@ -126,6 +135,7 @@ const licensed = f => !licence || licence.features.includes(f); // can: special 
 const has = (area, right) => readOnly ? right === 'v' : access ? (access[area] || '').includes(right) : right === 'v' || role !== 'viewer'; // scope: the sites and areas a custom role is limited to // set for a custom role: what each screen allows (none / view / edit)
 let dashArea = '', dashKind = ''; // dashboard filters, kept across its automatic refresh
 // What each user has set up for themselves, kept on the server so it follows them to any computer: dashboard order, last filters.
+let userName = '', tenantName = '';                                     // who is signed in, for the user menu
 let prefs = {}, dashArr = null;                                         // dashArr: the order being arranged, while "Arrange" is on
 function savePrefs(patch) { Object.assign(prefs, patch); if (!token || supplierView) return; fetch('/api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(patch) }).catch(() => {}); }
 function closeDetail() { const x = document.getElementById('db-detail'); if (x) { x.remove(); holdRefresh = false; } }
@@ -1768,7 +1778,15 @@ async function render() {
   const allowed = k => k === 'myVisitors' ? false : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
-  $('nav').replaceChildren(...Object.keys(views).filter(allowed).map(k => h('button', { class: k === tab ? 'on' : '', ...(k === 'alarms' ? { id: 'nav-alarms' } : {}), onclick: () => { tab = k; render(); } }, k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1))));
+  // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices and Sync under Settings.
+  const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
+  const label = k => k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
+  $('nav').replaceChildren(...canSee.filter(k => !IN_MENU.includes(k)).map(k => navBtn(k)));
+  const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
+  $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
+  $('userbtn').className = IN_MENU.includes(tab) ? 'on' : ''; $('username').textContent = userName; $('userwho').replaceChildren(h('strong', {}, userName), h('span', {}, [typeLabel || roleName, tenantName].filter(Boolean).join(' · ')));
+  $('subnav').hidden = !UNDER_SETTINGS.includes(tab) || under.length < 2; if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, 'Settings:'), ...under.map(k => navBtn(k)));
   alarmPaint(); if (!alCounts) alarmBadge();
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
@@ -1784,7 +1802,7 @@ function showLicence() { const el = $('licmsg'); const t = licence && licence.me
 function applyBrand(b) { const img = $('brandlogo'); if (b && b.logo) { img.src = b.logo.dataUrl; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } $('brandname').textContent = b && b.name ? b.name : ''; $('brandbox').hidden = !(b && (b.logo || b.name)); } // the client's own name and logo, beside the product's
 let homeToken = '', supplierView = null;                               // a supplier looking into a client account: the token to go back to, and whose account it is
 async function loadMe() {
-  try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; supplierView = m.supplierView || null; showLicence();
+  try { const m = await api('GET', 'me'); role = m.role || role; access = m.access || null; roleName = m.roleName || ''; scope = m.scope || null; can = m.can || {}; licence = m.licence || null; superAdmin = !!m.superAdmin; platformType = m.platform || null; readOnly = !!m.readOnly; hostMode = m.host || null; isOwner = !!m.owner; typeLabel = m.typeLabel || ''; supplierView = m.supplierView || null; userName = m.username || ''; tenantName = m.tenant || ''; showLicence();
     prefs = await api('GET', 'prefs').catch(() => ({})) || {}; evF = { offset: 0, ...(prefs.events || {}) }; $('ver').textContent = (m.version ? 'v' + m.version : '') + (roleName ? '  ·  ' + roleName : '') + (scope ? ' (' + [...scope.sites, ...scope.areas].join(', ') + ')' : ''); } catch { /* the screens still load */ }
   applyBrand(await api('GET', 'branding').catch(() => null));
   const el = $('supmsg'); el.hidden = !supplierView;
@@ -1835,7 +1853,10 @@ $('loginForm').onsubmit = async ev => {
     await enter(j);
   } catch (e) { $('msg').textContent = e.message; }
 };
-$('out').onclick = async () => { try { await api('POST', 'logout'); } catch {} signOut(); };
+$('out').onclick = async () => { $('usermenu').hidden = true; try { await api('POST', 'logout'); } catch {} signOut(); };
+$('userbtn').onclick = e => { e.stopPropagation(); const m = $('usermenu'); m.hidden = !m.hidden; $('userbtn').setAttribute('aria-expanded', String(!m.hidden)); if (!m.hidden) m.querySelector('button').focus(); };
+document.addEventListener('click', e => { if (!$('userbox').contains(e.target)) { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); } });
+$('userbox').addEventListener('keydown', e => { if (e.key === 'Escape') { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); $('userbtn').focus(); } });
 </script>
 </body>
 </html>

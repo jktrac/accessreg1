@@ -87,7 +87,7 @@ test('events and audit: filters and pages are worked out on the server; a limite
   const au = async (q: string) => (await call(boss, 'GET', 'audit?paged=1&' + q)).json;
   const all = await au('limit=5');
   assert.ok(all.total >= 43 && all.rows.length === 5 && all.rows[0].action === 'door.check' && all.actions.includes('door.open') && all.actions.includes('role.create') && !JSON.stringify(all).includes('elsewhere'));
-  assert.deepEqual([(await au('action=door.open')).total, (await au('action=door.')).total, (await au('action=door.&actor=night')).total, (await au('q=D39')).total], [10, 40, 20, 1]);
+  assert.deepEqual([(await au('action=door.open')).total, (await au('action=door.')).total, (await au('action=door.&actor=night')).total, (await au('q=' + encodeURIComponent('"D39"'))).total], [10, 40, 20, 1]);
   assert.deepEqual([(await au('q=100%25_sure')).total, (await au('q=100%25')).total, (await au('q=%25')).total], [1, 1, 1], 'a % or _ typed in the box is looked for as itself');
   const pg = await au('action=door.&limit=15&offset=30'); assert.deepEqual([pg.rows.length, pg.rows.at(-1).detail], [10, JSON.stringify({ door: 'D0', note: 'ok' })]);
   assert.deepEqual([(await au('from=2999-01-01T00:00:00Z')).total, (await au('to=2000-01-01T00:00:00Z')).total], [0, 0]);

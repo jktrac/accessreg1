@@ -542,6 +542,8 @@ Limits to be honest about: the check runs inside software the customer controls.
 
 **Reports.** The last report a user ran comes back with its filters at the next visit.
 
+**Menu.** The top menu holds the working screens. The user icon at the right opens a menu with Account, Settings and Sign out; Users, Devices and Sync sit under Settings there, and a short row under the header moves between those four. A user sees only the entries their user type allows.
+
 **Wide tables.** The screen uses the full width of the window. Where a table is still wider than the window, the buttons at the end of each row stay in view while the rest scrolls sideways. On the People screen a double-click on a row opens that person.
 
 ## Demonstration data
