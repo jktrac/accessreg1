@@ -29,6 +29,7 @@ if [ ! -f "$SETTINGS" ]; then
   read -r -s -p "Secret key: " KEY; echo
   [ "${#KEY}" -ge 16 ] || stop "The secret key must be at least 16 characters. Nothing was saved."
   read -r -p "Port [8090]: " PORT_IN
+  case "${PORT_IN:-8090}" in ''|*[!0-9]*) stop "The port must be a number, such as 8090. Nothing was saved. (If several lines were pasted at once, paste only the key.)";; esac
   ( umask 077; { printf 'PORT=%s\n' "${PORT_IN:-8090}"; printf 'SECRET_KEY=%s\n' "$KEY"; } > "$SETTINGS" )
   if [ ! -f "$DB" ]; then
     echo "First admin account for the new database:"
