@@ -948,6 +948,28 @@ messages already sent. A person on the block list, or one with a user account ti
 until that is dealt with. Deciding whether a request must be granted, and what other laws require you to keep, is the
 Information Officer's job; this is a tool for carrying the decision out.
 
+## Self-enrolment from a phone
+
+People can enrol their own face with their phone, at reception:
+
+1. A screen at reception shows a QR code (**Self-enrol** in the top menu, then **Show full screen**). The code changes every few minutes, so a photo of it taken earlier does not work: the person has to be on site.
+2. The person scans it. It opens a page on this server, with no sign-in, that asks for their **self-enrol code**: 8 letters and numbers that you give them from their record under People, or from their visit under Visitors. A code is shown once, works once, and runs out.
+3. The page takes a selfie with the phone's front camera and sends it in. It becomes the person's face at the terminals and the photo on their record.
+
+For a **visitor**, the selfie is also their check-in: the terminals let them in from that moment until the visit ends, and the host gets the usual notice. A visitor cannot do this earlier than a set number of minutes before the visit starts (15 unless you change it); before that the page tells them when to come back. All of this is set on the Self-enrol screen by an administrator: on or off, how often the QR code changes, how long a code lasts, and the minutes before a visit.
+
+Things to know:
+
+- The phone must be able to reach this server, so open Access Register by its network address (not `localhost`) on the reception screen. Set `ACCESSCTL_PUBLIC_URL` if the address people should use differs from the one in the browser.
+- On an `https` address the page shows a live camera preview with an oval. On plain `http`, phones do not allow that, so the page opens the phone's own camera app instead. The result is the same.
+- The server checks that the picture is a JPEG of a sensible size. It cannot judge whether the face is clear: a terminal that rejects the photo says so on the Sync screen.
+- Guessing is limited: a code allows 6 wrong photos, and calls from one address are counted per minute.
+- Enterprise level (`selfenrol`).
+
+## The photo on a person's record
+
+Each person can have a photo on file (**People**, **Edit**, top of the form). It is kept sealed in the database, apart from the record, and is included in a copy of the person's information and removed on erasure and with the biometrics of a deleted person. It is separate from the face the terminals match against: **Use for face recognition** sends it to the terminals too, and a face photo added from the People list or by self-enrolment is saved as the photo on file as well.
+
 ## Guided tours
 
 The **? Guide** button beside your name lists a tour for each screen you have: finding your way around, the dashboard,

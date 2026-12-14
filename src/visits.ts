@@ -68,7 +68,7 @@ export class VisitService {
     const v = { reception: input.reception, doors: input.doors };
     this.svc.store.setSetting(tenant, 'visitors.hostNotices', JSON.stringify(v)); this.svc.store.audit(tenant, actor, 'settings.hostNotices', v); return v;
   }
-  private when(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.svc.store, tenant) * 60_000).toISOString().slice(11, 16); }
+  when(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.svc.store, tenant) * 60_000).toISOString().slice(11, 16); }
   /** Email the host of a visit, and keep a record of it whether or not it could be sent. Returns true when an email was queued. */
   private tellHost(tenant: string, v: Visit, kind: string, message: string, now: number, wa?: string[]): boolean {
     const host = this.svc.store.getPerson(tenant, v.hostPersonId);
@@ -221,11 +221,11 @@ export class VisitService {
     return { visit, pass };
   }
 
-  checkIn(tenant: string, visitId: string, opts: { cardNumber?: string } = {}, actor = 'system', now = Date.now()): Visit {
+  checkIn(tenant: string, visitId: string, opts: { cardNumber?: string; /** How long before the visit check-in is allowed, when it is not the usual 30 minutes. */ earlyMs?: number } = {}, actor = 'system', now = Date.now()): Visit {
     const v = this.svc.store.getVisit(tenant, visitId) as Visit | undefined;
     if (!v) throw new HttpError(404, 'visit not found');
     if (v.status !== 'invited') throw new HttpError(409, `visit is ${v.status}`);
-    if (now < Date.parse(v.expectedFrom) - EARLY_GRACE_MS) throw new HttpError(409, 'too early for this visit');
+    if (now < Date.parse(v.expectedFrom) - (opts.earlyMs ?? EARLY_GRACE_MS)) throw new HttpError(409, 'too early for this visit');
     if (now > Date.parse(v.expectedTo)) { this.setStatus(tenant, v, 'expired'); throw new HttpError(409, 'visit window has passed'); }
     const person = v.personId ? this.svc.store.getPerson(tenant, v.personId) : undefined;
     if (!person) throw new HttpError(409, 'visitor record no longer exists');
@@ -234,7 +234,9 @@ export class VisitService {
     const expired = (person.permits ?? []).find(pm => Date.parse(pm.expiresAt) < now);
     if (expired) deny(`permit "${expired.type}" has expired`);
 
-    this.svc.savePerson(tenant, { ...person, status: 'active' }, actor);
+    // checked in early (reception, or the visitor's own selfie): access starts now, not at the booked time, or the terminal would still turn them away
+    const early = !!person.activeFrom && now < Date.parse(person.activeFrom);
+    this.svc.savePerson(tenant, { ...person, status: 'active', activeFrom: early ? new Date(now).toISOString() : person.activeFrom }, actor);
     this.svc.addCredential(tenant, person.id, { type: 'qr', value: this.makePass(tenant, v), validTo: v.expectedTo }, actor);
     if (opts.cardNumber) this.svc.addCredential(tenant, person.id, { type: 'card', value: String(opts.cardNumber), validTo: v.expectedTo }, actor);
     v.status = 'checked_in'; v.checkedInAt = new Date(now).toISOString();

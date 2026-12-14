@@ -39,6 +39,8 @@ import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
+import type { SelfEnrolService } from '../selfenrol.ts';
+import { qrSvg } from '../qr.ts';
 
 export interface ApiOptions {
   /** bearer token -> tenant id. Tokens are compared in constant time. */
@@ -70,7 +72,7 @@ export interface ApiOptions {
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
-  /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService;
+  /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
   mcpOrigins?: string[];
@@ -163,6 +165,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           'permissions-policy': 'camera=(self), microphone=(), geolocation=()' });
         return res.end(page().replace(/<script>/g, `<script nonce="${nonce}">`));
       }
+      if (req.method === 'GET' && url.pathname === '/enrol' && opts.selfenrol) {   // the page a phone opens from the QR code at reception: no sign-in, it works only with a current QR code and a person's own code
+        const nonce = randomBytes(16).toString('base64');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS,
+          'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+          'permissions-policy': 'camera=(self), microphone=(), geolocation=()' });
+        return res.end(readFileSync(new URL('../../ui/enrol.html', import.meta.url), 'utf8').replace(/<script>/g, `<script nonce="${nonce}">`));
+      }
       if (req.method === 'GET' && BRAND_FILES.has(url.pathname)) {       // the product's own logo: public, like the sign-in page it sits on
         const img = readFileSync(new URL('../../ui' + BRAND_FILES.get(url.pathname), import.meta.url));
         res.writeHead(200, { 'content-type': 'image/png', 'content-length': img.length, 'cache-control': 'public, max-age=86400', ...SECURITY_HEADERS });
@@ -207,6 +216,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const [a, b, c, d, e] = parts;
       const m = req.method;
 
+      if (a === 'enrol' && m === 'POST' && opts.selfenrol && (b === 'check' || b === 'photo')) {   // from the phone page: no sign-in, so every call is counted per address
+        limitOpen(req.socket.remoteAddress ?? '?');
+        return send(200, b === 'check' ? opts.selfenrol.check(body.token, body.code) : opts.selfenrol.enrol(body.token, body.code, body.photo));
+      }
       if (a === 'login' && m === 'POST') {
         if (!opts.auth) throw new HttpError(404, 'not found');
         limitLogin(req.socket.remoteAddress ?? '?');
@@ -279,7 +292,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
-          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : undefined;
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
           if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
@@ -518,6 +531,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return send(202, await svc.startFaceCapture(tenant, b, body.deviceId, actor));
       }
       if (a === 'people' && b && c === 'face-capture' && m === 'GET') { need('operator'); return send(200, await svc.faceCaptureStatus(tenant, b, url.searchParams.get('deviceId') ?? '', actor)); }
+      if (a === 'people' && b && c === 'photo' && !d) {                // the photo on the person's record
+        if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
+        if (m === 'GET') { const ph = svc.getPhoto(tenant, b); return send(200, { photo: ph ?? null, photoAt: svc.store.getPerson(tenant, b)?.photoAt ?? null }); }
+        if (m === 'POST') return send(200, svc.setPhoto(tenant, b, body.photo, actor));
+        if (m === 'DELETE') { svc.removePhoto(tenant, b, actor); return send(200, { ok: true }); }
+      }
       if (a === 'people' && b && c === 'credentials' && !d && m === 'POST') {
         if (body.type === 'card' && body.fromSwipe) { // the card is taken from a recorded swipe, so its number is never typed or shown
           const f = body.fromSwipe;
@@ -713,6 +732,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'areas' && opts.areas) {
         if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));
         if (b && !c && m === 'POST') { need('admin'); return send(200, opts.areas.setRule(tenant, b, body, actor)); }
+      }
+      if (opts.selfenrol && a === 'selfenrol') {                         // face enrolment from the person's own phone
+        const se = opts.selfenrol;
+        if (!b && m === 'GET') return send(200, { settings: se.settings(tenant), codes: se.list(tenant, scope ? id => scope.hasPerson(id) : undefined), canSet: me.role === 'admin' && !me.access });
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, se.setSettings(tenant, body, actor)); }
+        if (b === 'qr' && m === 'GET') { const t = se.token(tenant), link = `${publicBase(req, opts.publicUrl)}/enrol#${t.token}`; return send(200, { ...t, link, svg: qrSvg(link) }); }
+      }
+      if (opts.selfenrol && a === 'people' && b && c === 'enrol-code') {
+        if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
+        if (m === 'POST') return send(201, opts.selfenrol.issue(tenant, b, actor));
+        if (m === 'DELETE') { opts.selfenrol.withdraw(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (a === 'rollcall' && opts.rollcall) {                           // emergency roll call, made for a phone
         const rc = opts.rollcall, mine = (id: string) => !scope || scope.hasPerson(id);

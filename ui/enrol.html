@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Enrol your face</title>
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#132033; --mute:#5a6a82; --line:#d5dde9; --accent:#1c63d5; --ok:#1c8a4d; --bad:#c2362f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1422; --card:#142036; --ink:#e8eef8; --mute:#9aa9c2; --line:#293a58; --accent:#5a9bff; --ok:#4cc47f; --bad:#ff7d75; } }
+  * { box-sizing:border-box; } html, body { margin:0; }
+  body { background:var(--bg); color:var(--ink); font:17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:18px 16px 40px; }
+  main { max-width:460px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:14px; } header img { width:36px; height:36px; } header strong { font-size:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  h1 { font-size:22px; margin:0 0 8px; } p { margin:0 0 12px; } .mute { color:var(--mute); font-size:15px; }
+  .steps { display:flex; gap:6px; margin-bottom:14px; } .steps i { flex:1; height:5px; border-radius:3px; background:var(--line); } .steps i.on { background:var(--accent); }
+  input[type=text] { width:100%; font:600 26px/1.2 ui-monospace, Menlo, monospace; letter-spacing:.12em; text-align:center; text-transform:uppercase; padding:14px 8px; border:2px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); }
+  input[type=text]:focus { outline:none; border-color:var(--accent); }
+  button, .btn { display:block; width:100%; font:600 18px/1.2 inherit; padding:15px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin-top:12px; text-align:center; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--ink); border-color:var(--line); font-weight:500; } button:disabled { opacity:.5; }
+  .err { color:var(--bad); font-weight:600; min-height:1.4em; }
+  .cam { position:relative; border-radius:12px; overflow:hidden; background:#000; aspect-ratio:3/4; }
+  .cam video, .cam img { width:100%; height:100%; object-fit:cover; display:block; } .cam video { transform:scaleX(-1); }
+  .cam .oval { position:absolute; left:16%; right:16%; top:9%; bottom:19%; border:3px dashed rgba(255,255,255,.85); border-radius:50%; pointer-events:none; }
+  ul { margin:0 0 12px; padding-left:20px; } li { margin:3px 0; }
+  .big { font-size:54px; line-height:1; margin:6px 0 10px; color:var(--ok); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/brand/mark.png" alt=""><strong>Access Register</strong></header>
+  <div class="steps" aria-hidden="true"><i id="s1" class="on"></i><i id="s2"></i><i id="s3"></i></div>
+
+  <section class="card" id="step-code">
+    <h1>Enrol your face</h1>
+    <p>Type the self-enrol code you were given.</p>
+    <input type="text" id="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="Self-enrol code">
+    <p class="err" id="code-err" role="alert"></p>
+    <button id="code-go">Continue</button>
+    <p class="mute" style="margin-top:14px">No code? Ask at reception.</p>
+  </section>
+
+  <section class="card" id="step-photo" hidden>
+    <h1 id="hello">Take your photo</h1>
+    <ul class="mute"><li>Face the camera, in good light.</li><li>No hat, sunglasses or mask.</li><li>Fit your face inside the oval.</li></ul>
+    <div class="cam" id="cam"><video id="video" autoplay playsinline muted></video><img id="shot" alt="Your photo" hidden><div class="oval" id="oval"></div></div>
+    <p class="err" id="photo-err" role="alert"></p>
+    <button id="snap">Take photo</button>
+    <label class="btn" id="pick-label" hidden>Open the camera<input type="file" id="pick" accept="image/*" capture="user" hidden></label>
+    <button id="send" hidden>Use this photo</button>
+    <button id="again" class="ghost" hidden>Take it again</button>
+  </section>
+
+  <section class="card" id="step-done" hidden>
+    <div class="big" aria-hidden="true">&#10003;</div>
+    <h1 id="done-title">Done</h1>
+    <p id="done-text"></p>
+    <p class="mute">You can close this page.</p>
+  </section>
+
+  <section class="card" id="step-stale" hidden>
+    <h1>Scan the code again</h1>
+    <p id="stale-text">This page is opened by scanning the QR code on the screen at reception. That code changes every few minutes.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id), token = location.hash.slice(1);
+let code = '', photo = '', stream = null;
+const show = (id, n) => { for (const s of ['step-code', 'step-photo', 'step-done', 'step-stale']) $(s).hidden = s !== id; for (let i = 1; i <= 3; i++) $('s' + i).className = i <= n ? 'on' : ''; };
+async function post(path, body) {
+  let r; try { r = await fetch('/api/enrol/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new Error('No connection. Check that you are on the Wi-Fi and try again.'); }
+  const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || 'Something went wrong. Try again.'); e.status = r.status; throw e; } return j;
+}
+function stale(msg) { stopCam(); if (msg) $('stale-text').textContent = msg; show('step-stale', 0); }
+function stopCam() { if (stream) { for (const t of stream.getTracks()) t.stop(); stream = null; } }
+
+// ---- step 1: the code
+$('code').addEventListener('input', e => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; $('code-err').textContent = ''; });
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('code-go').click(); });
+$('code-go').onclick = async () => {
+  code = $('code').value; if (code.replace(/-/g, '').length !== 8) { $('code-err').textContent = 'The code has 8 letters and numbers.'; return; }
+  $('code-go').disabled = true;
+  try { const r = await post('check', { token, code }); $('hello').textContent = `Hello ${r.firstName}. Take your photo`; show('step-photo', 2); startCam(); }
+  catch (e) { if (e.status === 410) stale(e.message); else $('code-err').textContent = e.message; }
+  $('code-go').disabled = false;
+};
+
+// ---- step 2: the selfie. A live preview needs a secure (https) page; otherwise the phone's own camera app is used.
+async function startCam() {
+  photo = ''; $('shot').hidden = true; $('send').hidden = true; $('again').hidden = true; $('photo-err').textContent = '';
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext) {
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }); $('video').srcObject = stream; $('video').hidden = false; $('oval').hidden = false; $('cam').hidden = false; $('snap').hidden = false; $('pick-label').hidden = true; return; }
+    catch { /* refused or no camera: fall back to the camera app */ }
+  }
+  $('cam').hidden = true; $('snap').hidden = true; $('pick-label').hidden = false;
+}
+/** Shrink to what a terminal accepts (720 px on the long side, JPEG), cropped to the portrait frame the person saw. */
+function toJpeg(source, w, h, mirror) {
+  const targetRatio = 3 / 4; let sw = w, sh = h, sx = 0, sy = 0;
+  if (w / h > targetRatio) { sw = h * targetRatio; sx = (w - sw) / 2; } else { sh = w / targetRatio; sy = (h - sh) / 2; }
+  const scale = Math.min(1, 720 / sh), c = document.createElement('canvas'); c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+  const g = c.getContext('2d'); if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  let q = 0.86, out = c.toDataURL('image/jpeg', q); while (out.length > 900000 && q > 0.5) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+  return out;
+}
+function preview(dataUrl) { photo = dataUrl; stopCam(); $('video').hidden = true; $('oval').hidden = true; $('shot').src = dataUrl; $('shot').hidden = false; $('cam').hidden = false; $('snap').hidden = true; $('pick-label').hidden = true; $('send').hidden = false; $('again').hidden = false; }
+$('snap').onclick = () => { const v = $('video'); if (!v.videoWidth) { $('photo-err').textContent = 'The camera is not ready yet. Wait a moment.'; return; } preview(toJpeg(v, v.videoWidth, v.videoHeight, false)); };
+$('pick').onchange = e => { const f = e.target.files && e.target.files[0]; if (!f) return; const img = new Image(), u = URL.createObjectURL(f);
+  img.onload = () => { preview(toJpeg(img, img.naturalWidth, img.naturalHeight, false)); URL.revokeObjectURL(u); }; img.onerror = () => { $('photo-err').textContent = 'That picture could not be read. Take it again.'; }; img.src = u; e.target.value = ''; };
+$('again').onclick = startCam;
+$('send').onclick = async () => {
+  $('send').disabled = true; $('again').disabled = true; $('photo-err').textContent = '';
+  try { const r = await post('photo', { token, code, photo }); $('done-title').textContent = `Thank you, ${r.firstName}`;
+    $('done-text').textContent = r.checkedIn ? `You are checked in${r.host ? ' to see ' + r.host : ''}. Give it a minute, then look at the terminal at the entrance and walk in.` : r.visitor ? 'Your photo is saved. Reception will check you in.' : 'Your photo is saved. The terminals will recognise your face within a minute or two.'; show('step-done', 3); }
+  catch (e) { if (e.status === 410) stale(e.message); else $('photo-err').textContent = e.message; }
+  $('send').disabled = false; $('again').disabled = false;
+};
+
+if (!token) stale(); else $('code').focus();
+</script>
+</body>
+</html>

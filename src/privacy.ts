@@ -91,6 +91,7 @@ export class PrivacyService {
       about: 'Everything Access Register holds about this person on the date below. Biometric templates and PINs are listed but not reproduced.',
       producedAt: new Date().toISOString(), producedBy: actor, request: no, informationOfficer: this.settings(tenant).officer,
       record: { ...record, accessGroups: p.accessGroupIds.map(id => groups.get(id) ?? id), photosFromTerminals: Array.isArray(terminalFaces) ? terminalFaces.length : 0 },
+      photoOnFile: p.photoAt ? { savedAt: p.photoAt, jpegBase64: this.svc.getPhoto(tenant, personId) } : null,
       credentials: creds, certificatesAndPermits: p.permits ?? [], plannedSuspensions: p.suspensions ?? [],
       attendanceAdjustments: store.adjustsOfPerson(tenant, personId), visits, accessEvents: events,
       changesMadeToTheRecord: store.auditOfPerson(tenant, personId).map(a => ({ at: a.at, by: a.actor, action: a.action })),
@@ -136,6 +137,7 @@ export class PrivacyService {
     this.unlead?.(tenant, personId);
     const words = [`${p.firstName} ${p.lastName}`.trim(), p.email, p.phone, p.employeeNo, p.idNumber, p.passportNumber].filter((w): w is string => typeof w === 'string' && w.length > 2);
     removed.auditEntriesCleaned = store.scrubAudit(tenant, personId, words);
+    store.deleteSetting(tenant, 'photo.' + personId); removed.photo = p.photoAt ? 1 : 0;
     store.deletePerson(tenant, personId);
     const requestNo = this.noteOn(tenant, input?.requestId, actor, 'The person\'s record was erased');
     const e: Erasure = { id: randomUUID(), at: new Date(now).toISOString(), by: actor, reason, requestNo, kind: p.kind, ref: createHash('sha256').update(personId).digest('hex').slice(0, 12), removed };

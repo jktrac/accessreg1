@@ -452,6 +452,7 @@ const views = {
       const inp = h('input', { type: 'file', accept: 'image/*', hidden: '', id: 'photo-' + p.id });
       const save = async value => {
         await api('POST', `people/${p.id}/credentials`, { type: 'face', value });      // add the new photo first, so a failure leaves the old one in place
+        if (!p.photoAt) { try { await api('POST', `people/${p.id}/photo`, { photo: value }); } catch { /* the face is saved; the record photo can be added on the record */ } }
         for (const old of faces) await api('DELETE', `people/${p.id}/credentials/${old.id}`);
         await render();
         $('photoNote').textContent = `Photo saved for ${p.firstName} ${p.lastName}. It goes to the terminals within a few seconds. If a terminal rejects it (no clear face, too dark), the Sync screen says why.`;
@@ -627,7 +628,21 @@ const views = {
         if (live) { scanStop?.(); scanAct.replaceChildren(); say('No card was presented. Press Scan card to try again.'); }
       };
       const sect = t => h('h3', { style: 'margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em', class: 'mute' }, t), rowS = 'align-items:flex-end;margin-top:10px';
-      ed.replaceChildren(h('h3', {}, isNew ? 'Add a person' : `Edit ${p.firstName} ${p.lastName}`),
+      // the photo on the person's record
+      const pic = h('div', { id: 'ed-photo', style: 'display:flex;gap:14px;align-items:center;margin:4px 0 12px' });
+      if (!isNew) {
+        const frame = h('div', { id: 'ed-photo-box', style: 'width:96px;height:120px;border-radius:8px;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;color:var(--mute);font-size:12px;text-align:center' }, p.photoAt ? '…' : 'No photo'), pmsg = h('div', { class: 'mute', id: 'ed-photo-msg', style: 'font-size:12.5px;margin-top:6px' }, p.photoAt ? `Saved ${fmt(p.photoAt)}` : '');
+        const showPic = b64 => frame.replaceChildren(h('img', { id: 'ed-photo-img', alt: `Photo of ${p.firstName} ${p.lastName}`, src: 'data:image/jpeg;base64,' + b64, style: 'width:100%;height:100%;object-fit:cover' }));
+        if (p.photoAt) api('GET', `people/${p.id}/photo`).then(r => { if (r.photo) showPic(r.photo); else frame.textContent = 'No photo'; }).catch(() => { frame.textContent = 'Not loaded'; });
+        const pin = h('input', { type: 'file', accept: 'image/*', hidden: '', id: 'ed-photo-file' });
+        pin.onchange = async () => { const file = pin.files[0]; if (!file) return; try { const v = await toJpeg(file); const r = await api('POST', `people/${p.id}/photo`, { photo: v }); p.photoAt = r.photoAt; showPic(v); pmsg.textContent = 'Photo saved.'; rm.hidden = false; face.hidden = false; } catch (e) { warn(e); } pin.value = ''; };
+        const rm = h('button', { id: 'ed-photo-rm', onclick: async () => { if (!confirm(`Remove the photo of ${p.firstName} ${p.lastName} from their record?`)) return; try { await api('DELETE', `people/${p.id}/photo`); p.photoAt = undefined; frame.replaceChildren('No photo'); pmsg.textContent = 'Photo removed.'; rm.hidden = true; face.hidden = true; } catch (e) { warn(e); } } }, 'Remove');
+        const face = h('button', { id: 'ed-photo-face', title: 'Send this photo to the terminals so that they recognise this person\'s face. It replaces the face photo they have now.', onclick: async () => { try { const r = await api('GET', `people/${p.id}/photo`); if (!r.photo) return; const olds = (p.credentials || []).filter(x => x.type === 'face' && !x.revokedAt); await api('POST', `people/${p.id}/credentials`, { type: 'face', value: r.photo }); for (const o of olds) await api('DELETE', `people/${p.id}/credentials/${o.id}`); pmsg.textContent = 'Sent to the terminals. If a terminal rejects it (no clear face, too dark), the Sync screen says why.'; } catch (e) { warn(e); } } }, 'Use for face recognition');
+        rm.hidden = face.hidden = !p.photoAt;
+        const canEdit = has('people', 'e') && !readOnly;
+        pic.replaceChildren(frame, h('div', {}, h('b', {}, 'Photo'), canEdit ? h('div', { class: 'row', style: 'margin-top:6px' }, pin, h('button', { id: 'ed-photo-add', onclick: () => pin.click() }, 'Choose a photo'), face, rm) : '', pmsg));
+      }
+      ed.replaceChildren(h('h3', {}, isNew ? 'Add a person' : `Edit ${p.firstName} ${p.lastName}`), pic,
         pset.required.length ? h('p', { class: 'mute' }, h('span', { class: 'bad' }, '* '), 'required for employees (set on the Settings screen).') : '',
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Title', ti, 'title'), fld('First name', fn), fld('Last name', ln, 'lastName'), fld('Known as', ka), fld('Status', st)),
         h('div', { class: 'row', style: rowS }, fld('Employee no.', no, 'employeeNo'), fld('User no.', uno), fld('Access ends on (optional)', ex)),
@@ -685,7 +700,7 @@ const views = {
             await api('PATCH', 'people/' + p.id, core);
             await render(); $('photoNote').textContent = `Saved changes to ${fn.value} ${ln.value}.`;
           } catch (e) { err.textContent = 'Not saved: ' + e.message; }
-        } }, isNew ? 'Add person' : 'Save changes'), h('button', { onclick: close }, 'Cancel')),
+        } }, isNew ? 'Add person' : 'Save changes'), h('button', { onclick: close }, 'Cancel'), !isNew && licensed('selfenrol') && !readOnly ? h('button', { id: 'se-person', title: 'A code this person uses to enrol their own face with their phone at reception.', onclick: () => enrolCode(p.id) }, 'Self-enrol code') : ''),
         !isNew && role === 'admin' && !access && !readOnly ? h('details', { id: 'pv-tools', style: 'margin-top:14px' }, h('summary', {}, 'Privacy: a copy of this person\'s information, or erase them'), (() => { const out = h('div', { id: 'pv-erase-box', style: 'margin-top:8px' });
           const copy = h('button', { id: 'pv-export', onclick: async () => { try { const r = await fetch(`/api/privacy/people/${p.id}/export`, { headers: { authorization: 'Bearer ' + token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); await saveResponse(r, 'personal-information.json'); } catch (e) { warn(e); } } }, 'Download everything held about this person');
           const erase = h('button', { id: 'pv-erase', class: 'danger', onclick: async () => { try { const v = await api('GET', `privacy/people/${p.id}/erase`), P = await api('GET', 'privacy'), open = P.requests.filter(r => r.status === 'open' && (r.personId === p.id || !r.personId));
@@ -1258,7 +1273,7 @@ const views = {
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', ''], visits.map(v => [
       v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.hostName, v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
       h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')),
-      h('span', {}, !has('visitors', 'e') ? '' : v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
+      h('span', {}, !has('visitors', 'e') ? '' : v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', ...(licensed('selfenrol') && v.personId ? [h('button', { class: 'se-issue', title: 'A code the visitor uses to take their own photo with their phone at reception. That checks them in.', onclick: () => enrolCode(v.personId) }, 'Self-enrol code'), ' '] : []), h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
     const bid = h('input', { placeholder: 'ID number to blacklist' }), brs = h('input', { placeholder: 'Reason' });
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Blacklist'), role === 'admin' ? h('div', { class: 'row' }, bid, brs,
       h('button', { onclick: async () => { try { await api('POST', 'blacklist', { idNumber: bid.value, reason: brs.value }); render(); } catch (e) { warn(e); } } }, 'Add')) : '',
@@ -1289,6 +1304,41 @@ const views = {
       h('div', { class: 'card' }, h('h3', {}, 'My visitors'), visits.length ? table(['Visitor', 'Purpose', 'Window', 'Status', ''], visits.map(v => [v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
         h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status.replace('_', ' ') + (v.overstay ? ' (did not check out)' : '')),
         v.status === 'invited' ? h('button', { onclick: async () => { if (!confirm(`Cancel the visit of ${v.visitorName}?`)) return; try { await api('POST', `visits/${v.id}/cancel`); render(); } catch (e) { warn(e); } } }, 'Cancel') : ''])) : h('p', { class: 'mute' }, 'No visitors yet.'))];
+  },
+  async selfenrol() {
+    const d = await api('GET', 'selfenrol'), S = d.settings, root = h('div', { id: 'se-view' }), alive = () => document.body.contains(root), mmss = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    const parts = [h('h2', {}, 'Self-enrolment'), h('p', { class: 'mute' }, 'People enrol their own face with their phone: they scan the code on the reception screen, type the self-enrol code you gave them, and take a selfie. A visitor is checked in by doing so, and can then walk in at the terminals.')];
+    if (S.enabled) {
+      const qr = h('div', { id: 'se-qr', style: 'background:#fff;padding:14px;border-radius:12px;width:min(62vh,440px);max-width:100%;margin:0 auto' }), left = h('b', { id: 'se-left' }), link = h('div', { id: 'se-link', class: 'mute', style: 'font-size:12px;word-break:break-all;margin-top:8px' });
+      const screen = h('div', { id: 'se-screen', style: 'text-align:center;padding:18px;background:var(--card, #fff)' }, h('h3', { style: 'font-size:22px;margin:0 0 4px' }, 'Scan to enrol your face'), h('p', { class: 'mute', style: 'margin:0 0 12px' }, 'Point your phone\'s camera at this code'), qr, h('p', { style: 'margin:12px 0 0' }, 'This code changes in ', left));
+      let secs = 0, busy = false;
+      const load = async () => { if (busy) return; busy = true; try { const r = await api('GET', 'selfenrol/qr'); qr.innerHTML = r.svg; const svg = qr.firstElementChild; if (svg) { svg.style.width = '100%'; svg.style.height = 'auto'; svg.style.display = 'block'; } secs = r.changesIn; link.textContent = r.link.split('#')[0]; } catch (e) { qr.textContent = e.message; secs = 15; } busy = false; };
+      await load();
+      const iv = setInterval(() => { if (!alive()) return clearInterval(iv); secs--; left.textContent = mmss(Math.max(0, secs)); if (secs <= 0) load(); }, 1000); left.textContent = mmss(secs);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+      parts.push(h('div', { class: 'card', id: 'se-card' }, screen, link,
+        local ? h('p', { class: 'bad', id: 'se-local' }, 'A phone cannot open this code: you opened Access Register as "localhost", which only means something on this computer. Open Access Register by this computer\'s network address (for example http://192.168.0.20:' + (location.port || '80') + ') and show the code from there.')
+          : location.protocol !== 'https:' ? h('p', { class: 'mute', id: 'se-http' }, 'This address is not https, so phones will take the photo with their own camera app instead of a live preview with an oval. It works the same.') : '',
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'se-full', onclick: () => { (screen.requestFullscreen || screen.webkitRequestFullscreen || (() => {})).call(screen); } }, 'Show full screen'), h('span', { class: 'mute' }, `A new code every ${S.rotateSeconds >= 60 ? S.rotateSeconds / 60 + ' min' : S.rotateSeconds + ' s'}. A photo of an old code does not work.`))));
+    } else parts.push(h('div', { class: 'card', id: 'se-off' }, h('p', {}, 'Self-enrolment is switched off.' + (d.canSet ? ' Switch it on below.' : ' An administrator can switch it on here.'))));
+    // codes given out
+    const rows = d.codes.map(c => [c.name, c.kind || '', h('span', { class: 'pill ' + (c.state === 'waiting' ? 'ok' : 'mute') }, c.state === 'waiting' ? 'waiting' : c.state === 'used' ? 'enrolled' : 'run out'), fmt(c.issuedAt), c.issuedBy, c.state === 'used' ? fmt(c.usedAt) : fmt(c.expiresAt),
+      c.state === 'waiting' && has('people', 'e') ? h('button', { onclick: async () => { try { await api('DELETE', `people/${c.personId}/enrol-code`); render(); } catch (e) { warn(e); } } }, 'Withdraw') : '']);
+    parts.push(h('div', { class: 'card', id: 'se-codes' }, h('h3', {}, 'Self-enrol codes'), h('p', { class: 'mute' }, 'Give a person a code from their record under People, or from their visit under Visitors (the "Self-enrol code" button). The code is shown once, works once, and runs out after ' + (S.codeHours >= 48 ? S.codeHours / 24 + ' days' : S.codeHours + ' hours') + '.'),
+      rows.length ? table(['Person', 'Type', 'State', 'Given', 'By', 'Enrolled / runs out', ''], rows) : h('p', { class: 'mute' }, 'No codes have been given out yet.')));
+    if (d.canSet) {
+      const on = h('input', { type: 'checkbox', id: 'se-on' }); on.checked = S.enabled;
+      const num = (id, v, min, max) => h('input', { type: 'number', id, value: String(v), min: String(min), max: String(max), style: 'width:90px' });
+      const rot = num('se-rot', S.rotateSeconds / 60, 0.5, 60), hrs = num('se-hrs', S.codeHours, 1, 720), early = num('se-early', S.visitorEarlyMinutes, 0, 1440), msg = h('span', { id: 'se-msg' }); rot.step = '0.5';
+      parts.push(h('div', { class: 'card', id: 'se-set' }, h('h3', {}, 'Settings'),
+        h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }, on, 'Self-enrolment is on'),
+        h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }, 'The code on the reception screen changes every', rot, 'minutes'),
+        h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }, 'A self-enrol code works for', hrs, 'hours after it is given'),
+        h('label', { style: 'display:flex;gap:8px;align-items:center;margin:6px 0' }, 'A visitor may take their photo from', early, 'minutes before their visit starts'),
+        h('p', { class: 'mute', style: 'font-size:12.5px' }, 'A visitor who scans earlier than that is told when to come back. Their photo checks them in, so the terminals let them in from that moment until the visit ends.'),
+        h('div', { class: 'row' }, h('button', { class: 'primary', id: 'se-save', onclick: async () => { try { await api('POST', 'selfenrol/settings', { enabled: on.checked, rotateSeconds: Math.round(Number(rot.value) * 60), codeHours: Number(hrs.value), visitorEarlyMinutes: Number(early.value) }); render(); } catch (e) { msg.className = 'bad'; msg.textContent = 'Not saved: ' + e.message; } } }, 'Save'), msg)));
+    }
+    root.replaceChildren(...parts); return [root];
   },
   async rollcall() {
     let d = await api('GET', 'rollcall'); const box = h('div', { id: 'rc-box' }), alive = () => document.body.contains(box);
@@ -2032,14 +2082,26 @@ function tourMenu() {
 }
 addEventListener('resize', tourPlace); addEventListener('scroll', tourPlace, true); addEventListener('keydown', e => { if (tourOn && e.key === 'Escape') tourStop(); });
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
+/** Give a person a self-enrol code and show it, once, large enough to read out or copy down. */
+async function enrolCode(personId) {
+  let r; try { r = await api('POST', `people/${personId}/enrol-code`); } catch (e) { return warn(e); }
+  const shut = () => back.remove();
+  const back = h('div', { id: 'se-dialog', style: 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:center;justify-content:center;padding:16px', onclick: e => { if (e.target === back) shut(); } },
+    h('div', { class: 'card', style: 'max-width:420px;width:100%;text-align:center' }, h('h3', {}, `Self-enrol code for ${r.name}`),
+      h('div', { id: 'se-code', style: 'font:700 34px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.1em;margin:14px 0;user-select:all' }, r.code),
+      h('p', {}, 'They scan the code on the reception screen with their phone, type this code, and take their photo.'),
+      h('p', { class: 'mute', style: 'font-size:12.5px' }, `Shown this once. It works once, until ${fmt(r.expiresAt)}. A new code replaces this one.`),
+      h('div', { class: 'row', style: 'justify-content:center' }, h('button', { onclick: async () => { try { await navigator.clipboard.writeText(r.code); } catch { /* copy by hand */ } } }, 'Copy'), h('button', { class: 'primary', id: 'se-code-ok', onclick: shut }, 'Done'))));
+  document.body.append(back);
+}
 async function render() {
   camStop?.(); scanStop?.(); rcStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && !(access && access.people === false) : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
-  const label = k => k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const label = k => k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'selfenrol' ? 'Self-enrol' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   $('nav').replaceChildren(...canSee.filter(k => !IN_MENU.includes(k)).map(k => navBtn(k)));
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));

@@ -43,6 +43,9 @@ Times are ISO 8601 in UTC (`2026-12-13T07:42:10.000Z`). Dates on their own are `
 | `PATCH /api/people/{id}` | Change the fields sent; the others stay. `status` is `active`, `suspended` or `blacklist`. |
 | `DELETE /api/people/{id}` | Delete (or, where the account keeps records of deleted people, archive). |
 | `POST /api/people/{id}/credentials` | Give a credential: `{ "type": "card", "value": "12345678" }`. Types: `card`, `pin`, `face` (a base64 JPEG). |
+| `GET /api/people/{id}/photo` | The photo on the person's record: `{ "photo": base64 JPEG or null, "photoAt": … }`. |
+| `POST /api/people/{id}/photo` | Save the photo on file: `{ "photo": base64 JPEG }`, 1 KB to 700 KB. `DELETE` removes it. This is not the face the terminals match; give a `face` credential for that. |
+| `POST /api/people/{id}/enrol-code` | Give the person a self-enrol code for their phone (where self-enrolment is switched on). Answers `{ "code", "expiresAt", "name" }`; the code is shown this once. `DELETE` withdraws it. |
 | `DELETE /api/people/{id}/credentials/{credentialId}` | Withdraw a credential. |
 
 Certificates, medicals, inductions and permits are the person's `permits`:

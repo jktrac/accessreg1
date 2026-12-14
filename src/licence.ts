@@ -18,7 +18,7 @@ export const FEATURES: Record<string, string> = {
   import: 'Import people from a CSV file', dooropen: 'Open a door from the screen', messaging: 'Social media and messaging contacts per person',
   occupancy: 'Occupancy limits per area', apbreports: 'Anti-passback reports', lifecycle: 'Automatic suspension, planned suspension (leave) and their notices',
   keeprecords: 'Deleted people stay on record, with biometric data kept for a set time', blocklist: 'Block list, with an alarm and a notice when a block-listed person tries', telegram: 'Telegram notices to hosts', sso: 'Single sign-on for users (Microsoft, Google or another OpenID Connect provider)', compliance: 'Certificates, medicals, inductions and permits with expiry dates', regions: 'Regions: users limited to departments and branches',
-  rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems',
+  rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems', selfenrol: 'Face enrolment from the person\'s own phone, with a changing QR code at reception',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */

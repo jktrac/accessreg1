@@ -89,6 +89,8 @@ export interface Person {
   hostPin?: string;
   /** The access group this host's visitors receive. Empty: the account's standard visitor group. */
   hostGroupId?: string;
+  /** When the photo on file was saved. The photo itself is kept apart from the record (sealed), so lists stay small. */
+  photoAt?: string;
   /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
   keepTerminalPhotos?: boolean;
   /** Devices at which a face was enrolled directly (the photo exists on that terminal only). */
