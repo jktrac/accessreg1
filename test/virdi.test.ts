@@ -7,6 +7,7 @@ import { DriverRegistry } from '../src/drivers/driver.ts';
 import { LocalDriverHost } from '../src/drivers/host.ts';
 import { VirdiDriver, VirdiHub, frame, tidyMac, userRecord } from '../src/drivers/virdi.ts';
 import type { AccessEvent } from '../src/types.ts';
+import { cardAsDecimal, cardAsVirdi, virdiToDecimal } from '../src/cards.ts';
 
 // The bytes below are what one UBio-X Face Pro and UNIS sent each other (two captures, Dec 2026), so the driver is held to
 // answering a terminal exactly as UNIS does. The hardware address, card numbers and photo are made up.
@@ -76,7 +77,7 @@ test('VIRDI: a terminal signs on, gets the time, reports events and opens its do
   await until(() => events.length >= 4); await new Promise(r => setTimeout(r, 30));
   assert.deepEqual(events.map(e => [e.time, e.type, e.userId, e.credentialType, e.reason, e.cardNumber]), [
     ['2026-12-14T12:24:08.000Z', 'access_granted', ann.id, 'card', undefined, undefined],                                     // user number 1001 is Ann
-    ['2026-12-14T12:24:10.000Z', 'access_denied', undefined, 'card', 'unknown card', 'FFEE0011'],
+    ['2026-12-14T12:24:10.000Z', 'access_denied', undefined, 'card', 'unknown card', '285273855'],     // the terminal said FFEE0011: kept as the decimal number, the form on file
     ['2026-12-14T12:25:08.000Z', 'access_granted', '1002', 'fingerprint', undefined, undefined],                             // nobody here has user number 1002
     ['2026-12-14T12:25:12.000Z', 'access_granted', '1002', 'face', undefined, undefined]]);
   assert.ok(events.every(e => e.deviceId === 'gate' && e.areaId === undefined && !JSON.stringify(e).includes('ffd8')), 'the snapshot is not kept');
@@ -129,6 +130,14 @@ class UserTerminal extends Terminal {
   }
 }
 
+test('card numbers: the same card as a Uni-Ubi terminal writes it (decimal) and as a VIRDI terminal writes it (hex, bytes the other way round)', () => {
+  assert.equal(cardAsVirdi('1026300682'), '0A1B2C3D'); assert.equal(cardAsDecimal('0A1B2C3D'), '1026300682'); assert.equal(virdiToDecimal('0A1B2C3D'), '1026300682');
+  assert.equal(cardAsVirdi('0a 1b-2c:3d'), '0A1B2C3D'); assert.equal(cardAsDecimal('1026300682'), '1026300682'); assert.equal(cardAsDecimal('0001026300682'.slice(3)), '1026300682');
+  assert.equal(cardAsVirdi('7'), '07000000'); assert.equal(cardAsDecimal('07000000'), '07000000', 'eight digits with no letter are read as a decimal number, and kept as typed…'); assert.equal(cardAsDecimal('0x07000000'), '7', '…unless marked as the VIRDI form');
+  assert.equal(cardAsVirdi('0x12345678'), '12345678'); assert.equal(virdiToDecimal('12345678'), String(0x78563412), 'what a VIRDI terminal reports is always its own form');
+  assert.equal(cardAsVirdi('4294967296'), undefined); assert.equal(cardAsVirdi('ABC'), undefined); assert.equal(cardAsDecimal('not a card'), undefined);
+});
+
 test('VIRDI: a user with a card is built exactly as UNIS builds one', () => {
   const b = userRecord(1001, 'TEST ONE', '0A1B2C3D', Date.UTC(2026, 11, 14, 14, 37)); assert.equal(b.length, 99);
   assert.equal(b.subarray(0, 72).toString('hex'), 'e903000048000000ea070c0eea070c0e2a2a2a2a54455354204f4e450000000000000000313030310000000000000000000000000000000000000000000000000600010000000000');
@@ -160,8 +169,8 @@ test('VIRDI: people and their cards go to the terminal by user number; users enr
   // who is on the terminal, as the Check users screen sees it: by user number, whoever enrolled them
   const on = await svc.checkDevice(T, 'gate') as any; assert.deepEqual(on.unknown.map((u: any) => u.userId), []); assert.deepEqual(on.missing.map((m: any) => m.id ?? m.personId ?? m.userId), [bob.id]);
 
-  // a new card replaces the old one; suspended means off the terminal; active again means back on
-  term.log.length = 0; const old = store.credentialsOf(T, ann.id)[0]; svc.addCredential(T, ann.id, { type: 'card', value: 'BEEF0002' }); svc.revokeCredential(T, ann.id, old.id); await sync();
+  // a new card replaces the old one, here typed as the decimal number a Uni-Ubi terminal shows for it; suspended means off the terminal; active again means back on
+  term.log.length = 0; const old = store.credentialsOf(T, ann.id)[0]; svc.addCredential(T, ann.id, { type: 'card', value: String(0x0200EFBE) }); svc.revokeCredential(T, ann.id, old.id); await sync();
   assert.equal(term.log.at(-1), 'add 1001 Ann Test BEEF0002');
   term.log.length = 0; svc.savePerson(T, { ...store.getPerson(T, ann.id)!, status: 'suspended' }); await sync(); assert.deepEqual(term.log, ['delete 1001']); assert.ok(!term.users.has(1001));
   term.log.length = 0; svc.savePerson(T, { ...store.getPerson(T, ann.id)!, status: 'active' }); await sync(); assert.deepEqual(term.log, ['add 1001 Ann Test BEEF0002']);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser, DeviceUserSummary } from '../types.ts';
+import { cardAsDecimal } from '../cards.ts';
 import type { DeviceDriver } from './driver.ts';
 import { zoneOffsetMinutes } from '../time.ts';
 
@@ -116,7 +117,7 @@ export class UfaceDriver implements DeviceDriver {
     const id = toDeviceId(u.userId);
     // Only identity fields are sent. The terminal then applies its own defaults (face allowed, card allowed, combined modes off).
     // Sending the vendor sample's permission block is refused by real firmware with LAN_EXP-8022 "identify mode conflicts".
-    const base = { id, name: u.name, idcardNum: u.cards[0] ?? '' };
+    const base = { id, name: u.name, idcardNum: u.cards[0] ? cardAsDecimal(u.cards[0]) ?? u.cards[0] : '' };   // a number typed the VIRDI way is the same card: sent as this terminal reads it
     const current = await this.find(id), path = current ? 'person/update' : 'person/create';
     const warnings: string[] = [];
     // PIN (the terminal calls it the person's "password"). NOT yet run on a real terminal: field names are from a real reply,
@@ -193,7 +194,7 @@ export class UfaceDriver implements DeviceDriver {
    */
   private async explain(e: Error, u: DeviceUser): Promise<Error> {
     const said = e.message.replace(/^uFace [^:]+: /, '');
-    const card = u.cards[0];
+    const card = u.cards[0] ? cardAsDecimal(u.cards[0]) ?? u.cards[0] : undefined;
     if (card) {
       let others: DeviceUserSummary[] = [];
       try { others = await this.listUsers(); } catch { /* keep the original message */ }

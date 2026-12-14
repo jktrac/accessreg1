@@ -965,6 +965,7 @@ How people are handled:
 
 - The terminal knows a person by a number of up to 8 digits. That number is the person's **user number**. Events are matched the same way.
 - A person is on the terminal only while they are active and have a card. Their name is sent in plain letters, 15 at most.
+- **Card numbers.** The two terminal families write the same card differently: a Uni-Ubi terminal as a decimal number (3207779226), a VIRDI terminal as 8 hexadecimal characters with the bytes the other way round (9AD332BF). Keep the decimal form on a person's record; it is converted for each terminal, and an unknown card swiped at a VIRDI terminal is recorded in the decimal form too. A number typed in the VIRDI form is understood when it has a letter in it, or `0x` in front.
 - **A user who was already on the terminal is never overwritten or removed**, whether enrolled at the terminal or by UNIS: the terminal may hold their fingerprints and face, which Access Register has no copy of. The Sync screen says so for that person. Their events still arrive, under the person with that user number.
 - Access Register keeps a list of the people it put on each terminal, and only ever removes those.
 

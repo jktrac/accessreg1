@@ -2,6 +2,7 @@ import net from 'node:net';
 import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser, DeviceUserSummary } from '../types.ts';
 import type { DeviceDriver } from './driver.ts';
 import { zoneOffsetMinutes } from '../time.ts';
+import { cardAsVirdi, virdiToDecimal } from '../cards.ts';
 
 /**
  * VIRDI / UNION terminals (UBio-X Face Pro first), talking the terminals' own protocol.
@@ -231,7 +232,7 @@ export class VirdiDriver implements DeviceDriver {
     const no = Number(u.userNo), was = this.mine().get(u.userId);
     if (!u.userNo || !Number.isInteger(no) || no < 1 || no > 99_999_999) throw new Error('VIRDI: this person needs a user number of 1 to 8 digits; that is the number the terminal knows them by');
     if (was !== undefined && was !== no) await this.remove(u.userId, was);                          // their user number was changed
-    const card = (u.cards[0] ?? '').replace(/[\s:-]/g, '').toUpperCase();
+    const typed = (u.cards[0] ?? '').replace(/[\s:-]/g, '').toUpperCase(), card = typed ? cardAsVirdi(typed) ?? typed : '';   // on file as a decimal number (the Uni-Ubi way); this terminal wants it its own way
     if (card && !/^[0-9A-Z]{1,24}$/.test(card)) throw new Error('VIRDI: the card number must be letters and digits, 24 at most');
     if (u.blocked || !card) {                                                                        // nothing to let them in by: they are not on the terminal
       if (this.mine().has(u.userId)) await this.remove(u.userId, no);
@@ -264,7 +265,7 @@ export class VirdiDriver implements DeviceDriver {
     const time = new Date(wall - this.offsetMinutes() * 60_000).toISOString(), ok = body[14] === 0, method = METHOD[body[13]];
     const card = body.subarray(16, 48).toString('latin1').replace(/\0.*$/s, '').replace(/[^0-9A-Za-z]/g, '');
     this.emit({ deviceId: this.device?.id ?? '', deviceEventId: `v${h.readUInt32LE(12)}-${wall / 1000}`, time, type: ok ? 'access_granted' : 'access_denied', userId: user > 0 ? String(user) : undefined, credentialType: method,
-      reason: ok ? undefined : user > 0 ? 'refused by the terminal' : method === 'card' ? 'unknown card' : 'not recognised', cardNumber: !ok && user <= 0 && card ? card : undefined });
+      reason: ok ? undefined : user > 0 ? 'refused by the terminal' : method === 'card' ? 'unknown card' : 'not recognised', cardNumber: !ok && user <= 0 && card ? virdiToDecimal(card) : undefined });
   }
   /** A terminal claimed this terminal's ID with another hardware address. */
   refused(ip: string, mac?: string) {
