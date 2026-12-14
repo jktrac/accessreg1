@@ -96,6 +96,8 @@ test('area rules: email alerts, dashboard figures and the API', async t => {
   const call = async (m: string, p: string, body?: any) => { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer tok', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
   assert.deepEqual((await call('POST', 'areas/yard', { antiPassback: true, forgetHours: 8, maxOccupancy: 1 })).json, { antiPassback: true, forgetHours: 8, maxOccupancy: 1 });
   assert.equal((await call('POST', 'areas/yard', { forgetHours: 999 })).status, 400); assert.equal((await call('POST', 'areas/nowhere', {})).status, 404);
+  svc.addDevice(T, { id: 'f2', name: 'Second floor', vendor: 'simulator', host: 'h', areaId: '2nd floor', direction: 'in' });   // a name with a space, as the page sends it
+  assert.equal((await call('POST', 'areas/' + encodeURIComponent('2nd floor'), { antiPassback: false, forgetHours: 8 })).status, 200); store.deleteDevice(T, 'f2'); store.deleteSetting(T, 'area.rules'); await call('POST', 'areas/yard', { antiPassback: true, forgetHours: 8, maxOccupancy: 1 });
   assert.deepEqual((await call('GET', 'areas')).json.map((a: any) => [a.areaId, a.antiPassback, a.forgetHours, a.maxOccupancy]), [['lab', false, 12, null], ['yard', true, 8, 1]]);
   // real time from here on, so the alert sees the events as fresh
   const live = (dev: string) => svc.ingestEvent(T, { deviceId: dev, deviceEventId: 'live' + Math.random(), time: new Date().toISOString(), type: 'access_granted', userId: ann.id });

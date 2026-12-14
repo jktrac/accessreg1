@@ -212,7 +212,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
 
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') ? await readBody(req) : {};
-      const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
+      // after "api". Each part is decoded, so a name with a space or an accent in the address (an area called "2nd floor") is the name on file
+      const parts = url.pathname.split('/').filter(Boolean).slice(1).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
       const [a, b, c, d, e] = parts;
       const m = req.method;
 
