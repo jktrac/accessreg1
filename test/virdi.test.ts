@@ -65,6 +65,8 @@ test('VIRDI: a terminal signs on, gets the time, reports events and opens its do
   const asked = status(); assert.equal(await term.take(32), '2127010001000000000000000000000003000000000000003030303000000d00'); term.send(hex('2127010001000000000000000200000003000000000000003030303000000f00'));
   st = await asked; assert.equal(st.online, true); assert.equal(st.firmware, 'UBio-X Face Pro 0.0.0-61.01-070.00//NFC9K-V1.5N'); assert.equal(st.serial, '00:02:65:AA:BB:CC'); assert.equal(st.userCount, 2);
   assert.deepEqual(st.issues, []); assert.match(st.notes[0], /People are sent to this terminal with their card/);
+  // a message left from while it was offline goes once it is online (this terminal has a live feed, not a log to read)
+  svc.logErrors.set(`${T}/gate`, 'The terminal has not connected.'); const poll = svc.pollLogs(); const ask2 = status(); await term.take(32); term.send(hex('2127010001000000000000000200000003000000000000003030303000000f00')); await poll; assert.deepEqual((await ask2).issues, []);
   assert.deepEqual(learnt, ['gate 00:02:65:AA:BB:CC']); assert.equal((store.listDevices(T)[0].options as any).mac, '00:02:65:AA:BB:CC');
 
   // events: a known person by card, an unknown card, a fingerprint and a face

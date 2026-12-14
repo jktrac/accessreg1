@@ -100,7 +100,7 @@ export class AccessService {
         if (onlyDeviceId && d.id !== onlyDeviceId) continue;
         try {
           const drv = await this.host.driverFor(d);
-          if (!drv.capabilities().logPull || !drv.pullLogs) continue;
+          if (!drv.capabilities().logPull || !drv.pullLogs) { this.logErrors.delete(`${t}/${d.id}`); continue; }   // a terminal with a live feed has no log to read: nothing is wrong once it is reachable
           const key = 'logcursor:' + d.id;
           const since = this.store.getSetting(t, key) ?? new Date(now - 7 * 86_400_000).toISOString();
           let latest = since;
