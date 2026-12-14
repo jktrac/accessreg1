@@ -48,11 +48,15 @@ export class PgDb {
     this.worker.unref(); (port1 as any).unref?.();
     this.worker.on('error', () => { Atomics.store(this.flag, 0, 2); Atomics.notify(this.flag, 0); });
   }
+  private nap = new Int32Array(new SharedArrayBuffer(4));
   /** Ask the connection's thread and wait here for the answer. */
   call(m: object): { rows: any[]; count: number } {
     Atomics.store(this.flag, 0, 0); this.port.postMessage(m);
     if (Atomics.wait(this.flag, 0, 0, 60_000) === 'timed-out') throw new Error('PostgreSQL did not answer within a minute.');
-    const got = receiveMessageOnPort(this.port)?.message as any; if (!got) throw new Error('The PostgreSQL connection stopped working.');
+    // The thread posts its answer and then wakes us. The wake-up can arrive a moment before the answer can be read, so look again briefly before giving up.
+    let got = receiveMessageOnPort(this.port)?.message as any;
+    for (let i = 0; !got && i < 2000 && Atomics.load(this.flag, 0) !== 2; i++) { Atomics.wait(this.nap, 0, 0, 1); got = receiveMessageOnPort(this.port)?.message as any; }
+    if (!got) throw new Error('The PostgreSQL connection stopped working.');
     if (got.error) { const e: any = new Error(got.error); e.code = got.code; throw e; }
     for (const r of got.ok.rows) for (const k in r) if (r[k] instanceof Uint8Array) r[k] = Buffer.from(r[k]);
     return got.ok;
