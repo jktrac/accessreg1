@@ -1,3 +1,4 @@
+import { tidyMac } from './drivers/virdi.ts';
 import { OrgService } from './org.ts';
 import { ComplianceService } from './compliance.ts';
 import { HolidayService } from './holidays.ts';
@@ -15,7 +16,7 @@ import { SyncEngine } from './sync/engine.ts';
 
 export interface DeviceStatus {
   id: string; name: string; vendor: string; online: boolean;
-  firmware?: string; userCount?: number; userCapacity?: number; error?: string;
+  firmware?: string; /** Serial number or hardware address, where the terminal tells. */ serial?: string; /** Worth knowing, not a problem. */ notes?: string[]; userCount?: number; userCapacity?: number; error?: string;
   /** True while the first answer from the terminal is still awaited: neither online nor offline yet. */
   checking?: boolean;
   /** Plain-language problems with this terminal, worst first. Empty when all is well. */
@@ -43,6 +44,14 @@ class EventingHost implements DriverHost {
   forget(device: Device) { this.wired.delete(`${device.tenantId}/${device.id}`); this.inner.forget?.(device); }
 }
 
+/** A VIRDI terminal is known by its terminal ID and, once seen or typed, its hardware (MAC) address. */
+export function virdiOptions(o: Record<string, unknown>): Record<string, unknown> {
+  const id = Number(o.terminalId); if (o.terminalId === '' || o.terminalId === undefined || !Number.isInteger(id) || id < 1 || id > 99_999_999) throw new HttpError(400, 'a VIRDI terminal needs its terminal ID: the number set on the terminal, 1 to 99999999');
+  const out: Record<string, unknown> = { terminalId: id };
+  if (o.mac !== undefined && o.mac !== null && o.mac !== '') { const mac = tidyMac(o.mac); if (!mac) throw new HttpError(400, 'the hardware (MAC) address is 12 letters and digits, like 00:02:65:22:A3:D8'); out.mac = mac; }
+  return out;
+}
+
 /** Application service: the only thing the API (or a future UI/CLI) talks to. */
 const PLACE_RANK: Record<string, number> = { campus: 1, building: 2, floor: 3 };
 const BIOMETRIC = ['face', 'fingerprint', 'iris'];
@@ -68,6 +77,8 @@ export class AccessService {
   ingestEvent(tenantId: string, e: AccessEvent): boolean {
     const dev = this.store.listDevices(tenantId).find(d => d.id === e.deviceId);
     e = { ...e, areaId: e.areaId ?? dev?.areaId, direction: e.direction ?? dev?.direction };
+    // A VIRDI terminal knows people by number, not by our record id: the number is the person's user number.
+    if (dev?.vendor === 'virdi' && e.userId && !this.store.getPerson(tenantId, e.userId)) { const no = Number(e.userId), p = this.store.listPeople(tenantId).find(x => x.userNo && Number(x.userNo) === no && x.status !== 'deleted'); if (p) e.userId = p.id; }
     const isNew = this.store.saveEvent(tenantId, e);
     if (isNew) this.listeners.forEach(l => l(tenantId, e));
     return isNew;
@@ -148,6 +159,8 @@ export class AccessService {
     if (patch.enforceSchedules !== undefined) { if (typeof patch.enforceSchedules !== 'boolean') throw new HttpError(400, 'enforceSchedules must be true or false'); resend = !!d.enforceSchedules !== patch.enforceSchedules; next.enforceSchedules = patch.enforceSchedules || undefined; }
     if (resend) queueMicrotask(() => { try { this.engine.resend(tenantId, id); } catch (e) { console.error('resend error', e); } });
     if (patch.excludeFromApb !== undefined) { if (typeof patch.excludeFromApb !== 'boolean') throw new HttpError(400, 'excludeFromApb must be true or false'); next.excludeFromApb = patch.excludeFromApb || undefined; }
+    const anyPatch = patch as { terminalId?: unknown; mac?: unknown };
+    if (d.vendor === 'virdi' && (anyPatch.terminalId !== undefined || anyPatch.mac !== undefined)) next.options = virdiOptions({ ...(d.options ?? {}), ...(anyPatch.terminalId !== undefined ? { terminalId: anyPatch.terminalId } : {}), ...(anyPatch.mac !== undefined ? { mac: anyPatch.mac } : {}) });
     if (patch.password !== undefined && patch.password !== '') {
       if (typeof patch.password !== 'string' || patch.password.length > 128) throw new HttpError(400, 'password must be text of at most 128 characters');
       next.options = { ...(d.options ?? {}), password: patch.password };
@@ -391,9 +404,9 @@ export class AccessService {
         const expected = d.timeZone ? zoneOffsetMinutes(d.timeZone) : -new Date().getTimezoneOffset();
         const clock = info.clockOffsetMinutes === undefined ? {} : { clockOffsetMinutes: info.clockOffsetMinutes, clockWrong: info.clockOffsetMinutes !== expected };
         const utc = (m: number) => `UTC${m >= 0 ? '+' : '-'}${Math.floor(Math.abs(m) / 60)}${m % 60 ? ':' + String(Math.abs(m) % 60).padStart(2, '0') : ''}`;
-        const issues = [...waiting()];
+        const issues = [...(info.issues ?? []), ...waiting()];
         if (info.clockOffsetMinutes !== undefined && info.clockOffsetMinutes !== expected) issues.unshift(`Its clock is on ${utc(info.clockOffsetMinutes)}, expected ${utc(expected)}. Use Edit, then Set terminal clock.`);
-        return { ...base, online: true, firmware: info.firmware, userCount: info.userCount, userCapacity: info.userCapacity, canSetClock: !!drv.setClock, ...clock, issues };
+        return { ...base, online: true, firmware: info.firmware, serial: info.serial, notes: info.notes, userCount: info.userCount, userCapacity: info.userCapacity, canSetClock: !!drv.setClock, ...clock, issues };
       } catch (e: any) {
         const error = String(e?.message ?? e).replace(/^uFace [^:]+: /, '');
         return { ...base, online: false, error, issues: [error.charAt(0).toUpperCase() + error.slice(1), ...waiting()] };

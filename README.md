@@ -948,6 +948,26 @@ messages already sent. A person on the block list, or one with a user account ti
 until that is dealt with. Deciding whether a request must be granted, and what other laws require you to keep, is the
 Information Officer's job; this is a tool for carrying the decision out.
 
+## VIRDI terminals (stage 1)
+
+Access Register talks to VIRDI / UNION terminals in their own protocol, with no Windows program in between. So far this is **stage 1**, read from two network captures of one UBio-X Face Pro (firmware 61.01-070.00) and **not yet run against a real terminal**:
+
+| Works in stage 1 | Not yet |
+|---|---|
+| The terminal signs on and shows as online, with model, firmware and hardware (MAC) address | Sending people, cards, fingerprints and faces to the terminal |
+| Its clock is set, in the zone chosen for it, each time it signs on | Schedules and access groups on the terminal |
+| Live events: who, when, by card, fingerprint, face or PIN, granted or refused | The snapshot photo the terminal takes at each event (received, not kept) |
+| An unknown card is recorded with its number, so it can be given to a person | QR codes, messages on the terminal's screen |
+| Door open from the Devices screen | Events the terminal stored while it was offline (untested) |
+
+A VIRDI terminal is not called: **it calls its server**. Access Register listens on port 9870 (`ACCESSCTL_VIRDI_PORT` to change it) from the moment a VIRDI terminal is on file.
+
+1. Under **Devices**, add a terminal of type **VIRDI (UBio-X)** with its **terminal ID** (the number set on the terminal). The IP address is for your reference. The MAC address is optional: left empty, it is taken from the terminal's first sign-on.
+2. On the terminal, set the **server IP** to this computer's address and the port to 9870. A terminal has one server: while it points here it is no longer in UNIS, and UNIS must not be running on the same computer (it uses the same port).
+3. The terminal shows as online within a few seconds. Events from people the terminal already holds arrive at once; a person is matched by their **user number** (the terminal's user ID 1001 is the person with user number 1001).
+
+Security: the protocol has no password and no encryption, as with UNIS. Access Register accepts only terminals on file, by terminal ID and MAC address: a device that uses a terminal's ID with another MAC is refused and a tamper event is recorded. A MAC can be faked by someone on the same network, and anyone on that network can read the traffic, so keep terminals on a network of their own. If a terminal is replaced, tick "Forget the address on file" under Edit.
+
 ## Self-enrolment from a phone
 
 People can enrol their own face with their phone, at reception:

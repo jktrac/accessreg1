@@ -6,7 +6,7 @@ import { personFields } from '../validate.ts';
 import { importPeople } from '../import.ts';
 import { getPeopleSettings, setPeopleSettings, REQUIRABLE } from '../people-settings.ts';
 import { TRIGGERS, type AlertService } from '../alerts.ts';
-import { AccessService, HttpError } from '../service.ts';
+import { AccessService, HttpError, virdiOptions } from '../service.ts';
 import { AuthService, roleAtLeast, type Principal, type Role } from '../auth.ts';
 import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
@@ -438,6 +438,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (body.port !== undefined && !(Number.isInteger(body.port) && body.port > 0 && body.port < 65536)) throw new HttpError(400, 'port must be 1-65535');
         const known: any = {};                                         // only the fields a terminal has: anything else in the request is dropped, not stored
         for (const k of ['id', 'name', 'vendor', 'model', 'host', 'port', 'siteId', 'areaId', 'direction', 'timeZone', 'options', 'excludeFromTna', 'excludeFromApb']) if (body[k] !== undefined && body[k] !== '') known[k] = body[k];
+        if (known.vendor === 'virdi') known.options = virdiOptions({ terminalId: body.terminalId ?? body.options?.terminalId, mac: body.mac ?? body.options?.mac });
         const { options: _o, ...dev } = svc.addDevice(tenant, known, actor); // options hold the terminal password: never sent back
         return send(201, dev);
       }

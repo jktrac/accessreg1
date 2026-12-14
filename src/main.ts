@@ -1,3 +1,4 @@
+import { VirdiDriver, virdiHub } from './drivers/virdi.ts';
 import { SelfEnrolService } from './selfenrol.ts';
 import { RollCallService } from './rollcall.ts';
 import { WebhookService } from './webhooks.ts';
@@ -47,7 +48,8 @@ if (demo && !Object.keys(tokens).length) tokens['demo-token'] = 'demo';
 
 const registry = new DriverRegistry();
 registry.register('simulator', () => new SimulatorDriver());
-registry.register('uface', () => new UfaceDriver()); // Uni-Ubi uFace over LAN HTTP; other vendors register here as they are built
+registry.register('uface', () => new UfaceDriver());
+registry.register('virdi', () => new VirdiDriver());   // VIRDI terminals call in on port 9870 (ACCESSCTL_VIRDI_PORT); the listener starts with the first VIRDI terminal on file // Uni-Ubi uFace over LAN HTTP; other vendors register here as they are built
 const localHost = new LocalDriverHost(registry);
 // Secret for QR passes, ID-number hashes and encryption of stored secrets (cards, photos, terminal passwords, 2FA).
 // It must never change for an existing database: stored secrets could no longer be read.
@@ -65,6 +67,10 @@ catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
 const hub = new AgentHub(store);
 const host = new CompositeHost(store, hub, localHost); // devices at a site with an agent go through the agent
 const svc = new AccessService(store, host);
+// VIRDI terminals call in. Their listener port, and what to do the first time a terminal's hardware address is seen: put it on file.
+if (process.env.ACCESSCTL_VIRDI_PORT) virdiHub.port = Number(process.env.ACCESSCTL_VIRDI_PORT);
+virdiHub.onLearn = (device, mac) => { const d = store.listDevices(device.tenantId).find(x => x.id === device.id); if (!d) return; store.saveDevice({ ...d, options: { ...(d.options ?? {}), mac } }); store.audit(device.tenantId, 'system', 'device.mac_learnt', { id: d.id, mac }); };
+setTimeout(() => { for (const t of store.tenants()) if (store.listDevices(t).some(d => d.vendor === 'virdi')) svc.deviceStatuses(t).catch(() => { /* shown on the Devices screen */ }); }, 1000).unref();   // so that terminals already on file are expected from the start
 const auth = new AuthService(store, { requireTotpForAdmins: process.env.ACCESSCTL_REQUIRE_2FA === '1' });
 
 // First admin: ACCESSCTL_BOOTSTRAP="tenant:username:password" (only used while the tenant has no admins).

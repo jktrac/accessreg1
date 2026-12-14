@@ -195,6 +195,8 @@ export interface DeviceInfo {
   logCapacity?: number;
   /** The terminal's wall clock relative to UTC, in minutes, where the driver can tell. */
   clockOffsetMinutes?: number;
+  /** Problems the driver itself knows of (shown as needing attention). */ issues?: string[];
+  /** Things worth knowing that are not problems. */ notes?: string[];
 }
 
 export type EventType =

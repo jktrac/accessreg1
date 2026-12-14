@@ -341,8 +341,10 @@ const views = {
   async devices() {
     const list = await api('GET', 'devices');
     const name = h('input', { placeholder: 'Name' }), host = h('input', { placeholder: 'IP / host' }), area = h('input', { placeholder: 'Area (e.g. warehouse)' }), site = h('input', { placeholder: 'Site (if behind an agent)' }), dir = h('select', { title: 'Reader direction' }, [['', 'No direction (T&A clock)'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both ways']].map(([v, t]) => h('option', { value: v }, t)));
-    const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace']].map(([v, t]) => h('option', { value: v }, t)));
+    const vendor = h('select', { title: 'Terminal type' }, [['simulator', 'Simulator'], ['uface', 'Uni-Ubi uFace'], ['virdi', 'VIRDI (UBio-X)']].map(([v, t]) => h('option', { value: v }, t)));
     const dpw = h('input', { type: 'password', placeholder: 'Terminal password (uFace)', autocomplete: 'off' });
+    const vtid = h('input', { id: 'dv-tid', type: 'number', min: '1', placeholder: 'Terminal ID (VIRDI)', style: 'width:170px', hidden: '' }), vmac = h('input', { id: 'dv-mac', placeholder: 'MAC address (VIRDI, optional)', hidden: '' });
+    vendor.onchange = () => { const v = vendor.value === 'virdi'; vtid.hidden = vmac.hidden = !v; dpw.hidden = v; host.placeholder = v ? 'Terminal IP (for your reference)' : 'IP / host'; };
     const areas = Object.fromEntries((await api('GET', 'devices/areas')).map(x => [x.id, x.areaId || '']));
     const dedit = h('div', { class: 'card', hidden: '', id: 'dedit' });
     const editDev = d => {
@@ -350,6 +352,7 @@ const views = {
       const fld = (label, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, label, el);
       const nm = h('input', { id: 'de-name', value: d.name }), ip = h('input', { id: 'de-host', value: d.host || '' }), pt = h('input', { id: 'de-port', type: 'number', min: '1', max: '65535', value: d.port ?? '', placeholder: 'default', style: 'width:110px' });
       const pw = h('input', { id: 'de-pw', type: 'password', placeholder: 'Leave empty to keep', autocomplete: 'new-password' });
+      const vt = h('input', { id: 'de-vtid', type: 'number', min: '1', style: 'width:150px' }), vm = h('input', { id: 'de-vmac', placeholder: d.serial || '00:00:00:00:00:00' }), vf = h('input', { id: 'de-vforget', type: 'checkbox' });
       const ar = h('input', { id: 'de-area', value: d.areaId || '', placeholder: 'blank = all people allowed' }), si = h('input', { id: 'de-site', value: d.siteId || '', placeholder: 'only if behind an agent' });
       const di = h('select', { id: 'de-dir' }, [['', 'No direction (time & attendance clock)'], ['in', 'Entry reader'], ['out', 'Exit reader'], ['both', 'Both ways (same as no direction)']].map(([v, t]) => h('option', { value: v }, t))); di.value = d.direction || '';
       const err = h('p', { class: 'bad', id: 'de-error' }), close = () => { dedit.hidden = true; dedit.replaceChildren(); holdRefresh = false; };
@@ -359,7 +362,8 @@ const views = {
       const enf = h('input', { type: 'checkbox', id: 'de-enforce' }); enf.checked = !!d.enforceSchedules;
       const tz = h('input', { id: 'de-tz', value: d.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Johannesburg', title: 'Time zone name, e.g. Africa/Johannesburg', style: 'min-width:220px' }), clk = h('span', { id: 'de-clockmsg', class: 'mute' });
       dedit.replaceChildren(h('h3', {}, 'Edit ' + d.name),
-        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), fld('New terminal password', pw)),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Name', nm), fld('IP address or host name', ip), fld('Port', pt), d.vendor === 'virdi' ? '' : fld('New terminal password', pw)),
+        d.vendor === 'virdi' ? h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Terminal ID (empty: keep)', vt), fld('Hardware (MAC) address (empty: keep)', vm), h('label', { style: 'font-size:13px' }, vf, ' Forget the address on file (the terminal was replaced)')) : '',
         h('div', { class: 'row', style: 'align-items:flex-end;margin-top:10px' }, fld('Area', ar), fld('Site', si), fld('Direction', di)),
         h('label', { style: 'display:block;margin-top:10px' }, noTna, ' Do not count this reader for time & attendance (an internal door, for example)'),
         h('label', { style: 'display:block;margin-top:6px' }, noApb, ' Leave this reader out of anti-passback (swipes here are not checked and do not change where a person is)'),
@@ -367,7 +371,7 @@ const views = {
         h('p', { class: 'mute' }, 'The terminal type cannot be changed. Changing the address or password reconnects straight away, and everyone is sent to the terminal again.'), err,
         h('div', { class: 'row' }, h('button', { class: 'primary', id: 'de-save', onclick: async () => {
           err.textContent = '';
-          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked, excludeFromApb: noApb.checked, ...(d.vendor === 'uface' ? { enforceSchedules: enf.checked } : {}) }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
+          try { await api('PATCH', 'devices/' + d.id, { name: nm.value, host: ip.value, port: pt.value === '' ? null : Number(pt.value), password: pw.value || undefined, ...(d.vendor === 'virdi' ? { ...(vt.value !== '' ? { terminalId: Number(vt.value) } : {}), ...(vf.checked ? { mac: '' } : vm.value.trim() ? { mac: vm.value.trim() } : {}) } : {}), areaId: ar.value, siteId: si.value, direction: di.value, excludeFromTna: noTna.checked, excludeFromApb: noApb.checked, ...(d.vendor === 'uface' ? { enforceSchedules: enf.checked } : {}) }); flash = `Saved changes to ${nm.value}. Its status below is up to date.`; close(); render(); }
           catch (e) { err.textContent = 'Not saved: ' + e.message; } } }, 'Save changes'), h('button', { onclick: close }, 'Cancel')),
         ...(d.vendor !== 'simulator' ? [h('h3', { style: 'margin-top:22px' }, 'Terminal clock'),
           h('p', { class: 'mute' }, 'Sets the terminal\u2019s time zone and its clock to the current time. After that the clock is corrected automatically twice a day. Event times in this system do not depend on it, but the terminal\u2019s screen and its own time rules do.'),
@@ -427,14 +431,15 @@ const views = {
       chk.scrollIntoView({ block: 'nearest' });
     };
     const said = flash; flash = '';
-    return [said ? h('div', { class: 'card', id: 'flash', role: 'status' }, h('span', { class: 'ok' }, said)) : '', h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('div', { class: 'row' }, // adding a terminal is for admins name, vendor, host, dpw, area, site, dir,
-        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
+    return [said ? h('div', { class: 'card', id: 'flash', role: 'status' }, h('span', { class: 'ok' }, said)) : '', h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('div', { class: 'row' }, // adding a terminal is for admins
+        name, vendor, host, dpw, vtid, vmac, area, site, dir,
+        h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'devices', { name: name.value, vendor: vendor.value, host: host.value, areaId: area.value || undefined, siteId: site.value || undefined, direction: dir.value || undefined, options: dpw.value ? { password: dpw.value } : undefined, ...(vendor.value === 'virdi' ? { terminalId: vtid.value === '' ? undefined : Number(vtid.value), mac: vmac.value || undefined } : {}) }); render(); } catch (e) { warn(e); } } }, 'Add device'))),
       h('div', { class: 'card' }, table(['Device', 'Vendor', 'Area', 'Status', 'Firmware', 'Clock', 'Users', ''], list.map(d => [
         d.name, d.vendor,
         role !== 'admin' ? (areas[d.id] || 'any') : h('button', { onclick: async () => { const v = prompt('Area for ' + d.name + ' (blank = all people allowed)', areas[d.id] || ''); if (v === null) return; try { await api('PATCH', 'devices/' + d.id, { areaId: v }); render(); } catch (e) { warn(e); } } }, areas[d.id] || 'any'),
         h('div', {}, h('span', { class: 'pill ' + (d.checking ? 'mute' : d.online ? ((d.issues || []).length ? 'bad' : 'ok') : 'bad') }, d.checking ? 'checking…' : d.online ? ((d.issues || []).length ? 'online, needs attention' : 'online') : 'offline'),
-          (d.issues || []).length ? h('ul', { class: 'issues' }, d.issues.map(t => h('li', {}, t))) : ''),
-        d.firmware || '',
+          (d.issues || []).length ? h('ul', { class: 'issues' }, d.issues.map(t => h('li', {}, t))) : '', (d.notes || []).length ? h('div', { class: 'mute dv-notes', style: 'font-size:12px;white-space:normal;max-width:340px;margin-top:4px' }, d.notes.join(' ')) : ''),
+        h('span', { style: 'white-space:normal' }, d.firmware || '', d.serial ? h('div', { class: 'mute dv-serial', style: 'font-size:12px' }, d.serial) : ''),
         d.clockOffsetMinutes != null ? h('span', { class: d.clockWrong ? 'bad' : 'mute' }, `UTC${d.clockOffsetMinutes >= 0 ? '+' : '-'}${Math.floor(Math.abs(d.clockOffsetMinutes) / 60)}${d.clockOffsetMinutes % 60 ? ':' + String(Math.abs(d.clockOffsetMinutes) % 60).padStart(2, '0') : ''}`) : '',
         d.userCount != null ? `${d.userCount}/${d.userCapacity ?? '?'}` : '',
         h('span', { class: 'acts' }, role === 'admin' ? h('button', { onclick: () => editDev(d) }, 'Edit') : '', ...(has('devices', 'e') ? [h('button', { onclick: () => check(d) }, 'Check users'), ...(licensed('dooropen') ? [h('button', { onclick: async () => { try { await api('POST', `devices/${d.id}/open`); } catch (e) { warn(e); } } }, 'Open door')] : [])] : []))]))), dedit, chk];
