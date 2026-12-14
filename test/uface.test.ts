@@ -183,6 +183,11 @@ test("the terminal's clock and time zone can be set, a wrong zone is flagged, an
   assert.deepEqual(await svc.setDeviceClock(T, 'gate', 'Africa/Johannesburg', 'adm'), { ok: true, timeZone: 'Africa/Johannesburg', offsetMinutes: 120 });
   assert.equal(fake.timeZone, 'Africa/Johannesburg'); assert.ok(Math.abs(fake.timeSet - Date.now()) < 5000);
   assert.equal(store.listDevices(T)[0].timeZone, 'Africa/Johannesburg');
+  // Nobody has used the terminal since: its old records, with photo paths in the old zone, must not bring the old zone back
+  await svc.pollLogs(T, Date.now()); (svc as any).statusCache.clear();
+  st = (await svc.deviceStatuses(T))[0] as any;
+  assert.deepEqual([st.clockOffsetMinutes, st.clockWrong], [120, false], 'old records do not overrule the zone that was just set');
+  { const again = new UfaceDriver(); await again.connect(store.listDevices(T)[0]); await again.pullLogs(new Date(now - 3_600_000).toISOString()); assert.equal(again.clockOffsetMinutes, 120, 'nor after a restart'); }
   fake.record(2, { time: Date.now() - 1000, card: '77' });             // records made after the change, in the new zone
   fake.record(3, { time: Date.now() - 500 });
   assert.equal(await svc.pollLogs(T, Date.now()), 2, 'nothing is missed across the zone change');

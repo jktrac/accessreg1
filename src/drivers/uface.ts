@@ -19,6 +19,8 @@ export class UfaceDriver implements DeviceDriver {
   private clockOffset: number | undefined;
   private clockFixed = false;
   private clockConfirmed = false;
+  /** Records older than this were made before the clock was last set, so their photo paths show the OLD zone. */ private clockSince = 0;
+  /** The time of the record the zone was last learnt from: an older record never overrules a newer one. */ private learntFrom = 0;
   private timeoutMs = 8000;
   private recordsPath = 'newFindRecords';
   private connected = false;
@@ -45,6 +47,9 @@ export class UfaceDriver implements DeviceDriver {
     this.base = `http://${device.host}:${device.port ?? 8090}`;
     this.pass = o.password;
     if (typeof o.tzOffsetMinutes === 'number') { this.clockOffset = o.tzOffsetMinutes; this.clockFixed = true; }
+    else if (device.timeZone && device.clockSetAt && Number.isFinite(Date.parse(device.clockSetAt))) {      // we set this terminal's zone earlier: take that as its zone until a record made since then says otherwise
+      try { this.clockOffset = zoneOffsetMinutes(device.timeZone); this.clockSince = Date.parse(device.clockSetAt); } catch { /* an unknown zone name: learn it from the records */ }
+    }
     if (typeof o.timeoutMs === 'number') this.timeoutMs = o.timeoutMs;
     if (o.records === 'findRecords') this.recordsPath = 'findRecords';
     await this.call('POST', 'getDeviceKey', {}); // proves the address and the password
@@ -160,7 +165,7 @@ export class UfaceDriver implements DeviceDriver {
     await this.call('POST', 'setTime', { timestamp: String(Date.now()) });
     // The terminal accepted both calls, so report the new zone at once. Until a record made on the terminal confirms it,
     // the log is still queried with a window wide enough for any zone, so nothing can be missed if the terminal did not apply it.
-    if (!this.clockFixed) { this.clockOffset = zoneOffsetMinutes(timeZone); this.clockConfirmed = false; }
+    if (!this.clockFixed) { this.clockOffset = zoneOffsetMinutes(timeZone); this.clockConfirmed = false; this.clockSince = Date.now() - 5000; this.learntFrom = 0; }
   }
 
   /**
@@ -261,10 +266,11 @@ export class UfaceDriver implements DeviceDriver {
   /** Photo paths look like ".../2026-12-10/23/230622_161_NAME.jpg" in the terminal's wall-clock time; compare with the record's true time. */
   private learnClock(path: unknown, trueMs: number) {
     if (this.clockFixed || typeof path !== 'string') return;
+    if (trueMs < this.clockSince || trueMs < this.learntFrom) return;    // made before the clock was set, or older than what we already learnt from
     const m = path.match(/(\d{4}-\d{2}-\d{2})\/\d{2}\/(\d{2})(\d{2})(\d{2})_/);
     if (!m) return;
     const off = Math.round((Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) - trueMs) / 900_000) * 15; // zones are multiples of 15 minutes
-    if (Math.abs(off) <= 14 * 60) { this.clockOffset = off; this.clockConfirmed = true; }
+    if (Math.abs(off) <= 14 * 60) { this.clockOffset = off; this.clockConfirmed = true; this.learntFrom = trueMs; }
   }
   /** The terminal's wall clock relative to UTC, in minutes, once known. */
   get clockOffsetMinutes() { return this.clockOffset; }

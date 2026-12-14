@@ -644,7 +644,7 @@ export class AccessService {
     try { drv = await this.host.driverFor(d); } catch (e: any) { throw new HttpError(502, `could not reach ${d.name}: ${e?.message ?? e}`); }
     if (!drv.setClock) throw new HttpError(409, `${d.name} does not let this system set its clock`);
     try { await drv.setClock(timeZone); } catch (e: any) { throw new HttpError(502, `${d.name} refused: ${String(e?.message ?? e).replace(/^uFace [^:]+: /, '')}`); }
-    this.store.saveDevice({ ...d, timeZone });
+    this.store.saveDevice({ ...d, timeZone, clockSetAt: new Date().toISOString() });
     this.statusCache.delete(`${tenantId}/${deviceId}`);
     this.store.audit(tenantId, actor, 'device.clock_set', { deviceId, timeZone });
     return { ok: true, timeZone, offsetMinutes: zoneOffsetMinutes(timeZone) };

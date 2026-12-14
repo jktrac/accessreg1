@@ -152,6 +152,8 @@ export interface Device {
   direction?: 'in' | 'out' | 'both';
   /** IANA time zone the terminal's own clock should be on, e.g. Africa/Johannesburg. Set when an admin sets the clock; the clock is then kept in step automatically. */
   timeZone?: string;
+  /** When this system last set the terminal's clock and zone. Records made before then say nothing about its zone now. */
+  clockSetAt?: string;
   /** True for a reader that must not count as a clock for time & attendance (an internal door, for example). */
   excludeFromTna?: boolean;
   /** This reader takes no part in anti-passback: swipes here are not judged and do not change anyone's position. */
