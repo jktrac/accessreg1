@@ -69,6 +69,8 @@ const host = new CompositeHost(store, hub, localHost); // devices at a site with
 const svc = new AccessService(store, host);
 // VIRDI terminals call in. Their listener port, and what to do the first time a terminal's hardware address is seen: put it on file.
 if (process.env.ACCESSCTL_VIRDI_PORT) virdiHub.port = Number(process.env.ACCESSCTL_VIRDI_PORT);
+virdiHub.load = device => { try { return JSON.parse(store.getSetting(device.tenantId, 'virdi.sent.' + device.id) ?? '{}'); } catch { return {}; } };
+virdiHub.save = (device, sent) => store.setSetting(device.tenantId, 'virdi.sent.' + device.id, JSON.stringify(sent));
 virdiHub.onLearn = (device, mac) => { const d = store.listDevices(device.tenantId).find(x => x.id === device.id); if (!d) return; store.saveDevice({ ...d, options: { ...(d.options ?? {}), mac } }); store.audit(device.tenantId, 'system', 'device.mac_learnt', { id: d.id, mac }); };
 setTimeout(() => { for (const t of store.tenants()) if (store.listDevices(t).some(d => d.vendor === 'virdi')) svc.deviceStatuses(t).catch(() => { /* shown on the Devices screen */ }); }, 1000).unref();   // so that terminals already on file are expected from the start
 const auth = new AuthService(store, { requireTotpForAdmins: process.env.ACCESSCTL_REQUIRE_2FA === '1' });

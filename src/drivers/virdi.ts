@@ -1,5 +1,5 @@
 import net from 'node:net';
-import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser } from '../types.ts';
+import type { AccessEvent, Capabilities, CredentialType, Device, DeviceInfo, DeviceUser, DeviceUserSummary } from '../types.ts';
 import type { DeviceDriver } from './driver.ts';
 import { zoneOffsetMinutes } from '../time.ts';
 
@@ -10,7 +10,10 @@ import { zoneOffsetMinutes } from '../time.ts';
  * two parts: a hub that listens for terminals, and a driver per terminal that works through the terminal's open connection.
  * On the terminal, "server IP" is set to this computer. A terminal has one server: while it points here it is not in UNIS.
  *
- * STAGE 1: sign-on, clock, model and firmware, live events, door open. People are NOT sent to the terminal yet.
+ * STAGE 1: sign-on, clock, model and firmware, live events, door open.
+ * STAGE 2: people and their cards are sent to the terminal, by user number, and removed from it. Faces, fingerprints and PINs
+ * are not sent yet. A user who was already on the terminal (enrolled there, or by UNIS) is never overwritten or removed: the
+ * terminal may hold fingerprints and faces for them that this system has no copy of.
  *
  * The message layout was read from two captures of one UBio-X Face Pro (firmware 61.01-070.00) talking to UNIS, Dec 2026.
  * Nothing here has run against a real terminal yet. Messages are plain: no encryption and no password. Anything that
@@ -24,7 +27,7 @@ import { zoneOffsetMinutes } from '../time.ts';
  *
  * Device options: { terminalId: number, mac?: string }. A MAC left empty is taken from the first sign-on and then insisted on.
  */
-const HDR = 32, PORT = 9870, QUIET_MS = 45_000, POLL_MS = 40_000, MAX_BODY = 8_000_000, MAX_WAITING = 50;
+const HDR = 32, REC = 72, PORT = 9870, QUIET_MS = 45_000, POLL_MS = 40_000, MAX_BODY = 8_000_000, MAX_WAITING = 50;
 const CMD = { signOn: 0x01, time: 0x09, alive: 0x0a, door: 0x0c, event: 0x13, poll: 0x16, askCard: 0x1b, version: 0x21, users: 0x27 } as const;
 /** How a person identified themselves, as the terminal numbers it (UCSAPI_AUTH_TYPE in the vendor's SDK). */
 const METHOD: Record<number, CredentialType> = { 0: 'fingerprint', 1: 'fingerprint', 2: 'fingerprint', 3: 'card', 4: 'pin', 5: 'face', 6: 'face' };
@@ -40,6 +43,18 @@ export function frame(cmd: number, o: { flag?: number; term: number; user?: numb
 /** The date and time as the terminal writes it: year (2 bytes), month, day, hour, minute, second. `ms` is already the terminal's wall clock. */
 const stamp = (ms: number) => { const d = new Date(ms); return [d.getUTCFullYear() & 0xff, d.getUTCFullYear() >> 8, d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()]; };
 
+/**
+ * A user with one card, as UNIS sends it: number, how they identify (0x48: by card, found by 1:N), two dates, a masked password,
+ * the name, the number again as text, and four flag bytes; then the card as a block (type 2, 24 bytes of text).
+ */
+export function userRecord(no: number, name: string, card: string, wallMs: number): Buffer {
+  const b = Buffer.alloc(REC + 27), d = stamp(wallMs).slice(0, 4);
+  b.writeUInt32LE(no, 0); b[4] = 0x48; Buffer.from([...d, ...d]).copy(b, 8); b.fill(0x2a, 16, 20);
+  b.write(name.normalize('NFD').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 15).trim(), 20, 'latin1'); b.write(String(no), 36, 'latin1');
+  b[64] = 6; b[66] = 1; b[72] = 2; b.writeUInt16LE(24, 73); b.write(card, 75, 'latin1');
+  return b;
+}
+
 interface Session { sock: net.Socket; buf: Buffer; term?: number; mac?: string; ip: string; model?: string; since: number; seen: number; owner?: VirdiDriver; waiting: { cmd: number; done: (h: Buffer, body: Buffer) => void; fail: (e: Error) => void; timer: NodeJS.Timeout }[] }
 
 /** Listens for VIRDI terminals and hands each connection to the driver of the terminal it belongs to. One per process. */
@@ -53,6 +68,9 @@ export class VirdiHub {
   /** The clock. Tests set it. */ now: () => number = () => Date.now();
   /** Called when a terminal's hardware address is seen for the first time, so that it can be put on file. */
   onLearn?: (device: Device, mac: string) => void;
+  /** Which people this system put on a terminal, and under which number: kept so they can be removed later, and so nobody else's user is touched. Start-up points these at the database. */
+  load: (device: Device) => Record<string, number> = () => ({});
+  save: (device: Device, sent: Record<string, number>) => void = () => {};
 
   /** Start listening, once. Asked for by the first VIRDI terminal on file. */
   start(port = this.port): Promise<void> {
@@ -163,7 +181,7 @@ export class VirdiDriver implements DeviceDriver {
   constructor(hub: VirdiHub = virdiHub) { this.hub = hub; }
 
   capabilities(): Capabilities {
-    return { credentials: [], maxCardsPerUser: 1, accessGroups: false, schedules: false, antiPassback: false, remoteDoorOpen: true, realtimeEvents: true, logPull: false, userValidity: false };
+    return { credentials: ['card'], maxCardsPerUser: 1, accessGroups: false, schedules: false, antiPassback: false, remoteDoorOpen: true, realtimeEvents: true, logPull: false, userValidity: false };
   }
   /** Minutes the terminal's wall clock is ahead of UTC: the zone set for it, else this server's own. */
   offsetMinutes(): number { try { if (this.zone) return zoneOffsetMinutes(this.zone, new Date(this.hub.now())); } catch { /* fall through */ } return -new Date(this.hub.now()).getTimezoneOffset(); }
@@ -176,19 +194,58 @@ export class VirdiDriver implements DeviceDriver {
     this.hub.claim(this);
     if (!this.isConnected()) throw new Error(this.note ?? `The terminal has not connected. On the terminal, set the server IP to this computer's address, the port to ${this.hub.port} and the terminal ID to ${id}.`);
   }
-  async disconnect() { this.hub.release(this); }
+  async disconnect() { this.flush(); this.hub.release(this); }
   isConnected() { return !!this.session && !this.session.sock.destroyed; }
   private live(): Session { if (!this.isConnected()) throw new Error('VIRDI: the terminal is offline'); return this.session!; }
 
   async info(): Promise<DeviceInfo> {
     const s = this.live(); let userCount: number | undefined;
     try { userCount = (await this.hub.ask(s, CMD.users, frame(CMD.users, { flag: 1, term: this.terminalId, fields: [3] }))).h.readUInt32LE(12); } catch { /* shown without a count */ }
-    return { firmware: s.model, serial: s.mac, userCount, issues: this.note ? [this.note] : undefined, notes: ['People are not sent to VIRDI terminals yet. This terminal reports events and opens its door; its users are still enrolled at the terminal.'] };
+    return { firmware: s.model, serial: s.mac, userCount, issues: this.note ? [this.note] : undefined, notes: ['People are sent to this terminal with their card. Faces, fingerprints and PINs are not sent yet, and users already enrolled at the terminal are left as they are.'] };
   }
-  // Stage 1 sends nobody to the terminal and removes nobody from it. info() says so on the Devices screen.
-  async upsertUser(_u: DeviceUser) { /* stage 2 */ }
-  async deleteUser(_id: string) { /* stage 2 */ }
-  async listUserIds() { return []; }
+  // ---- people. The terminal knows a person by a number of up to 8 digits: the person's user number.
+  private sent?: Map<string, number>; private saving?: NodeJS.Timeout;
+  private mine(): Map<string, number> { return this.sent ??= new Map(Object.entries(this.device ? this.hub.load(this.device) : {})); }
+  private keep() { if (this.saving || !this.device) return; this.saving = setTimeout(() => { this.saving = undefined; this.flush(); }, 1500); this.saving.unref(); }
+  /** Write down now which people this system has put on the terminal. */
+  flush() { clearTimeout(this.saving); this.saving = undefined; if (this.device && this.sent) this.hub.save(this.device, Object.fromEntries(this.sent)); }
+  private there?: { at: number; users: Map<number, string> };
+  /** Everyone the terminal holds: number and name. Asked at most every 20 seconds; our own changes are applied to the copy. */
+  private async onTerminal(): Promise<Map<number, string>> {
+    if (this.there && this.hub.now() - this.there.at < 20_000) return this.there.users;
+    const s = this.live(), n = (await this.hub.ask(s, CMD.users, frame(CMD.users, { flag: 1, term: this.terminalId, fields: [3] }))).h.readUInt32LE(12), users = new Map<number, string>();
+    if (n) {
+      const { body } = await this.hub.ask(s, CMD.users, frame(CMD.users, { flag: 1, term: this.terminalId, n, fields: [4] }), 15_000);
+      if (body.length !== n * REC) throw new Error(`VIRDI: the terminal holds ${n} users and its list came back in a form this version cannot read (${body.length} bytes)`);
+      for (let p = 0; p < body.length; p += REC) users.set(body.readUInt32LE(p), body.subarray(p + 20, p + 36).toString('latin1').replace(/\0.*$/s, '').trim());
+    }
+    this.there = { at: this.hub.now(), users }; return users;
+  }
+  private async say(user: number, op: number, body?: Buffer) {
+    const { h } = await this.hub.ask(this.live(), CMD.users, frame(CMD.users, { flag: 1, term: this.terminalId, user, fields: [op, op === 1 ? 1 : 0] }, body), 8000), code = h.toString('latin1', 24, 28);
+    if (code !== '0000') throw new Error(`VIRDI: the terminal refused to ${op === 1 ? 'take' : 'remove'} user ${user} (code ${code})`);
+  }
+  private async remove(personId: string, no: number) { await this.say(no, 2); this.mine().delete(personId); this.there?.users.delete(no); this.keep(); }
+
+  async upsertUser(u: DeviceUser): Promise<void | { warnings: string[] }> {
+    const no = Number(u.userNo), was = this.mine().get(u.userId);
+    if (!u.userNo || !Number.isInteger(no) || no < 1 || no > 99_999_999) throw new Error('VIRDI: this person needs a user number of 1 to 8 digits; that is the number the terminal knows them by');
+    if (was !== undefined && was !== no) await this.remove(u.userId, was);                          // their user number was changed
+    const card = (u.cards[0] ?? '').replace(/[\s:-]/g, '').toUpperCase();
+    if (card && !/^[0-9A-Z]{1,24}$/.test(card)) throw new Error('VIRDI: the card number must be letters and digits, 24 at most');
+    if (u.blocked || !card) {                                                                        // nothing to let them in by: they are not on the terminal
+      if (this.mine().has(u.userId)) await this.remove(u.userId, no);
+      return u.blocked ? undefined : { warnings: ['Not on this terminal: the person has no card, and faces, fingerprints and PINs are not sent to VIRDI terminals yet.'] };
+    }
+    if (!this.mine().has(u.userId) && (await this.onTerminal()).has(no)) return { warnings: [`User ${no} was already on this terminal, enrolled there or by another system, and is left as it is. Their card on file here was not sent.`] };
+    await this.say(no, 1, userRecord(no, u.name, card, this.hub.now() + this.offsetMinutes() * 60_000));
+    this.mine().set(u.userId, no); this.there?.users.set(no, u.name); this.keep();
+  }
+  /** Remove a person this system put on the terminal. Anyone else's user is not touched. */
+  async deleteUser(personId: string) { const no = this.mine().get(personId); if (no !== undefined) await this.remove(personId, no); }
+  private back() { return new Map([...this.mine()].map(([id, no]) => [no, id])); }
+  async listUserIds() { const back = this.back(); return [...(await this.onTerminal()).keys()].map(no => back.get(no) ?? String(no)); }
+  async listUsers(): Promise<DeviceUserSummary[]> { const back = this.back(); return [...(await this.onTerminal())].map(([no, name]) => ({ userId: back.get(no) ?? String(no), name: name || undefined, cards: [] })); }
   /** The terminal asks for the time when it signs on and is answered in this zone. Nothing can be pushed to it, so its connection is closed: it signs on again and asks. */
   async setClock(timeZone: string) { zoneOffsetMinutes(timeZone); this.zone = timeZone; this.session?.sock.destroy(); }
 

@@ -948,23 +948,31 @@ messages already sent. A person on the block list, or one with a user account ti
 until that is dealt with. Deciding whether a request must be granted, and what other laws require you to keep, is the
 Information Officer's job; this is a tool for carrying the decision out.
 
-## VIRDI terminals (stage 1)
+## VIRDI terminals (stages 1 and 2)
 
-Access Register talks to VIRDI / UNION terminals in their own protocol, with no Windows program in between. So far this is **stage 1**, read from two network captures of one UBio-X Face Pro (firmware 61.01-070.00) and **not yet run against a real terminal**:
+Access Register talks to VIRDI / UNION terminals in their own protocol, with no Windows program in between. This was read from two network captures of one UBio-X Face Pro (firmware 61.01-070.00) and is **not yet run against a real terminal**; every message it sends is byte for byte what UNIS sent in those captures.
 
-| Works in stage 1 | Not yet |
+| Works | Not yet |
 |---|---|
-| The terminal signs on and shows as online, with model, firmware and hardware (MAC) address | Sending people, cards, fingerprints and faces to the terminal |
+| The terminal signs on and shows as online, with model, firmware and hardware (MAC) address | Faces, fingerprints and PINs from Access Register |
 | Its clock is set, in the zone chosen for it, each time it signs on | Schedules and access groups on the terminal |
 | Live events: who, when, by card, fingerprint, face or PIN, granted or refused | The snapshot photo the terminal takes at each event (received, not kept) |
 | An unknown card is recorded with its number, so it can be given to a person | QR codes, messages on the terminal's screen |
 | Door open from the Devices screen | Events the terminal stored while it was offline (untested) |
+| People with a card are put on the terminal, updated, and removed when suspended, expired or deleted | More than one card per person; terminals holding more than about 900 users (the user list then comes in a form not yet read) |
+
+How people are handled:
+
+- The terminal knows a person by a number of up to 8 digits. That number is the person's **user number**. Events are matched the same way.
+- A person is on the terminal only while they are active and have a card. Their name is sent in plain letters, 15 at most.
+- **A user who was already on the terminal is never overwritten or removed**, whether enrolled at the terminal or by UNIS: the terminal may hold their fingerprints and face, which Access Register has no copy of. The Sync screen says so for that person. Their events still arrive, under the person with that user number.
+- Access Register keeps a list of the people it put on each terminal, and only ever removes those.
 
 A VIRDI terminal is not called: **it calls its server**. Access Register listens on port 9870 (`ACCESSCTL_VIRDI_PORT` to change it) from the moment a VIRDI terminal is on file.
 
 1. Under **Devices**, add a terminal of type **VIRDI (UBio-X)** with its **terminal ID** (the number set on the terminal). The IP address is for your reference. The MAC address is optional: left empty, it is taken from the terminal's first sign-on.
 2. On the terminal, set the **server IP** to this computer's address and the port to 9870. A terminal has one server: while it points here it is no longer in UNIS, and UNIS must not be running on the same computer (it uses the same port).
-3. The terminal shows as online within a few seconds. Events from people the terminal already holds arrive at once; a person is matched by their **user number** (the terminal's user ID 1001 is the person with user number 1001).
+3. The terminal shows as online within a few seconds. Events from people the terminal already holds arrive at once, and people with a card and an access group that covers the terminal's area are sent to it.
 
 Security: the protocol has no password and no encryption, as with UNIS. Access Register accepts only terminals on file, by terminal ID and MAC address: a device that uses a terminal's ID with another MAC is refused and a tamper event is recorded. A MAC can be faked by someone on the same network, and anyone on that network can read the traffic, so keep terminals on a network of their own. If a terminal is replaced, tick "Forget the address on file" under Edit.
 

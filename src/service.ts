@@ -772,6 +772,10 @@ export class AccessService {
     let drv;
     try { drv = await this.host.driverFor(d); } catch (e: any) { throw new HttpError(502, `could not reach ${d.name}: ${e?.message ?? e}`); }
     try {
+      if (d.vendor === 'virdi' && drv.listUsers) {                      // a VIRDI terminal knows people by number: a user it holds is the person with that user number, whoever enrolled them
+        const byNo = new Map(this.store.listPeople(d.tenantId).filter(p => p.userNo && p.status !== 'deleted').map(p => [Number(p.userNo), p.id]));
+        return (await drv.listUsers()).map(u => ({ ...u, userId: /^\d+$/.test(u.userId) ? byNo.get(Number(u.userId)) ?? u.userId : u.userId }));
+      }
       if (drv.listUsers) { try { return await drv.listUsers(); } catch (e: any) { if (!/not allowed|does not implement/.test(String(e?.message))) throw e; } }
       return (await drv.listUserIds()).map(userId => ({ userId, cards: [] }));
     } catch (e: any) { throw new HttpError(502, `could not read the user list of ${d.name}: ${e?.message ?? e}`); }

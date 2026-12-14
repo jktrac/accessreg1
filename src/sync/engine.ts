@@ -31,7 +31,7 @@ export function buildDeviceUser(
   return {
     warnings,
     user: {
-      userId: person.id, name: `${person.firstName} ${person.lastName}`.trim(), cards, pin, templates,
+      userId: person.id, userNo: person.userNo, name: `${person.firstName} ${person.lastName}`.trim(), cards, pin, templates,
       qr: caps.credentials.includes('qr') ? qr : [],
       validFrom: caps.userValidity ? person.activeFrom : undefined,
       validTo: caps.userValidity ? person.expiresAt : undefined,

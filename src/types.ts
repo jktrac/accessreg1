@@ -166,6 +166,8 @@ export interface Device {
 /** What the core pushes to a device (already resolved from person + credentials + groups). */
 export interface DeviceUser {
   userId: string;
+  /** The person's user number, for terminals that know people by number. */
+  userNo?: string;
   name: string;
   cards: string[];
   qr?: string[];
