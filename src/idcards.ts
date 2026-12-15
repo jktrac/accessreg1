@@ -29,9 +29,13 @@ export const FONTS: Record<string, string> = {
 };
 /** Sizes an administrator can set, each with the range that still fits a card. Type sizes are in points. */
 export const SIZES: Record<string, { label: string; min: number; max: number; step: number; unit: string }> = {
-  photoScale: { label: 'Photo size', min: 60, max: 140, step: 5, unit: '%' }, logoScale: { label: 'Logo size', min: 50, max: 200, step: 5, unit: '%' }, qrScale: { label: 'QR code size', min: 60, max: 160, step: 5, unit: '%' }, headingSize: { label: 'Heading', min: 6, max: 16, step: 0.5, unit: 'pt' },
+  photoScale: { label: 'Photo size', min: 60, max: 140, step: 5, unit: '%' }, logoScale: { label: 'Logo size', min: 50, max: 300, step: 5, unit: '%' }, qrScale: { label: 'QR code size', min: 60, max: 160, step: 5, unit: '%' }, headingSize: { label: 'Heading', min: 6, max: 16, step: 0.5, unit: 'pt' },
   nameSize: { label: 'Name', min: 8, max: 20, step: 0.5, unit: 'pt' }, textSize: { label: 'Other details', min: 5, max: 12, step: 0.5, unit: 'pt' },
+  kindSize: { label: 'Employee / contractor / visitor label', min: 5, max: 14, step: 0.5, unit: 'pt' },
 };
+/** The types of people a card can be made for. Each can have its own design and colour, so a visitor's card is told from an employee's at a glance. */
+export const KINDS: Record<string, string> = { employee: 'Employees', contractor: 'Contractors', visitor: 'Visitors' };
+export type KindLook = { /** A design from TEMPLATES. Empty: the main design. */ template: string; /** #rrggbb. Empty: the main colour. */ accent: string };
 export const FIELDS: Record<string, string> = {
   photo: 'Photo', name: 'Name', userNo: 'User number', kind: 'Employee, contractor or visitor', occupation: 'Occupation', department: 'Department', branch: 'Branch',
   company: 'Company', validTo: 'Valid until (access end date)', qr: 'QR code of the user number', logo: 'Your logo',
@@ -39,12 +43,14 @@ export const FIELDS: Record<string, string> = {
 export interface CardSettings {
   template: string; /** A colour as #rrggbb. */ accent: string; fields: string[]; /** The words at the head of the card. Empty: your company name. */ heading: string;
   /** Even out dark or washed-out photos when the card is drawn. The stored photo is not changed. */ improve: boolean;
-  /** The typeface (a name from FONTS), the photo's size as a percentage of the design's own, and type sizes in points. */ font: string; photoScale: number; logoScale: number; qrScale: number; headingSize: number; nameSize: number; textSize: number;
+  /** The typeface (a name from FONTS), the photo's size as a percentage of the design's own, and type sizes in points. */ font: string; photoScale: number; logoScale: number; qrScale: number; headingSize: number; nameSize: number; textSize: number; kindSize: number;
+  /** Print each type of person in its own design and colour (`kinds`). Off: every card uses the main design. */ byKind: boolean; kinds: Record<string, KindLook>;
   retouch: { enabled: boolean; url: string; model: string; hasKey: boolean };
 }
 export interface CardPhotoState { consentAt?: string; consentBy?: string; pendingAt?: string; approvedAt?: string; approvedBy?: string }
 const DEFAULTS: Omit<CardSettings, 'retouch'> & { retouch: { enabled: boolean; url: string; model: string } } = {
-  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true, font: 'Arial', photoScale: 100, logoScale: 100, qrScale: 100, headingSize: 10, nameSize: 12, textSize: 7.5,
+  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true, font: 'Arial', photoScale: 100, logoScale: 100, qrScale: 100, headingSize: 10, nameSize: 12, textSize: 7.5, kindSize: 6.5,
+  byKind: false, kinds: { employee: { template: '', accent: '' }, contractor: { template: '', accent: '#c2570c' }, visitor: { template: '', accent: '#1f7a4d' } },
   retouch: { enabled: false, url: 'https://api.openai.com/v1/images/edits', model: 'gpt-image-1' },
 };
 /** What the image service is asked to do. Fixed here on purpose: a card has to stay a true likeness of its holder. */
@@ -62,7 +68,8 @@ export class IdCardService {
 
   settings(tenant: string): CardSettings {
     let s: any = {}; try { s = JSON.parse(this.svc.store.getSetting(tenant, 'idcards.settings') ?? '{}'); } catch { /* defaults */ }
-    return { ...DEFAULTS, ...s, retouch: { ...DEFAULTS.retouch, ...(s.retouch ?? {}), hasKey: !!this.svc.store.getSecretSetting(tenant, 'idcards.key') } };
+    const kinds: Record<string, KindLook> = {}; for (const k of Object.keys(KINDS)) kinds[k] = { ...DEFAULTS.kinds[k], ...(s.kinds?.[k] ?? {}) };
+    return { ...DEFAULTS, ...s, kinds, retouch: { ...DEFAULTS.retouch, ...(s.retouch ?? {}), hasKey: !!this.svc.store.getSecretSetting(tenant, 'idcards.key') } };
   }
   /** `retouch.key`: a new key; an empty string keeps the one on file; null removes it. */
   setSettings(tenant: string, input: any, actor = 'system'): CardSettings {
@@ -75,14 +82,18 @@ export class IdCardService {
     const font = String(input?.font ?? cur.font); if (!FONTS[font]) throw new HttpError(400, 'that typeface cannot be used on a card');
     const sizes: Record<string, number> = {};
     for (const [k, lim] of Object.entries(SIZES)) { const v = input?.[k] === undefined ? (cur as any)[k] : Number(input[k]); if (!Number.isFinite(v) || v < lim.min || v > lim.max) throw new HttpError(400, `${lim.label}: ${lim.min} to ${lim.max} ${lim.unit}`); sizes[k] = Math.round(v * 2) / 2; }
+    const kinds: Record<string, KindLook> = {};
+    for (const [k, label] of Object.entries(KINDS)) { const v = input?.kinds?.[k] ?? {}, t = String(v.template ?? cur.kinds[k].template), a = String(v.accent ?? cur.kinds[k].accent).toLowerCase();
+      if (t && !TEMPLATES[t]) throw new HttpError(400, `${label}: that card design does not exist`); if (a && !/^#[0-9a-f]{6}$/.test(a)) throw new HttpError(400, `${label}: the colour must look like #1c63d5`); kinds[k] = { template: t, accent: a }; }
+    const byKind = input?.byKind === undefined ? cur.byKind : input.byKind === true;
     const heading = String(input?.heading ?? cur.heading).trim().slice(0, 40), r = input?.retouch ?? {};
     const url = String(r.url ?? cur.retouch.url).trim(), model = String(r.model ?? cur.retouch.model).trim().slice(0, 80), enabled = r.enabled === undefined ? cur.retouch.enabled : r.enabled === true;
     if ((enabled || r.url !== undefined) && !/^https:\/\/[^\s/]+\//i.test(url)) throw new HttpError(400, 'the image service address must start with https://');
     if (r.key === null) this.svc.store.deleteSetting(tenant, 'idcards.key');
     else if (typeof r.key === 'string' && r.key.trim()) this.svc.store.setSecretSetting(tenant, 'idcards.key', r.key.trim());
     if (enabled && !this.svc.store.getSecretSetting(tenant, 'idcards.key')) throw new HttpError(400, 'photo retouch needs the key of your image service');
-    this.svc.store.setSetting(tenant, 'idcards.settings', JSON.stringify({ template, accent, fields, heading, font, ...sizes, improve: input?.improve === undefined ? cur.improve : input.improve === true, retouch: { enabled, url, model } }));
-    this.svc.store.audit(tenant, actor, 'idcards.settings', { template, fields, retouch: enabled });
+    this.svc.store.setSetting(tenant, 'idcards.settings', JSON.stringify({ template, accent, fields, heading, font, ...sizes, byKind, kinds, improve: input?.improve === undefined ? cur.improve : input.improve === true, retouch: { enabled, url, model } }));
+    this.svc.store.audit(tenant, actor, 'idcards.settings', { template, fields, byKind, retouch: enabled });
     return this.settings(tenant);
   }
 
@@ -94,7 +105,7 @@ export class IdCardService {
     for (const id of ids.map(String)) {
       const p = this.svc.store.getPerson(tenant, id); if (!p || p.status === 'deleted' || (keep && !keep(id))) continue;
       const state = p.cardPhoto as CardPhotoState | undefined, approved = state?.approvedAt ? this.svc.store.getSecretSetting(tenant, 'cardphoto.' + id) : undefined, photo = approved ?? this.svc.getPhoto(tenant, id);
-      out.push({ id, name: `${p.firstName} ${p.lastName}`.trim(), userNo: p.userNo ?? '', kind: p.kind === 'contractor' ? 'Contractor' : p.kind === 'visitor' ? 'Visitor' : 'Employee', occupation: p.occupation ?? '', department: p.department ?? '',
+      out.push({ id, name: `${p.firstName} ${p.lastName}`.trim(), userNo: p.userNo ?? '', type: p.kind === 'contractor' || p.kind === 'visitor' ? p.kind : 'employee', kind: p.kind === 'contractor' ? 'Contractor' : p.kind === 'visitor' ? 'Visitor' : 'Employee', occupation: p.occupation ?? '', department: p.department ?? '',
         branch: p.branch ?? '', company: p.company ?? '', validTo: p.expiresAt ? p.expiresAt.slice(0, 10) : '', photo: photo ?? null, photoType: photo ? kindOf(Buffer.from(photo.slice(0, 24), 'base64')) ?? 'image/jpeg' : null, retouched: !!approved,
         qr: p.userNo ? qrSvg(String(p.userNo)) : null });                    // drawn only when the design shows it
     }

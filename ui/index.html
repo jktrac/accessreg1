@@ -125,7 +125,7 @@
   .idc * { box-sizing:border-box; margin:0; min-width:0; } .idc.land { width:85.6mm; height:53.98mm; } .idc.port { width:53.98mm; height:85.6mm; }
   .idc .ph { object-fit:cover; background:#e3e7ee; color:#7a8699; display:flex; align-items:center; justify-content:center; font-weight:700; flex:none; }
   .idc .nm { font-weight:700; line-height:1.1; margin-bottom:1mm; overflow-wrap:anywhere; } .idc .ln { line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .idc .ln b { font-weight:700; }
-  .idc .hd { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex-shrink:0; } .idc .nm, .idc .ln, .idc .kd { flex-shrink:0; } .idc .qr { flex:none; background:#fff; } .idc .qr svg { width:100%; height:100%; display:block; } .idc .lg { object-fit:contain; flex:none; }
+  .idc .hd { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex-shrink:0; } .idc .nm, .idc .ln, .idc .kd { flex-shrink:0; } .idc .qr { flex:none; background:#fff; } .idc .qr svg { width:100%; height:100%; display:block; } .idc .lg { object-fit:contain; flex:none; max-width:100%; box-sizing:border-box; }
   .idc .col { display:flex; flex-direction:column; } .idc .row { display:flex; flex-direction:row; } .idc .grow { flex:1; } .idc .kd { font-weight:700; letter-spacing:.06em; white-space:nowrap; }
   .idc-wrap { display:inline-block; border:1px solid var(--line); border-radius:3.2mm; overflow:hidden; box-shadow:0 1px 4px rgba(0,0,0,.15); line-height:0; } .idc-wrap .idc { border-radius:3.2mm; }
   .idc-pick { border:2px solid var(--line); border-radius:10px; padding:8px; background:transparent; cursor:pointer; text-align:center; color:inherit; } .idc-pick.on { border-color:var(--accent, #1c63d5); } .idc-pick .mini { zoom:.42; pointer-events:none; }
@@ -1342,7 +1342,8 @@ const views = {
       const k = 255 / (hi - lo); for (let i = 0; i < a.length; i += 4) { a[i] = (a[i] - lo) * k; a[i + 1] = (a[i + 1] - lo) * k; a[i + 2] = (a[i + 2] - lo) * k; } g.putImageData(px, 0, 0); done(c.toDataURL('image/jpeg', 0.92)); } catch { done(src); } }; img.onerror = () => done(src); img.src = src; })), improved.get(src));
     /** One card, at its real size. `c` is what the server gave for the person. */
     const card = (c, st = S) => {
-      const T = st.template, F = new Set(st.fields), A = st.accent, port = d.templates[T].portrait, P = (st.photoScale || 100) / 100, LG = (st.logoScale || 100) / 100, QS = (st.qrScale || 100) / 100, DARK = '#1d2430';
+      const K = st.byKind && st.kinds ? st.kinds[c.type || String(c.kind || '').toLowerCase()] : null;   // this type's own design and colour, when each type has its own
+      const T = (K && K.template) || st.template, F = new Set(st.fields), A = (K && K.accent) || st.accent, port = d.templates[T].portrait, P = (st.photoScale || 100) / 100, LG = (st.logoScale || 100) / 100, QS = (st.qrScale || 100) / 100, DARK = '#1d2430';
       const css = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}:${typeof v === 'number' ? v + 'mm' : v}`).join(';'), box = (cls, o, ...kids) => h('div', { class: cls, style: css(o) }, ...kids);
       const el = h('div', { class: 'idc ' + (port ? 'port' : 'land'), style: `font-family:${d.fonts[st.font] || d.fonts.Arial}` });
       const headingText = st.heading || (brand && brand.name) || '', logoUrl = F.has('logo') && brand && brand.logo ? brand.logo.dataUrl : null, hasQr = F.has('qr') && !!c.qr, hasPhoto = F.has('photo'), kindText = F.has('kind') ? esc(c.kind).toUpperCase() : '';
@@ -1353,7 +1354,7 @@ const views = {
         const src = `data:${c.photoType || 'image/jpeg'};base64,${c.photo}`, img = h('img', { class: 'ph', alt: '', src, style: css(st2) }); if (st.improve) improve(src).then(v => { if (v !== src) img.src = v; }); return img; };
       const name = o => F.has('name') ? h('div', { class: 'nm', style: css({ 'font-size': st.nameSize + 'pt', ...o }) }, esc(c.name)) : '';
       const lines = () => ['occupation', 'userNo', 'department', 'branch', 'company', 'validTo'].filter(f => F.has(f) && c[f]).map(f => h('div', { class: 'ln' }, f === 'userNo' ? [h('b', {}, 'No. '), esc(c.userNo)] : f === 'validTo' ? [h('b', {}, 'Valid until '), esc(c.validTo)] : esc(c[f])));
-      const kind = o => kindText ? h('div', { class: 'kd', style: css({ 'font-size': Math.max(5, st.textSize - 1) + 'pt', ...o }) }, kindText) : '';
+      const kind = o => kindText ? h('div', { class: 'kd', style: css({ 'font-size': (st.kindSize || Math.max(5, st.textSize - 1)) + 'pt', ...o }) }, kindText) : '';
       const text = (o, ...before) => box('col grow', { 'font-size': st.textSize + 'pt', ...o }, ...before, ...lines());
       const qr = (size, o = {}) => { if (!hasQr) return ''; const q = box('qr', { width: size * QS, height: size * QS, ...o }); q.innerHTML = c.qr; return q; };
       if (T === 'classic') { el.style.flexDirection = 'column';
@@ -1389,17 +1390,18 @@ const views = {
           box('row', { background: A, color: '#fff', height: 7, 'align-items': 'center', 'justify-content': 'center', flex: 'none' }, kind({}))); }
       return el;
     };
-    const SAMPLE = { name: 'Thandi Nkosi', userNo: '1001', kind: 'Employee', occupation: 'Site supervisor', department: 'Operations', branch: 'Cape Town', company: (brand && brand.name) || 'Your company', validTo: '2027-12-31', photo: null, qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 7"><path d="M0 0h3v3h-3zM4 0h3v3h-3zM0 4h3v3h-3zM4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z"/></svg>' };
+    const SAMPLE = { name: 'Thandi Nkosi', userNo: '1001', type: 'employee', kind: 'Employee', occupation: 'Site supervisor', department: 'Operations', branch: 'Cape Town', company: (brand && brand.name) || 'Your company', validTo: '2027-12-31', photo: null, qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 7"><path d="M0 0h3v3h-3zM4 0h3v3h-3zM0 4h3v3h-3zM4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z"/></svg>' };
     const fit = h('p', { id: 'ic-fit', class: 'bad', role: 'status', style: 'margin:8px 0 0' }), root = h('div', { id: 'ic-view' }), prev = h('div', { id: 'ic-preview', style: 'display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start' }), count = h('b', { id: 'ic-count' }, '0'), msg = h('span', { id: 'ic-msg', class: 'mute' });
     let shown = [];                                                       // the cards last fetched for the preview
     const fetchCards = async ids => ids.length ? await api('POST', 'idcards/cards', { ids }) : [];
     const repaint = async () => { count.textContent = String(picked.size); const ids = [...picked].slice(0, 3);
       try { shown = await fetchCards(ids); } catch (e) { shown = []; msg.textContent = e.message; }
-      prev.replaceChildren(...(shown.length ? shown : [SAMPLE]).map(c => h('div', { class: 'idc-wrap' }, card(c))), shown.length ? '' : h('p', { class: 'mute', style: 'align-self:center;max-width:260px' }, 'A sample card. Tick people below to see their own cards here.'));
+      const samples = S.byKind ? [SAMPLE, { ...SAMPLE, name: 'Sipho Dlamini', userNo: '2001', type: 'contractor', kind: 'Contractor', occupation: 'Electrician', company: 'Bright Spark Electrical' }, { ...SAMPLE, name: 'Anna Visser', userNo: '3001', type: 'visitor', kind: 'Visitor', occupation: '', department: '', company: 'Visiting Operations', validTo: '' }] : [SAMPLE];
+      prev.replaceChildren(...(shown.length ? shown : samples).map(c => h('div', { class: 'idc-wrap' }, card(c))), shown.length ? '' : h('p', { class: 'mute', style: 'align-self:center;max-width:260px' }, S.byKind ? 'A sample card for each type. Tick people below to see their own cards here.' : 'A sample card. Tick people below to see their own cards here.'));
       requestAnimationFrame(() => { const cut = [...prev.querySelectorAll('.idc')].some(cd => { const r = cd.getBoundingClientRect(); return [...cd.querySelectorAll('.ph, .qr, .nm, .ln, .hd, .kd, .lg')].some(e => { const b = e.getBoundingClientRect(); return b.width && (b.right > r.right + 1.5 || b.bottom > r.bottom + 1.5 || b.left < r.left - 1.5 || b.top < r.top - 1.5); }); });
         fit.textContent = cut ? 'Not everything fits on the card at these sizes. Make the photo or the type smaller, or show fewer details.' : ''; }); };
     // ---- the design
-    const canSet = d.canSet, draft = () => ({ template: S.template, accent: S.accent, heading: S.heading, improve: S.improve, fields: S.fields, font: S.font, photoScale: S.photoScale, logoScale: S.logoScale, qrScale: S.qrScale, headingSize: S.headingSize, nameSize: S.nameSize, textSize: S.textSize });
+    const canSet = d.canSet, draft = () => ({ template: S.template, accent: S.accent, heading: S.heading, improve: S.improve, fields: S.fields, font: S.font, photoScale: S.photoScale, logoScale: S.logoScale, qrScale: S.qrScale, headingSize: S.headingSize, nameSize: S.nameSize, textSize: S.textSize, kindSize: S.kindSize, byKind: S.byKind, kinds: S.kinds });
     const picks = h('div', { id: 'ic-templates', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end' }), paintPicks = () => picks.replaceChildren(...Object.entries(d.templates).map(([k, t]) => h('button', { class: 'idc-pick' + (S.template === k ? ' on' : ''), 'data-t': k, title: t.about, ...(canSet ? {} : { disabled: '' }), onclick: () => { S = { ...S, template: k }; paintPicks(); repaint(); } },
       h('div', { class: 'mini' }, card(SAMPLE, { ...S, template: k })), h('div', { style: 'font-size:12.5px;margin-top:4px' }, t.name))));
     const colour = h('input', { type: 'color', id: 'ic-accent', value: S.accent, ...(canSet ? {} : { disabled: '' }), oninput: () => { S = { ...S, accent: colour.value }; paintPicks(); repaint(); } });
@@ -1410,13 +1412,23 @@ const views = {
     const sizeBox = k => { const lim = d.sizes[k], inp = h('input', { type: 'number', id: 'ic-' + k, min: String(lim.min), max: String(lim.max), step: String(lim.step), value: String(S[k]), style: 'width:76px', ...(canSet ? {} : { disabled: '' }) });
       inp.oninput = () => { const v = Number(inp.value); if (Number.isFinite(v) && v >= lim.min && v <= lim.max) { S = { ...S, [k]: v }; paintPicks(); repaint(); } }; return h('label', { style: 'display:flex;gap:6px;align-items:center;font-size:13.5px' }, lim.label, inp, lim.unit); };
     const imp = h('input', { type: 'checkbox', id: 'ic-improve', ...(canSet ? {} : { disabled: '' }) }); imp.checked = S.improve; imp.onchange = () => { S = { ...S, improve: imp.checked }; repaint(); };
+    // each type of person in its own design and colour
+    const byKind = h('input', { type: 'checkbox', id: 'ic-bykind', ...(canSet ? {} : { disabled: '' }) }); byKind.checked = !!S.byKind;
+    const kindRows = h('div', { id: 'ic-kinds', style: 'display:grid;grid-template-columns:max-content max-content max-content;gap:6px 14px;align-items:center;margin-top:8px;font-size:13.5px' });
+    const setKind = (k, part) => { S = { ...S, kinds: { ...S.kinds, [k]: { ...S.kinds[k], ...part } } }; repaint(); };
+    const paintKinds = () => { kindRows.style.display = S.byKind ? 'grid' : 'none'; kindRows.replaceChildren(...Object.entries(d.kinds).flatMap(([k, label]) => {
+      const sel = h('select', { id: 'ic-kt-' + k, ...(canSet ? {} : { disabled: '' }), onchange: () => setKind(k, { template: sel.value }) }, h('option', { value: '' }, 'Same as the main design'), ...Object.entries(d.templates).map(([t, v]) => h('option', { value: t }, v.name + (v.portrait ? ' (upright)' : '')))); sel.value = S.kinds[k].template;
+      const col = h('input', { type: 'color', id: 'ic-kc-' + k, value: S.kinds[k].accent || S.accent, ...(canSet ? {} : { disabled: '' }), oninput: () => setKind(k, { accent: col.value }) });
+      return [h('b', {}, label), h('label', { style: 'display:flex;gap:6px;align-items:center' }, 'Design', sel), h('label', { style: 'display:flex;gap:6px;align-items:center' }, 'Colour', col)]; })); };
+    byKind.onchange = () => { S = { ...S, byKind: byKind.checked }; paintKinds(); repaint(); }; paintKinds();
     const dmsg = h('span', { id: 'ic-dmsg' });
     const design = h('div', { class: 'card', id: 'ic-design' }, h('h3', {}, 'Card design'), picks,
       h('div', { class: 'row', style: 'margin-top:12px;align-items:center' }, h('label', { style: 'display:flex;gap:8px;align-items:center' }, 'Colour', colour), h('label', { style: 'display:flex;gap:8px;align-items:center' }, 'Heading', heading)),
-      h('div', { class: 'row', id: 'ic-type', style: 'margin-top:10px;align-items:center;gap:14px 18px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13.5px' }, 'Typeface', fontSel), sizeBox('headingSize'), sizeBox('nameSize'), sizeBox('textSize'), sizeBox('photoScale'), sizeBox('logoScale'), sizeBox('qrScale')),
+      h('div', { class: 'row', id: 'ic-type', style: 'margin-top:10px;align-items:center;gap:14px 18px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13.5px' }, 'Typeface', fontSel), sizeBox('headingSize'), sizeBox('nameSize'), sizeBox('textSize'), sizeBox('kindSize'), sizeBox('photoScale'), sizeBox('logoScale'), sizeBox('qrScale')),
       h('div', { style: 'margin-top:10px' }, h('b', { style: 'font-size:13.5px' }, 'Show on the card'), h('div', { id: 'ic-fields', style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;margin-top:6px' }, ...fieldBoxes)),
+      h('div', { style: 'margin-top:12px' }, h('label', { style: 'display:flex;gap:6px;align-items:center;font-size:13.5px' }, byKind, h('b', {}, 'Print employees, contractors and visitors in their own format'), h('span', { class: 'mute' }, '(a design and a colour for each type)')), kindRows),
       h('label', { style: 'display:flex;gap:6px;align-items:center;font-size:13.5px;margin-top:10px' }, imp, 'Even out dark or washed-out photos when the card is drawn (the stored photo is not changed)'),
-      canSet ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'ic-save', onclick: async () => { try { const r = await api('POST', 'idcards/settings', draft()); S = { ...r }; dmsg.className = 'ok'; dmsg.textContent = 'Saved.'; } catch (e) { dmsg.className = 'bad'; dmsg.textContent = 'Not saved: ' + e.message; } } }, 'Save design'), dmsg)
+      canSet ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'ic-save', onclick: async () => { try { const r = await api('POST', 'idcards/settings', draft()); S = { ...r }; paintKinds(); dmsg.className = 'ok'; dmsg.textContent = 'Saved.'; } catch (e) { dmsg.className = 'bad'; dmsg.textContent = 'Not saved: ' + e.message; } } }, 'Save design'), dmsg)
         : h('p', { class: 'mute', style: 'font-size:12.5px' }, 'An administrator sets the design. Changes you make here are for this printout only.'));
     // ---- photo retouch (opt-in)
     let retouchCard = '';
@@ -1454,8 +1466,9 @@ const views = {
     q.oninput = dep.onchange = kindSel.onchange = paintPeople;
     const print = async () => { const ids = [...picked]; if (!ids.length) { msg.textContent = 'Tick at least one person.'; return; } if (ids.length > 200) { msg.textContent = 'Print 200 cards at a time at most.'; return; }
       msg.textContent = 'Preparing…'; let cards; try { cards = await fetchCards(ids); } catch (e) { msg.textContent = e.message; return; }
-      const port = d.templates[S.template].portrait, box = $('printcards') || document.body.appendChild(h('div', { id: 'printcards' })), page = $('printpage') || document.head.appendChild(h('style', { id: 'printpage' }));
-      page.textContent = `@page { size: ${port ? '53.98mm 85.6mm' : '85.6mm 53.98mm'}; margin: 0; }`; box.replaceChildren(...cards.map(c => card(c)));
+      const box = $('printcards') || document.body.appendChild(h('div', { id: 'printcards' })), page = $('printpage') || document.head.appendChild(h('style', { id: 'printpage' }));
+      // each card is its own page, across or upright as its design asks: types can differ, so the page size goes with the card
+      page.textContent = '@page { size: 85.6mm 53.98mm; margin: 0; } @page idcland { size: 85.6mm 53.98mm; margin: 0; } @page idcport { size: 53.98mm 85.6mm; margin: 0; } #printcards .idc.land { page: idcland; } #printcards .idc.port { page: idcport; }'; box.replaceChildren(...cards.map(c => card(c)));
       if (S.improve) await Promise.all(cards.filter(c => c.photo).map(c => improve(`data:${c.photoType || 'image/jpeg'};base64,${c.photo}`)));
       await Promise.all([...box.querySelectorAll('img')].map(i => i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })));
       const done = () => { document.body.classList.remove('printing-cards'); box.replaceChildren(); page.textContent = ''; window.removeEventListener('afterprint', done); };
