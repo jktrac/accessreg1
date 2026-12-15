@@ -258,3 +258,25 @@ test('roster cost, demand, fatigue and how the work is shared', () => {
   const f = sr.fairness(T, '2026-11-16', 3); assert.deepEqual([f.from, f.to], ['2026-11-02', '2026-11-22']);
   assert.deepEqual(f.rows.map(r => [r.name, r.categoryName, r.hours, r.shifts, r.nights, r.weekend, r.categoryAverage]), [['Bob T', 'Permanent', 45.5, 6, 5, 0, 30.8], ['Ann T', 'Permanent', 16, 2, 0, 1, 30.8], ['Cas T', 'Casual', 64, 8, 0, 2, 64]]); void tna;
 });
+
+test('split shifts: two shifts in a day, the gap unpaid, and no rest warning between the two parts', () => {
+  const { sr, tna, office, person, punch, day, fails } = setup(), ann = person('Ann'), bob = person('Bob');
+  const breakfast = tna.saveShift(T, { name: 'Breakfast', start: '06:00', end: '10:00' }), dinner = tna.saveShift(T, { name: 'Dinner', start: '17:00', end: '21:00', breaks: [{ name: 'Tea', minutes: 15, paid: true }] }), lunch = tna.saveShift(T, { name: 'Lunch', start: '09:00', end: '13:00' });
+  const first = sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: breakfast.id }), second = sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: dinner.id, add: true });
+  assert.notEqual(first.id, second.id); assert.equal(sr.week(T, '2026-11-02').assignments.length, 2);
+  fails(() => sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: dinner.id, add: true }), 409, /already has that shift/); fails(() => sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: office.id }), 409, /more than one shift on that date/);
+  // without "add", a single shift on a day is still replaced, as before
+  sr.assign(T, { personId: bob.id, date: '2026-11-03', shiftId: office.id }); sr.assign(T, { personId: bob.id, date: '2026-11-03', shiftId: breakfast.id }); assert.deepEqual(sr.week(T, '2026-11-02').assignments.filter(a => a.personId === bob.id).map(a => a.shiftId), [breakfast.id]);
+  // seven hours between the two parts is not a rest warning; overlapping parts still stop publication
+  assert.deepEqual(sr.week(T, '2026-11-02').issues, []); const clash = sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: lunch.id, add: true });
+  assert.match(sr.week(T, '2026-11-02').issues.filter(i => i.level === 'block').map(i => i.text).join(' '), /Ann T is on two shifts at once: Breakfast .* and Lunch/); sr.remove(T, { start: '2026-11-02', id: clash.id });
+  fails(() => { sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: lunch.id, add: true }); sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: office.id, add: true }); }, 409, /at most three shifts/);
+  sr.remove(T, { start: '2026-11-02', id: sr.week(T, '2026-11-02').assignments.find(a => a.shiftId === lunch.id)!.id });
+  assert.deepEqual(sr.week(T, '2026-11-02').totals.find(t => t.date === '2026-11-03'), { date: '2026-11-03', people: 3, hours: 12, open: 0 }, 'Ann 4 + 4, Bob 4');
+  sr.publish(T, '2026-11-02', 'boss', NOW);
+  // Time Register: one day, 06:00 to 21:00, with the 7-hour gap unpaid: 8 scheduled hours, and she is neither late nor early
+  punch(ann, 'in', '2026-11-03T06:00'); punch(ann, 'out', '2026-11-03T10:00'); punch(ann, 'in', '2026-11-03T17:00'); punch(ann, 'out', '2026-11-03T21:00');
+  const t = day(ann.id, '2026-11-03'); assert.deepEqual([t.shift, t.scheduledMin, t.workedMin, t.normalMin, t.overtimeMin, t.lateMin, t.earlyMin, t.awayMin], ['Breakfast + Dinner', 480, 480, 480, 0, 0, 0, 420]);
+  // copying the week keeps both parts, once
+  assert.equal(sr.copy(T, '2026-11-09').copied, 3); assert.equal(sr.copy(T, '2026-11-09').copied, 0); assert.equal(sr.week(T, '2026-11-09').assignments.filter(a => a.personId === ann.id).length, 2);
+});

@@ -56,12 +56,18 @@ const ymd = (ms: number, off: number) => new Date(ms + off * MIN).toISOString().
 const dow = (date: string) => new Date(date + 'T00:00:00Z').getUTCDay();
 const addDays = (date: string, n: number) => new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const localToMs = (date: string, minutes: number, off: number) => Date.parse(date + 'T00:00:00Z') + minutes * MIN - off * MIN;
+/** The parts of a split shift as one shift for the day: from the first start to the last end, with the gaps between the parts counted as unpaid time, so the paid hours are the sum of the parts. */
+export function joined(parts: Shift[]): Shift {
+  const seg = parts.map(s => { const a = hm(s.start); let b = hm(s.end); if (b <= a) b += 1440; return { s, a, b }; }).sort((x, y) => x.a - y.a), first = seg[0].a, last = Math.max(...seg.map(x => x.b));
+  const gaps = (last - first) - seg.reduce((t, x) => t + (x.b - x.a), 0), hhmm = (m: number) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  return { ...seg[0].s, name: seg.map(x => x.s.name).join(' + '), start: hhmm(first), end: hhmm(last), breakMinutes: Math.max(0, gaps) + seg.reduce((t, x) => t + x.s.breakMinutes, 0), breaks: seg.flatMap(x => x.s.breaks ?? []), graceEarlyMinutes: seg[seg.length - 1].s.graceEarlyMinutes };
+}
 export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
 
 export class TnaService {
   private svc: AccessService;
   /** Shift Register, when it is in use: the published roster decides a person's shift on a date, ahead of the fixed shift on their record. */
-  roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string>; governed: Set<string> }; leaveBetween?(tenant: string, from: string, to: string): Map<string, string> };
+  roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string[]>; governed: Set<string> }; leaveBetween?(tenant: string, from: string, to: string): Map<string, string> };
   constructor(svc: AccessService) { this.svc = svc; }
   private get store() { return this.svc.store; }
 
@@ -185,7 +191,7 @@ export class TnaService {
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
       // The shift for a date: the published roster where the person is rostered that week (a day without a shift is then a day off), else the fixed shift on their record.
-      const on = (d: string): { shift?: Shift; rostered: boolean } => { if (!live || !live.governed.has(p.id + '|' + monday(d))) return { shift: fixed, rostered: false }; const s = shifts.get(live.shift.get(p.id + '|' + d) ?? ''); return { shift: s ? { ...s, days: [0, 1, 2, 3, 4, 5, 6] } : undefined, rostered: true }; };
+      const on = (d: string): { shift?: Shift; rostered: boolean } => { if (!live || !live.governed.has(p.id + '|' + monday(d))) return { shift: fixed, rostered: false }; const list = (live.shift.get(p.id + '|' + d) ?? []).map(id => shifts.get(id)).filter(Boolean) as Shift[], s = list.length > 1 ? joined(list) : list[0]; return { shift: s ? { ...s, days: [0, 1, 2, 3, 4, 5, 6] } : undefined, rostered: true }; };
       const nightOn = (d: string) => { const s = on(d).shift; return !!s && hm(s.end) <= hm(s.start); };
       const perDay = new Map<string, AccessEvent[]>();
       for (const e of byPerson.get(p.id) ?? []) {

@@ -6,7 +6,7 @@
 //    every publication is kept as a numbered version with what changed, so the plan people were told can be shown later.
 //  - Checks: one person cannot be on two shifts at once (this stops publication); too little rest between shifts and too many
 //    hours in the week are warnings with limits the customer sets. The limits are a starting point, not legal advice.
-// First stage of the Shift Register specification (ROS-01 to ROS-04, GRID-01, GRID-02 in part): one shift per person per day.
+// A person can have more than one shift in a day (a split shift): they may not overlap, and the gap between them is not counted as rest or as paid time.
 import { randomUUID } from 'node:crypto';
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
@@ -137,7 +137,7 @@ export class ShiftRegisterService {
       if (!names.has(pid)) { for (const x of list.filter(v => v.here)) out.push({ level: 'block', personId: pid, date: x.date, ids: [x.id], text: `${x.date}: this person is no longer on file or no longer linked to time and attendance.` }); continue; }
       for (let i = 1; i < list.length; i++) { const p = list[i - 1], n = list[i]; if (!p.here && !n.here) continue; const gap = n.a - p.b;
         if (gap < 0) out.push({ level: 'block', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} is on two shifts at once: ${p.s.name} (${p.date}, ${p.s.start} to ${p.s.end}) and ${n.s.name} (${n.date}, ${n.s.start} to ${n.s.end}).` });
-        else if (gap < set.minRestHours * 60) out.push({ level: 'warn', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} has ${Math.round(gap / 6) / 10} hours of rest between ${p.s.name} (${p.date}) and ${n.s.name} (${n.date}); your limit is ${set.minRestHours}.` }); }
+        else if (gap < set.minRestHours * 60 && p.date !== n.date) out.push({ level: 'warn', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} has ${Math.round(gap / 6) / 10} hours of rest between ${p.s.name} (${p.date}) and ${n.s.name} (${n.date}); your limit is ${set.minRestHours}.` }); }
       for (const x of list.filter(v => v.here)) { const w = away(pid, x.date, x.s); if (w) out.push({ level: w.level, personId: pid, date: x.date, ids: [x.id], text: w.kind === 'leave' ? `${who} is on leave on ${x.date} (${w.text}) and is rostered for ${x.s.name}.` : `${who} is rostered for ${x.s.name} on ${x.date} outside their availability (${w.text.toLowerCase()}).` }); }
       const onDay = new Map(list.map(v => [v.date, hm(v.s.end) <= hm(v.s.start)])), run = (d: string, nights: boolean) => { let n = 0; for (let x = d; onDay.has(x) && (!nights || onDay.get(x)); x = addDays(x, -1)) n++; return n; };
       for (const x of list.filter(v => v.here)) { if (run(x.date, false) === set.maxDaysInRow + 1) out.push({ level: 'warn', personId: pid, date: x.date, ids: [x.id], text: `${who} works more than ${set.maxDaysInRow} days in a row, up to ${x.date}.` });
@@ -183,9 +183,12 @@ export class ShiftRegisterService {
     else if (keep) throw new HttpError(403, 'open shifts are for users who see every person');
     else if (!Number.isInteger(places) || places! < 1 || places! > 99) throw new HttpError(400, 'an open shift needs 1 to 99 places');
     const slot: Slot = { personId, shiftId: shift.id, ...(places ? { places } : {}), ...(note ? { note } : {}) };
-    const cur = input?.id ? doc.assignments.find(a => a.id === String(input.id)) : personId ? doc.assignments.find(a => a.date === date && a.personId === personId && a.state !== 'cancelled') : undefined;
+    // Without an id, the person's shift on that date is replaced; with `add`, this is a further shift on the same day (a split shift).
+    const sameDay = personId ? doc.assignments.filter(a => a.date === date && a.personId === personId && a.state !== 'cancelled') : [];
+    const cur = input?.id ? doc.assignments.find(a => a.id === String(input.id)) : input?.add === true ? undefined : sameDay.length === 1 ? sameDay[0] : undefined;
+    if (!input?.id && input?.add !== true && sameDay.length > 1) throw new HttpError(409, 'this person has more than one shift on that date: change or remove the one you mean');
     if (input?.id && !cur) throw new HttpError(404, 'that shift is no longer on the roster');
-    if (personId && doc.assignments.some(a => a !== cur && a.date === date && a.personId === personId && a.state !== 'cancelled')) throw new HttpError(409, 'this person already has a shift on that date: one shift per person per day for now');
+    if (sameDay.some(a => a !== cur && a.shiftId === shift.id)) throw new HttpError(409, 'this person already has that shift on that date'); if (!cur && sameDay.length >= 3) throw new HttpError(409, 'at most three shifts for a person in a day');
     let out: Assignment;
     if (!cur) { out = { id: randomUUID(), date, state: 'draft', ...slot }; doc.assignments.push(out); }
     else { if (keep && cur.personId && !keep(cur.personId)) throw new HttpError(403, 'that shift belongs to someone you do not manage');
@@ -214,7 +217,7 @@ export class ShiftRegisterService {
     for (const src of from.assignments) { const p = this.planned(src); if (!p || (keep && (!p.personId || !keep(p.personId)))) continue; const date = addDays(p.date, 7);
       if (!shifts.has(p.shiftId)) { skipped.push({ date, reason: 'its shift no longer exists' }); continue; }
       if (p.personId && !ok.has(p.personId)) { skipped.push({ date, reason: 'the person is no longer on file or linked to time and attendance' }); continue; }
-      if (p.personId ? doc.assignments.some(a => a.date === date && a.personId === p.personId) : doc.assignments.some(a => a.date === date && !a.personId && a.shiftId === p.shiftId)) { skipped.push({ date, reason: 'already on this week' }); continue; }
+      if (doc.assignments.some(a => a.date === date && a.personId === p.personId && a.shiftId === p.shiftId)) { skipped.push({ date, reason: 'already on this week' }); continue; }
       doc.assignments.push({ id: randomUUID(), date, state: 'draft', personId: p.personId, shiftId: p.shiftId, ...(p.places ? { places: p.places } : {}), ...(p.note ? { note: p.note } : {}) }); copied++; }
     if (copied) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.copy', { start, copied, skipped: skipped.length }); return { copied, skipped };
   }
@@ -235,17 +238,17 @@ export class ShiftRegisterService {
     const link = this.accessLink(tenant); if (!link.enabled) return undefined;
     const today = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 10); if (addDays(start, 8) < today) return { people: 0, changes: 0 };   // a week that is over: nothing to change now
     const shifts = new Map(this.tna.shifts(tenant).map(s => [s.id, s])), profiles = new Set(this.svc.listProfiles(tenant).map(p => p.id));
-    const liveOf = (wk: string) => { const m = new Map<string, Map<string, string>>(); for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; const d = m.get(l.personId) ?? new Map(); d.set(l.date, l.shiftId); m.set(l.personId, d); } return m; };
+    const liveOf = (wk: string) => { const m = new Map<string, Map<string, string>>(); for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; const d = m.get(l.personId) ?? new Map(); const had = d.get(l.date), sh = shifts.get(l.shiftId); if (!had || (sh && shifts.get(had) && hm(sh.start) < hm(shifts.get(had)!.start))) d.set(l.date, l.shiftId); m.set(l.personId, d); } return m; };   // a split shift: the day goes by its first part
     const here = liveOf(start), before = liveOf(addDays(start, -7)), after = liveOf(addDays(start, 7));
     let bases: Record<string, string | null> = {}; try { bases = JSON.parse(this.store.getSetting(tenant, 'shiftreg.accessbase') ?? '{}'); } catch { /* none */ }
     const night = (sid?: string) => { const s = sid ? shifts.get(sid) : undefined; return !!s && hm(s.end) <= hm(s.start); }, pick = (sid: string | undefined, branch?: string) => { const id = sid ? (branch && link.shiftProfiles[sid + '|' + branch]) || link.shiftProfiles[sid] : undefined; return id && profiles.has(id) ? id : undefined; };
-    let people = 0, changes = 0; const doc = this.load(tenant, start), version = doc.history.length, grants = this.grants(tenant, start), clock = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(11, 16), idOn = new Map<string, string>(); for (const a of doc.assignments) { const l = this.live(a); if (l?.personId) idOn.set(l.personId + '|' + l.date, a.id); }
+    let people = 0, changes = 0; const doc = this.load(tenant, start), version = doc.history.length, grants = this.grants(tenant, start), clock = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(11, 16), parts = new Map<string, { date: string; sid: string; id: string }[]>(); for (const a of doc.assignments) { const l = this.live(a); if (l?.personId) parts.set(l.personId, [...(parts.get(l.personId) ?? []), { date: l.date, sid: l.shiftId, id: a.id }]); }
     for (const g of grants) if (g.state === 'pending') { g.state = 'withdrawn'; g.decidedAt = new Date(now).toISOString(); }
     for (const p of this.store.listPeople(tenant)) { const mine = here.get(p.id), old = (p.profileRoster ?? []) as any[], had = old.some(r => r.src === 'shiftreg' && r.wk === start); if ((!mine && !had) || p.status === 'deleted' || p.kind === 'visitor') continue;
       if (!(p.id in bases)) bases[p.id] = p.profileId ?? null; const base = bases[p.id], add: { from: string; time?: string; profileId: string | null; shiftId?: string }[] = [], prof = (sid?: string) => pick(sid, p.branch);
       if (mine && link.mode === 'window') {   // on the shift's profile from a little before it to a little after it, and on the outside profile the rest of the time
         const outside = link.off === 'last' ? base : link.off === 'none' ? null : profiles.has(link.off) ? link.off : base, wins: { a: number; b: number; profileId: string; shiftId: string }[] = [];
-        for (const [date, sid] of [...mine].sort((x, y) => x[0] < y[0] ? -1 : 1)) { const sh = shifts.get(sid), pr = prof(sid); if (!sh || !pr) continue; let [a, b] = span(start, date, sh); const ext = doc.extend?.[idOn.get(p.id + '|' + date) ?? ''];
+        for (const { date, sid, id } of (parts.get(p.id) ?? []).filter(x => shifts.has(x.sid)).sort((x, y) => span(start, x.date, shifts.get(x.sid)!)[0] - span(start, y.date, shifts.get(y.sid)!)[0])) { const sh = shifts.get(sid), pr = prof(sid); if (!sh || !pr) continue; let [a, b] = span(start, date, sh); const ext = doc.extend?.[id];
           if (ext) { const dayStart = a - hm(sh.start); let e = dayStart + hm(ext); if (e <= a) e += 1440; if (e > b) b = e; } wins.push({ a: a - link.leadMinutes, b: b + link.afterMinutes, profileId: pr, shiftId: sid }); }
         const steps: { t: number; profileId: string | null; shiftId?: string }[] = []; if (wins.length && !before.has(p.id)) steps.push({ t: 0, profileId: outside });
         wins.forEach((w, i) => { steps.push({ t: w.a, profileId: w.profileId, shiftId: w.shiftId }); const nx = wins[i + 1]; if (!nx || nx.a > w.b) steps.push({ t: w.b, profileId: outside }); });
@@ -408,10 +411,10 @@ export class ShiftRegisterService {
     return pub;
   }
 
-  /** For Time Register: the published shift of each person on each date in a period ("personId|date" to shift id), and the weeks the roster governs for a person ("personId|monday"). In a governed week, a day with no shift is a day off. */
+  /** For Time Register: the published shifts of each person on each date in a period ("personId|date" to shift ids; more than one is a split shift), and the weeks the roster governs for a person ("personId|monday"). In a governed week, a day with no shift is a day off. */
   liveBetween(tenant: string, from: string, to: string) {
-    const shift = new Map<string, string>(), governed = new Set<string>();
-    for (let wk = weekOf(addDays(from, -1)); wk <= to; wk = addDays(wk, 7)) for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; shift.set(l.personId + '|' + l.date, l.shiftId); governed.add(l.personId + '|' + wk); }
+    const shift = new Map<string, string[]>(), governed = new Set<string>();
+    for (let wk = weekOf(addDays(from, -1)); wk <= to; wk = addDays(wk, 7)) for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; const k = l.personId + '|' + l.date; shift.set(k, [...(shift.get(k) ?? []), l.shiftId]); governed.add(l.personId + '|' + wk); }
     return { shift, governed };
   }
 }

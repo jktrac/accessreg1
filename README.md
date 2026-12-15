@@ -1023,7 +1023,8 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 **What Shift Register does now**
 
 - **A week at a time.** People linked to time and attendance down the side, Monday to Sunday across, public holidays marked. Step a week back or forward, or jump to a date. Search, filter by department, or show only the people on the roster.
-- **Shifts on dates.** Click a day to give a person one of the shifts set up under Time Register. Night shifts show "(next day)". One shift per person per day for now.
+- **Shifts on dates.** Click a day to give a person one of the shifts set up under Time Register. Night shifts show "(next day)".
+- **Split shifts.** The small **+** under a shift adds another shift on the same day, up to three, for work in parts such as a breakfast and a dinner service. The parts may not overlap. The gap between them is not treated as rest between shifts, and Time Register treats the day as one, from the first start to the last end, with the gaps unpaid: the scheduled hours are the sum of the parts, lateness is measured against the first start and leaving early against the last end. Access around each shift opens for each part. "Fill open shifts" and rotating patterns still give one shift a day.
 - **Open shifts.** A row at the top holds shifts nobody has yet, with a number of places and a note. Open one to give it to a person.
 - **Draft, then publish.** Everything you add or change is a draft, drawn with a dashed edge. An administrator publishes the week. A published shift is never overwritten: a change or a removal waits beside it, the published one stays in force, and either can be undone. Every publication is kept as a numbered version listing what was added, changed and removed, by whom and when.
 - **Checks.** One person on two shifts at once stops publication. Too little rest between shifts and too many rostered hours in a week are warnings, with limits you set (12 hours and 45 hours to begin with). The checks look across the weeks either side. The limits are a starting point, not legal advice: set them to your own policies and agreements.
@@ -1046,7 +1047,7 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 
 **How it drives Time Register.** Time Register uses the roster that was last published, never a draft. In a week where a person has at least one published shift, the roster decides their shift for each day of that week, and a day with no shift is a day off ("rostered off"), not an absence. In a week with no roster for them, the fixed shift on their record applies as before. Late, early, overtime and the night-shift rule all follow the rostered shift.
 
-**Not built yet** from the specification: employment profiles and pay rules by agreement, split shifts (more than one shift for a person in a day), leave requests and balances, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
+**Not built yet** from the specification: employment profiles and pay rules by agreement, leave requests and balances, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
 
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
 
