@@ -1021,6 +1021,10 @@ Things to know:
 
 Each person can have a photo on file (**People**, **Edit**, top of the form). It is kept sealed in the database, apart from the record, and is included in a copy of the person's information and removed on erasure and with the biometrics of a deleted person. It is separate from the face the terminals match against: **Use for face recognition** sends it to the terminals too, and a face photo added from the People list or by self-enrolment is saved as the photo on file as well.
 
+## The top menu
+
+Related screens share one button. **People** opens People, with **ID cards** and **Self-enrol** in a row beneath the menu. **Events** opens Events, with **Alarms** and **Audit** beneath. The count of open alarms shows on the Events button from every screen. Account and Settings (Users, Devices, Sync) are under the user icon.
+
 ## Guided tours
 
 The **? Guide** button beside your name lists a tour for each screen you have: finding your way around, the dashboard,

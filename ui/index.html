@@ -245,9 +245,10 @@ async function emShrink(file) {
   } throw new Error('The picture is too detailed to shrink enough. Save it smaller and try again.'); } finally { URL.revokeObjectURL(url); }
 }
 let alCounts = null;                                                    // the last count fetched, so redrawing the menu does not blank it
-function alarmPaint() { const b = document.getElementById('nav-alarms'), c = alCounts; if (!b || !c) return; b.textContent = c.open ? `Alarms (${c.open})` : 'Alarms'; b.style.boxShadow = c.new ? 'inset 0 -3px 0 #ff5a52' : ''; b.title = c.open ? `${c.open} open, ${c.new} not yet seen` : 'No open alarms'; }
+// Open alarms are counted on the Alarms button and on the Events button it sits under, so a new alarm is seen from any screen.
+function alarmPaint() { const c = alCounts; if (!c) return; for (const [id, word] of [['nav-alarms', 'Alarms'], ['nav-events', 'Events']]) { const b = document.getElementById(id); if (!b) continue; b.textContent = c.open ? `${word} (${c.open})` : word; b.style.boxShadow = c.new ? 'inset 0 -3px 0 #ff5a52' : ''; b.title = c.open ? `${c.open} open alarm${c.open === 1 ? '' : 's'}, ${c.new} not yet seen` : id === 'nav-alarms' ? 'No open alarms' : ''; } }
 async function alarmBadge() {
-  if (!document.getElementById('nav-alarms') || !token) return;
+  if (!(document.getElementById('nav-alarms') || document.getElementById('nav-events')) || !token) return;
   try { alCounts = await api('GET', 'alarms/count'); alarmPaint(); } catch { /* not now */ }
 }
 let acPick = '', roFilter = '', gEdit = null, prEdit = null;              // Access: the group or profile charted; the roster search; the group and the profile being edited
@@ -2248,18 +2249,24 @@ async function enrolCode(personId) {
 }
 async function render() {
   camStop?.(); scanStop?.(); rcStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && !(access && access.people === false) : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && !(access && access.people === false) : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
   const label = k => k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
-  $('nav').replaceChildren(...canSee.filter(k => !IN_MENU.includes(k)).map(k => navBtn(k)));
+  // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
+  const GROUPS = { people: ['people', 'idcards', 'selfenrol'], events: ['events', 'alarms', 'audit'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
+  const members = g => GROUPS[g].filter(k => canSee.includes(k)), top = [];
+  for (const k of canSee.filter(x => !IN_MENU.includes(x))) { const g = groupOf(k); if (!g) top.push(navBtn(k)); else if (members(g)[0] === k) { const first = k, hasAlarms = g === 'events' && members(g).includes('alarms');
+    top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, label(g))); } }
+  $('nav').replaceChildren(...top);
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
   $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
   $('userbtn').className = IN_MENU.includes(tab) ? 'on' : ''; $('username').textContent = userName; $('userwho').replaceChildren(h('strong', {}, userName), h('span', {}, [typeLabel || roleName, tenantName].filter(Boolean).join(' · ')));
-  $('subnav').hidden = !UNDER_SETTINGS.includes(tab) || under.length < 2; if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, 'Settings:'), ...under.map(k => navBtn(k)));
+  const grp = groupOf(tab), row = grp ? members(grp) : UNDER_SETTINGS.includes(tab) ? under : [];
+  $('subnav').hidden = row.length < 2; if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? label(grp) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
   alarmPaint(); if (!alCounts) alarmBadge();
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;
