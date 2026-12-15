@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import type { Shift, TnaService } from './tna.ts';
+import { siteOffset } from './reports.ts';
 
 /** The categories of employment. Each has the weekly hours its people are rostered for, and the list is kept in the order they are given work: the first category is filled first. */
 export const EMP_CATEGORIES: Record<string, string> = { permanent: 'Permanent', permanent_pt: 'Permanent Part Time', part_time: 'Part Time', casual: 'Casual', seasonal: 'Seasonal' };
@@ -25,7 +26,9 @@ export interface Assignment extends Slot {
   state: 'draft' | 'published' | 'changed' | 'cancelled';
   /** What is in force while a change waits. */ was?: Slot;
 }
-export interface Publication { version: number; at: string; by: string; changes: { kind: 'added' | 'changed' | 'cancelled'; date: string; person: string; shift: string; before?: string }[] }
+/** Access from the roster. Each shift can stand for an access profile; a person rostered on that shift is moved to that profile for the day. `off` is what a day without a shift means: 'last' (stay as they are), 'none' (their own access groups only) or a profile. */
+export interface AccessLink { enabled: boolean; shiftProfiles: Record<string, string>; off: string }
+export interface Publication { version: number; at: string; by: string; access?: { people: number; changes: number }; changes: { kind: 'added' | 'changed' | 'cancelled'; date: string; person: string; shift: string; before?: string }[] }
 /** When a person can work, by day of the week (0 = Sunday): any time, not at all, or between two times. */
 export type DayRule = { kind: 'any' | 'none' | 'window'; from?: string; to?: string };
 /** Days a person is away. Leave stops a shift being published on those dates; "unavailable" is a warning the planner can overrule. */
@@ -199,6 +202,42 @@ export class ShiftRegisterService {
       doc.assignments.push({ id: randomUUID(), date, state: 'draft', personId: p.personId, shiftId: p.shiftId, ...(p.places ? { places: p.places } : {}), ...(p.note ? { note: p.note } : {}) }); copied++; }
     if (copied) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.copy', { start, copied, skipped: skipped.length }); return { copied, skipped };
   }
+  // ---- access from the roster
+  accessLink(tenant: string): AccessLink { let s: any = {}; try { s = JSON.parse(this.store.getSetting(tenant, 'shiftreg.access') ?? '{}'); } catch { /* defaults */ } return { enabled: s.enabled === true, shiftProfiles: s.shiftProfiles ?? {}, off: s.off ?? 'last' }; }
+  setAccessLink(tenant: string, input: any, actor = 'system'): AccessLink {
+    const cur = this.accessLink(tenant), profiles = new Set(this.svc.listProfiles(tenant).map(p => p.id)), shifts = new Set(this.tna.shifts(tenant).map(s => s.id)), map: Record<string, string> = {};
+    for (const [sid, pid] of Object.entries(input?.shiftProfiles ?? cur.shiftProfiles)) { if (!pid) continue; if (!shifts.has(sid)) continue; if (!profiles.has(String(pid))) throw new HttpError(400, 'choose an access profile from the list'); map[sid] = String(pid); }
+    const off = String(input?.off ?? cur.off); if (off !== 'last' && off !== 'none' && !profiles.has(off)) throw new HttpError(400, 'choose what a day without a shift means');
+    const enabled = input?.enabled === undefined ? cur.enabled : input.enabled === true; if (enabled && !Object.keys(map).length) throw new HttpError(400, 'link at least one shift to an access profile first');
+    const s = { enabled, shiftProfiles: map, off }; this.store.setSetting(tenant, 'shiftreg.access', JSON.stringify(s)); this.store.audit(tenant, actor, 'shiftreg.access', { enabled, shifts: Object.keys(map).length, off }); return s;
+  }
+  /** Turn the published roster of a week into dated changes of access profile, on each person's own profile roster (the one under Access). Only today and later; what the roster wrote for this week before is replaced.
+   *  The profile changes at the start of the day. After a night shift the person stays on that shift's profile for the following day, so the morning is covered. After the last rostered week they go back to the profile they had before the roster took over. */
+  private syncAccess(tenant: string, start: string, now: number) {
+    const link = this.accessLink(tenant); if (!link.enabled) return undefined;
+    const today = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 10); if (addDays(start, 8) < today) return { people: 0, changes: 0 };   // a week that is over: nothing to change now
+    const shifts = new Map(this.tna.shifts(tenant).map(s => [s.id, s])), profiles = new Set(this.svc.listProfiles(tenant).map(p => p.id));
+    const liveOf = (wk: string) => { const m = new Map<string, Map<string, string>>(); for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; const d = m.get(l.personId) ?? new Map(); d.set(l.date, l.shiftId); m.set(l.personId, d); } return m; };
+    const here = liveOf(start), before = liveOf(addDays(start, -7)), after = liveOf(addDays(start, 7));
+    let bases: Record<string, string | null> = {}; try { bases = JSON.parse(this.store.getSetting(tenant, 'shiftreg.accessbase') ?? '{}'); } catch { /* none */ }
+    const night = (sid?: string) => { const s = sid ? shifts.get(sid) : undefined; return !!s && hm(s.end) <= hm(s.start); }, prof = (sid?: string) => sid && profiles.has(link.shiftProfiles[sid]) ? link.shiftProfiles[sid] : undefined;
+    let people = 0, changes = 0;
+    for (const p of this.store.listPeople(tenant)) { const mine = here.get(p.id), old = (p.profileRoster ?? []) as any[], had = old.some(r => r.src === 'shiftreg' && r.wk === start); if ((!mine && !had) || p.status === 'deleted' || p.kind === 'visitor') continue;
+      if (!(p.id in bases)) bases[p.id] = p.profileId ?? null; const base = bases[p.id], add: { from: string; profileId: string | null }[] = [];
+      if (mine) { let cur: string | null | undefined, sent: string | null | undefined, any = false, touched = false, prevShift = before.get(p.id)?.get(addDays(start, -1));
+        const emit = (from: string) => { if (cur === undefined || (any && cur === sent)) return; add.push({ from, profileId: cur }); sent = cur; any = true; };
+        for (let i = 0; i < 7; i++) { const d = addDays(start, i), sid = mine.get(d), carried = night(prevShift) ? prof(prevShift) : undefined;   // the morning after a night shift
+          const want = sid ? prof(sid) : carried ?? (link.off === 'last' ? undefined : link.off === 'none' ? null : profiles.has(link.off) ? link.off : undefined);
+          prevShift = sid; if (want !== undefined) { cur = want; touched = true; } if (d >= today) emit(d); }
+        if (touched && !after.has(p.id)) { const d = addDays(start, night(prevShift) && prof(prevShift) ? 8 : 7); cur = base; emit(d < today ? today : d); } }   // no roster the week after: back to how they were
+      else add.push({ from: start < today ? today : start, profileId: base });                                     // no longer on this week's roster at all
+      const dates = new Set(add.map(a => a.from)), kept = old.filter(r => !(r.src === 'shiftreg' && r.wk === start) && !dates.has(r.from));
+      const next = [...kept, ...add.map(a => ({ id: randomUUID(), from: a.from, profileId: a.profileId, src: 'shiftreg', wk: start }))].sort((a, b) => a.from < b.from ? -1 : 1).slice(0, 60);
+      this.store.savePerson({ ...p, profileRoster: next } as any); people++; changes += add.length; }
+    this.store.setSetting(tenant, 'shiftreg.accessbase', JSON.stringify(bases)); this.store.audit(tenant, 'shiftreg', 'shiftreg.access.sync', { start, people, changes });
+    return { people, changes };
+  }
+
   // ---- rotating patterns
   patterns(tenant: string): Pattern[] { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.patterns') ?? '[]'); } catch { return []; } }
   savePattern(tenant: string, input: any, actor = 'system'): Pattern {
@@ -269,7 +308,9 @@ export class ShiftRegisterService {
     const changes = pending.map(a => ({ kind: a.state === 'draft' ? 'added' as const : a.state === 'cancelled' ? 'cancelled' as const : 'changed' as const, date: a.date, person: who(a), shift: shifts.get(a.shiftId)?.name ?? 'a shift since deleted', ...(a.state === 'changed' && a.was ? { before: say(a.was) } : {}) }));
     doc.assignments = doc.assignments.filter(a => a.state !== 'cancelled').map(a => ({ id: a.id, date: a.date, state: 'published' as const, personId: a.personId, shiftId: a.shiftId, ...(a.places ? { places: a.places } : {}), ...(a.note ? { note: a.note } : {}) }));
     const pub: Publication = { version: doc.history.length + 1, at: new Date(now).toISOString(), by: actor, changes }; doc.history.push(pub);
-    this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.publish', { start, version: pub.version, changes: changes.length }); return pub;
+    this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.publish', { start, version: pub.version, changes: changes.length });
+    const access = this.syncAccess(tenant, start, now); if (access) { pub.access = access; this.save(tenant, start, doc); }
+    return pub;
   }
 
   /** For Time Register: the published shift of each person on each date in a period ("personId|date" to shift id), and the weeks the roster governs for a person ("personId|monday"). In a governed week, a day with no shift is a day off. */

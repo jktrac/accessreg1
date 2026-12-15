@@ -177,3 +177,32 @@ test('rotating patterns: a cycle rolled out over weeks as drafts, staggered for 
   const again = sr.applyPattern(T, { patternId: p.id, personIds: [ann.id, bob.id], from: '2026-11-02', weeks: 2, stagger: 4 }); assert.deepEqual([again.added, again.existing, again.leave], [0, 13, 1], 'rolling out twice adds nothing');
   sr.removePattern(T, p.id); assert.equal(sr.patterns(T).length, 0); assert.equal(sr.week(T, '2026-11-02').assignments.length, 6, 'the shifts stay when the pattern goes');
 });
+
+test('access from the roster: a published shift moves the person to that shift\'s access profile for the day', async () => {
+  const { ProfileService } = await import('../src/profiles.ts');
+  const { sr, svc, office, night, person, fails } = setup(), profiles = new ProfileService(svc), P = (id: string) => svc.store.getPerson(T, id)!;
+  const gDay = svc.saveGroup(T, { name: 'Day doors', areaIds: ['plant'] }), gNight = svc.saveGroup(T, { name: 'Night doors', areaIds: ['plant'] }), gBase = svc.saveGroup(T, { name: 'Canteen', areaIds: ['canteen'] });
+  const pDay = svc.saveProfile(T, { name: 'Day worker', groupIds: [gDay.id] }), pNight = svc.saveProfile(T, { name: 'Night worker', groupIds: [gNight.id] }), pBase = svc.saveProfile(T, { name: 'Staff', groupIds: [gBase.id] });
+  const ann = person('Ann'); svc.setPersonProfile(T, ann.id, pBase.id);
+  fails(() => sr.setAccessLink(T, { enabled: true }), 400, /link at least one shift/); fails(() => sr.setAccessLink(T, { shiftProfiles: { [office.id]: 'nope' } }), 400, /from the list/);
+  const NOW0 = Date.parse('2026-10-30T08:00:00Z');                                          // the Friday before the week of 2 November
+  // off: nothing published changes access while the link is off
+  sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: office.id }); const v1 = sr.publish(T, '2026-11-02', 'boss', NOW0); assert.equal(v1.access, undefined); assert.equal((P(ann.id).profileRoster ?? []).length, 0);
+  // on: office shift = Day worker, night shift = Night worker, a day without a shift = own groups only
+  assert.deepEqual(sr.setAccessLink(T, { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none' }), { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none' });
+  sr.assign(T, { personId: ann.id, date: '2026-11-04', shiftId: night.id }); sr.assign(T, { personId: ann.id, date: '2026-11-07', shiftId: office.id });
+  const v2 = sr.publish(T, '2026-11-02', 'boss', NOW0); assert.deepEqual(v2.access, { people: 1, changes: 7 });
+  const plan = () => (P(ann.id).profileRoster ?? []).map(r => `${r.from.slice(5)} ${r.profileId === pDay.id ? 'day' : r.profileId === pNight.id ? 'night' : r.profileId === pBase.id ? 'base' : r.profileId === null ? 'none' : '?'}`);
+  // Mon off; Tue office; Wed night; Thu still the night profile (the morning after); Fri off; Sat office; Sun off; then back to how she was
+  assert.deepEqual(plan(), ['11-02 none', '11-03 day', '11-04 night', '11-06 none', '11-07 day', '11-08 none', '11-09 base']);
+  // the existing profile roster puts each into force on its day
+  const at = (iso: string) => { profiles.apply(T, Date.parse(iso)); const p = P(ann.id); return p.profileId === pDay.id ? 'day' : p.profileId === pNight.id ? 'night' : p.profileId === pBase.id ? 'base' : 'none'; };
+  assert.deepEqual([at('2026-11-01T12:00:00Z'), at('2026-11-03T05:00:00Z'), at('2026-11-04T05:00:00Z'), at('2026-11-05T05:00:00Z'), at('2026-11-06T05:00:00Z')], ['base', 'day', 'night', 'night', 'none']);
+  assert.deepEqual([...P(ann.id).accessGroupIds], [], 'a day off with "own groups only": she has none of her own');
+  // mid-week change, published on the Friday: only today and later is rewritten; Saturday's shift is cancelled, so she is off from Friday and back to base on Monday
+  const sat = sr.week(T, '2026-11-02').assignments.find(a => a.date === '2026-11-07')!; sr.remove(T, { start: '2026-11-02', id: sat.id });
+  const v3 = sr.publish(T, '2026-11-02', 'boss', Date.parse('2026-11-06T06:00:00Z')); assert.deepEqual(v3.access, { people: 1, changes: 2 }); assert.deepEqual(plan(), ['11-06 none', '11-09 base']);
+  assert.equal(at('2026-11-09T05:00:00Z'), 'base'); assert.deepEqual([...P(ann.id).accessGroupIds], [gBase.id]);
+  // a week long over changes nothing
+  sr.assign(T, { personId: ann.id, date: '2026-10-06', shiftId: office.id }); assert.deepEqual(sr.publish(T, '2026-10-05', 'boss', Date.parse('2026-11-10T06:00:00Z')).access, { people: 0, changes: 0 });
+});

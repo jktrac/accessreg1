@@ -621,6 +621,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'availability' && m === 'POST') return send(200, sr.setAvailability(tenant, body, actor, keep));
         if (b === 'timeoff' && !c && m === 'POST') return send(200, sr.addTimeOff(tenant, body, actor, keep));
         if (b === 'timeoff' && c === 'remove' && m === 'POST') return send(200, sr.removeTimeOff(tenant, body?.id, actor, keep));
+        if (b === 'access' && m === 'GET') return send(200, { ...sr.accessLink(tenant), profiles: svc.listProfiles(tenant).map(p => ({ id: p.id, name: p.name })) });
+        if (b === 'access' && m === 'POST') { need('admin'); return send(200, sr.setAccessLink(tenant, body, actor)); }
         if (b === 'patterns' && !c && m === 'GET') return send(200, sr.patterns(tenant));
         if (b === 'patterns' && !c && m === 'POST') { need('admin'); return send(200, sr.savePattern(tenant, body, actor)); }
         if (b === 'patterns' && c === 'remove' && m === 'POST') { need('admin'); return send(200, sr.removePattern(tenant, body?.id, actor)); }
