@@ -1049,7 +1049,14 @@ const views = {
         h('div', { class: 'row' }, site, h('button', { class: 'primary', onclick: async () => { try {
           const r = await api('POST', 'agents', { site: site.value });
           shown.replaceChildren(h('strong', {}, 'Agent key (shown once, copy it now): '), h('code', {}, r.key));
-        } catch (e) { warn(e); } } }, 'Create agent')), shown),
+        } catch (e) { warn(e); } } }, 'Create agent')), shown,
+        h('details', { id: 'st-how', style: 'margin-top:12px' }, h('summary', {}, 'How to use a site'), h('ol', { class: 'mute', style: 'font-size:13.5px;line-height:1.5' },
+          h('li', {}, 'You only need a site when this system cannot reach the terminals directly: it is hosted, or the terminals are at another branch. Terminals on the same network as this server need no site.'),
+          h('li', {}, 'Type a short name for the place (for example jhb-warehouse) and press Create agent. Copy the agent key at once: it is shown only this one time.'),
+          h('li', {}, 'On a computer at that place, on the same network as its terminals, start the site agent with this system\u2019s address and that key. It needs Node.js, and it only makes outgoing calls, so the firewall there needs no opening.'),
+          h('li', {}, 'Under Devices, add each terminal at that place and put the same site name in its Site box. Use the terminal\u2019s address on its own network.'),
+          h('li', {}, 'The site shows as online here once its agent is running. While the link is down the agent keeps the events and sends them when it returns.'),
+          h('li', {}, 'If a key is lost or a computer is replaced, remove the agent here and create it again for a new key.')))),
       h('div', { class: 'card' }, table(['Site', 'Status', ''], list.map(a => [a.site,
         h('span', { class: 'pill ' + (a.online ? 'ok' : 'bad') }, a.online ? 'online' : 'offline'),
         h('button', { onclick: async () => { if (!confirm('Remove the agent for ' + a.site + '?')) return; try { await api('DELETE', 'agents/' + a.id); render(); } catch (e) { warn(e); } } }, 'Remove')])))];
@@ -2252,8 +2259,8 @@ async function render() {
   const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
-  // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices and Sync under Settings.
-  const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
+  // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
+  const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
   const label = k => k === 'tna' ? 'Time & Attendance' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.

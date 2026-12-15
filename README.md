@@ -1023,7 +1023,7 @@ Each person can have a photo on file (**People**, **Edit**, top of the form). It
 
 ## The top menu
 
-Related screens share one button. **People** opens People, with **ID cards** and **Self-enrol** in a row beneath the menu. **Events** opens Events, with **Alarms** and **Audit** beneath. The count of open alarms shows on the Events button from every screen. Account and Settings (Users, Devices, Sync) are under the user icon.
+Related screens share one button. **People** opens People, with **ID cards** and **Self-enrol** in a row beneath the menu. **Events** opens Events, with **Alarms** and **Audit** beneath. The count of open alarms shows on the Events button from every screen. Account and Settings (Users, Devices, Sites, Sync) are under the user icon.
 
 ## Guided tours
 
