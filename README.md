@@ -1007,6 +1007,11 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Time Register** is time and attendance: shifts, rules, timesheets, corrections and the payroll export. It is the screen that used to be called Time & Attendance; nothing in it has changed but the name.
 - **Shift Register** is the roster: who works which shift on which date. This is the first stage of the Shift Register specification (v1.2).
 
+**Breaks and the night shift allowance (Time Register)**
+
+- **Paid and unpaid breaks.** A shift lists its breaks one by one, each with a name, its minutes and whether it is paid. A paid break, such as a tea break, stays in the paid hours; an unpaid break, such as lunch, is taken off them (on a day of five hours or more, as before). Two paid teas of 15 minutes and an unpaid lunch hour on 08:00 to 17:00 is 8 paid hours; one press sets exactly that. Where "do not pay time off site" is on, time away up to the paid breaks is allowed before anything more is deducted. Existing shifts keep their single unpaid break until changed, with the new **Change** button.
+- **Night shift allowance.** Under Pay rules, set the two times the allowance runs between, and what it adds. Time worked inside that window is counted on the timesheet (`nightMin`), in the period summary, and in the payroll export as `nightAllowanceHours` with `nightAllowanceRate`. The window is its own: a night shift from 18:00 to 06:00 with an allowance from 22:00 earns it for 8 hours, not 12. It counts the time between first clock-in and last clock-out that lies in the window, never more than the hours worked; it does not know when in the shift an unpaid meal was taken. With both times empty there is no allowance and nothing changes.
+
 **What Shift Register does now**
 
 - **A week at a time.** People linked to time and attendance down the side, Monday to Sunday across, public holidays marked. Step a week back or forward, or jump to a date. Search, filter by department, or show only the people on the roster.

@@ -3,7 +3,12 @@ import type { AccessEvent, Person } from './types.ts';
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 
-export interface Shift { id: string; tenantId: string; name: string; start: string; end: string; breakMinutes: number; graceLateMinutes: number; graceEarlyMinutes: number; days: number[] }
+/** A break in a shift. A paid break (a tea break) stays in the paid hours; an unpaid one (lunch) is taken off them. */
+export interface ShiftBreak { name: string; minutes: number; paid: boolean }
+/** `breakMinutes` is the unpaid break time in total: the sum of the unpaid `breaks` when the shift lists its breaks. */
+export interface Shift { id: string; tenantId: string; name: string; start: string; end: string; breakMinutes: number; graceLateMinutes: number; graceEarlyMinutes: number; days: number[]; breaks?: ShiftBreak[] }
+/** The paid break time of a shift, in minutes. */
+export const paidBreakMinutes = (s?: Shift) => (s?.breaks ?? []).filter(b => b.paid).reduce((t, b) => t + b.minutes, 0);
 export interface TnaRules {
   /** Site clock as a fixed offset from UTC in minutes (SAST = 120). Daylight-saving regions are not supported. */
   tzOffsetMinutes: number;
@@ -19,6 +24,11 @@ export interface TnaRules {
   deductTimeOffSite: boolean;
   /** When on, someone rostered on a public holiday who does not work it is credited their normal shift hours. */
   payHolidayNotWorked: boolean;
+  /** Night shift allowance: time worked between these two site times (HH:MM; the window may run past midnight) is counted as night allowance time. Both empty: no allowance.
+   *  A night shift can start before the allowance does: a shift from 18:00 with an allowance from 22:00 earns it from 22:00 only. */
+  nightFrom?: string; nightTo?: string;
+  /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
+  nightRate?: number;
 }
 // Typical South African practice (overtime 1.5x; Sunday and public holiday 2x for people who do not ordinarily work them).
 // These are defaults only: confirm against your policies, agreements and the BCEA before paying anyone on them.
@@ -32,6 +42,7 @@ export interface DayRow {
   awayMin: number;
   normalMin: number; overtimeMin: number; sundayMin: number; holidayMin: number; lateMin: number; earlyMin: number;
   status: DayStatus; edited: boolean; note?: string;
+  /** Minutes inside the night allowance window. Present only when the allowance is set. */ nightMin?: number;
 }
 export interface Adjustment { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string; by: string; at: string }
 
@@ -58,6 +69,9 @@ export class TnaService {
   }
   setRules(tenant: string, input: Partial<TnaRules>, actor = 'system'): TnaRules {
     const r = { ...this.rules(tenant), ...input };
+    r.nightFrom = r.nightFrom || ''; r.nightTo = r.nightTo || ''; if (!!r.nightFrom !== !!r.nightTo) throw new HttpError(400, 'the night allowance needs both a start and an end time, or neither');
+    if (r.nightFrom && (!HHMM.test(r.nightFrom) || !HHMM.test(r.nightTo) || r.nightFrom === r.nightTo)) throw new HttpError(400, 'the night allowance times must be HH:MM, and different');
+    r.nightRate = r.nightRate === undefined || (r.nightRate as any) === '' ? 0 : Number(r.nightRate); if (!Number.isFinite(r.nightRate) || r.nightRate < 0 || r.nightRate > 5) throw new HttpError(400, 'the night allowance rate must be 0 to 5 (0.1 is 10% more)');
     if (!Number.isInteger(r.tzOffsetMinutes) || Math.abs(r.tzOffsetMinutes) > 14 * 60) throw new HttpError(400, 'tzOffsetMinutes must be a whole number of minutes between -840 and 840');
     for (const k of ['minOvertimeMinutes', 'overtimeRoundMinutes'] as const) if (!Number.isInteger(r[k]) || r[k] < 0 || r[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
     for (const k of ['overtimeRate', 'sundayRate', 'holidayRate'] as const) if (typeof r[k] !== 'number' || r[k] < 1 || r[k] > 5) throw new HttpError(400, `${k} must be between 1 and 5`);
@@ -74,10 +88,15 @@ export class TnaService {
     if (!HHMM.test(String(input.start)) || !HHMM.test(String(input.end))) throw new HttpError(400, 'start and end must be HH:MM');
     if (input.start === input.end) throw new HttpError(400, 'a shift cannot start and end at the same time');
     const s: Shift = { breakMinutes: 0, graceLateMinutes: 0, graceEarlyMinutes: 0, days: [1, 2, 3, 4, 5], ...input, id: input.id ?? randomUUID(), tenantId: tenant } as Shift;
+    if (input.breaks !== undefined) {                                  // the breaks listed one by one: the unpaid ones add up to the time taken off
+      if (!Array.isArray(input.breaks) || input.breaks.length > 8) throw new HttpError(400, 'a shift has at most 8 breaks');
+      s.breaks = input.breaks.map((b: any) => { const name = String(b?.name ?? '').trim().slice(0, 40) || 'Break', minutes = Number(b?.minutes); if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) throw new HttpError(400, `${name}: 1 to 240 minutes`); return { name, minutes, paid: b?.paid === true }; });
+      s.breakMinutes = s.breaks.filter(b => !b.paid).reduce((t, b) => t + b.minutes, 0); if (!s.breaks.length) delete s.breaks;
+    }
     if (!Array.isArray(s.days) || !s.days.length || !s.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6)) throw new HttpError(400, 'days must be 0 (Sunday) to 6');
     for (const k of ['breakMinutes', 'graceLateMinutes', 'graceEarlyMinutes'] as const) if (!Number.isInteger(s[k]) || s[k] < 0 || s[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
     const len = (hm(s.end) - hm(s.start) + 1440) % 1440;
-    if (s.breakMinutes >= len) throw new HttpError(400, 'break is longer than the shift');
+    if (s.breakMinutes >= len) throw new HttpError(400, 'break is longer than the shift'); if (s.breakMinutes + paidBreakMinutes(s) >= len) throw new HttpError(400, 'the breaks are longer than the shift');
     this.store.saveShift(tenant, s);
     this.store.audit(tenant, actor, 'tna.shift.save', { id: s.id, name: s.name });
     return s;
@@ -155,7 +174,7 @@ export class TnaService {
     const dayType: DayRow['dayType'] = holiday ? 'holiday' : working ? 'weekday' : w === 0 ? 'sunday' : 'rest';
     const scheduledMin = working && !holiday && shift ? ((hm(shift.end) - hm(shift.start) + 1440) % 1440) - shift.breakMinutes : 0;
     const row: DayRow = { personId: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', date, dayType, shift: shift?.name ?? '(no shift)', scheduledMin,
-      workedMin: 0, awayMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, lateMin: 0, earlyMin: 0, status: 'rest', edited: !!adj, note: adj?.note };
+      workedMin: 0, awayMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, lateMin: 0, earlyMin: 0, status: 'rest', edited: !!adj, note: adj?.note, ...(rules.nightFrom && rules.nightTo ? { nightMin: 0 } : {}) };
 
     // A reader with no direction set (or set to "both") is a T&A clock: its punches alternate in, out, in, out.
     // When a person used a T&A clock that day, the clock decides their hours; entry and exit readers are the fallback
@@ -193,7 +212,13 @@ export class TnaService {
     }
     row.awayMin = Math.round(away / MIN);
     const breakMin = shift && span >= 300 ? shift.breakMinutes : 0;
-    row.workedMin = Math.max(0, span - (rules.deductTimeOffSite ? Math.max(breakMin, row.awayMin) : breakMin));
+    // Unpaid breaks come off the hours; paid breaks do not. Where time off site is deducted, time away up to the paid breaks is allowed first.
+    row.workedMin = Math.max(0, span - (rules.deductTimeOffSite ? Math.max(breakMin, row.awayMin - paidBreakMinutes(shift)) : breakMin));
+    if (rules.nightFrom && rules.nightTo) {                           // the part of first clock-in to last clock-out that lies in the allowance window, on whichever night it falls
+      const len = ((hm(rules.nightTo) - hm(rules.nightFrom) + 1440) % 1440) * MIN; let inside = 0;
+      for (const d of [addDays(date, -1), date, addDays(date, 1)]) { const a = localToMs(d, hm(rules.nightFrom), off); inside += Math.max(0, Math.min(last, a + len) - Math.max(first, a)); }
+      row.nightMin = Math.min(row.workedMin, Math.round(inside / MIN));
+    }
     row.status = dayType === 'weekday' ? 'present' : 'worked_rest';
     if (dayType === 'holiday') row.holidayMin = row.workedMin;
     else if (dayType === 'sunday') row.sundayMin = row.workedMin;
@@ -217,12 +242,12 @@ export class TnaService {
   summary(tenant: string, from: string, to: string, personId?: string, now = Date.now()) {
     const m = new Map<string, any>();
     for (const r of this.timesheet(tenant, from, to, personId, now)) {
-      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0 };
+      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, ...(r.nightMin !== undefined ? { nightMin: 0 } : {}) };
       if (r.status === 'present' || r.status === 'worked_rest') s.daysWorked++;
       if (r.status === 'absent') s.daysAbsent++;
       if (r.status === 'incomplete') s.incompleteDays++;
       if (r.lateMin) { s.lateCount++; s.lateMin += r.lateMin; }
-      s.normalMin += r.normalMin; s.overtimeMin += r.overtimeMin; s.sundayMin += r.sundayMin; s.holidayMin += r.holidayMin;
+      s.normalMin += r.normalMin; s.overtimeMin += r.overtimeMin; s.sundayMin += r.sundayMin; s.holidayMin += r.holidayMin; if (r.nightMin !== undefined) s.nightMin = (s.nightMin ?? 0) + r.nightMin;
       m.set(r.personId, s);
     }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -234,7 +259,7 @@ export class TnaService {
     if (bad.length) throw new HttpError(409, `${bad.length} person(s) have days with a missing clock-in or clock-out (${bad.slice(0, 3).map(b => b.name).join(', ')}${bad.length > 3 ? ', …' : ''}). Fix them on the timesheet first.`);
     const r = this.rules(tenant);
     return rows.map(x => ({ employeeNo: x.employeeNo, name: x.name, normalHours: hours(x.normalMin), overtimeHours: hours(x.overtimeMin), sundayHours: hours(x.sundayMin), holidayHours: hours(x.holidayMin),
-      daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate }));
+      daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate, ...(r.nightFrom && r.nightTo ? { nightAllowanceHours: hours(x.nightMin ?? 0), nightAllowanceRate: r.nightRate ?? 0 } : {}) }));
   }
 
   report(tenant: string, kind: string, from: string, to: string, now = Date.now(), f: { personId?: string; only?: Set<string> } = {}) {

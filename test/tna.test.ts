@@ -227,3 +227,43 @@ test('a reader with no direction is a T&A clock, and the clock decides the hours
   svc.updateDevice(T, 'clock', { excludeFromTna: true });                                            // unless that reader is excluded
   assert.equal(day(tna.timesheet(T, '2026-11-03', '2026-11-03', undefined, NOW_AFTER), a.id, '2026-11-03').workedMin, 515);
 });
+
+test('paid and unpaid breaks: two paid tea breaks stay in the hours, the unpaid lunch comes off', () => {
+  const { tna, person, punch, day } = setup();
+  assert.throws(() => tna.saveShift(T, { name: 'X', start: '08:00', end: '17:00', breaks: [{ name: 'Nap', minutes: 0, paid: true }] as any }), /Nap: 1 to 240 minutes/);
+  assert.throws(() => tna.saveShift(T, { name: 'X', start: '08:00', end: '09:00', breaks: [{ name: 'Tea', minutes: 30, paid: true }, { name: 'Lunch', minutes: 30, paid: false }] }), /breaks are longer than the shift/);
+  const s = tna.saveShift(T, { name: 'Factory', start: '08:00', end: '17:00', breaks: [{ name: 'Tea', minutes: 15, paid: true }, { name: 'Lunch', minutes: 60, paid: false }, { name: 'Tea', minutes: 15, paid: true }] });
+  assert.deepEqual([s.breakMinutes, s.breaks!.length], [60, 3], 'only the unpaid hour is taken off');
+  const a = person('Ann', { shiftId: s.id }), b = person('Bob', { shiftId: s.id });
+  punch(a, 'in', '2026-11-02T08:00'); punch(a, 'out', '2026-11-02T17:00');                     // stays on site all day
+  // Bob clocks out and back for both teas (15 min each) and lunch (60 min): 90 minutes away
+  punch(b, 'in', '2026-11-02T08:00'); punch(b, 'out', '2026-11-02T10:00'); punch(b, 'in', '2026-11-02T10:15'); punch(b, 'out', '2026-11-02T12:00'); punch(b, 'in', '2026-11-02T13:00'); punch(b, 'out', '2026-11-02T15:00'); punch(b, 'in', '2026-11-02T15:15'); punch(b, 'out', '2026-11-02T17:00');
+  const rows = () => tna.timesheet(T, '2026-11-02', '2026-11-02', undefined, NOW_AFTER), get = (p: { id: string }) => day(rows(), p.id, '2026-11-02');
+  assert.deepEqual([get(a).scheduledMin, get(a).workedMin, get(a).normalMin, get(a).overtimeMin], [480, 480, 480, 0], '9 hours on site less the unpaid lunch: 8 paid hours, teas included');
+  assert.deepEqual([get(b).awayMin, get(b).workedMin], [90, 480]);
+  tna.setRules(T, { deductTimeOffSite: true });
+  assert.deepEqual([get(b).workedMin, get(b).normalMin], [480, 480], 'time off site is deducted, but the paid teas are allowed: 90 away less 30 paid = the 60 of lunch');
+  punch(b, 'out', '2026-11-02T17:01'); // nothing changes for a double tap
+  const c = person('Cy', { shiftId: s.id }); punch(c, 'in', '2026-11-02T08:00'); punch(c, 'out', '2026-11-02T10:00'); punch(c, 'in', '2026-11-02T10:45'); punch(c, 'out', '2026-11-02T12:00'); punch(c, 'in', '2026-11-02T13:30'); punch(c, 'out', '2026-11-02T17:00');
+  assert.deepEqual([get(c).awayMin, get(c).workedMin], [135, 435], 'a 45 minute tea and a 90 minute lunch: 135 away less the 30 paid = 105 off 540');
+  // changing a shift's breaks from the old single figure still works
+  assert.equal(tna.saveShift(T, { name: 'Old style', start: '08:00', end: '16:00', breakMinutes: 30 }).breaks, undefined);
+});
+
+test('night shift allowance: only the time inside its own window, whenever the shift starts', () => {
+  const { tna, person, punch, day } = setup();
+  assert.throws(() => tna.setRules(T, { nightFrom: '22:00' }), /both a start and an end/); assert.throws(() => tna.setRules(T, { nightFrom: '22:00', nightTo: '22:00' }), /different/); assert.throws(() => tna.setRules(T, { nightFrom: '22:00', nightTo: '06:00', nightRate: 9 }), /0 to 5/);
+  const night = tna.saveShift(T, { name: 'Night', start: '18:00', end: '06:00', breaks: [{ name: 'Meal', minutes: 60, paid: false }], days: [1, 2, 3, 4, 5] }), a = person('Ann', { shiftId: night.id }), b = person('Bob'), c = person('Cy', { shiftId: night.id });
+  punch(a, 'in', '2026-11-02T18:00'); punch(a, 'out', '2026-11-03T06:00');     // the whole night shift
+  punch(b, 'in', '2026-11-02T08:00'); punch(b, 'out', '2026-11-02T17:00');     // a day worker
+  punch(c, 'in', '2026-11-02T18:00'); punch(c, 'out', '2026-11-02T23:30');     // goes home early
+  const rows = () => tna.timesheet(T, '2026-11-02', '2026-11-03', undefined, NOW_AFTER);
+  assert.equal('nightMin' in day(rows(), a.id, '2026-11-02'), false, 'no allowance set: the timesheet is as it always was');
+  assert.deepEqual([tna.setRules(T, { nightFrom: '22:00', nightTo: '06:00', nightRate: 0.1 }).nightFrom, tna.rules(T).nightRate], ['22:00', 0.1]);
+  const r = day(rows(), a.id, '2026-11-02'); assert.deepEqual([r.workedMin, r.nightMin, r.normalMin], [660, 480, 660], 'starts at 18:00, allowance from 22:00: 8 of the 11 paid hours');
+  assert.equal(day(rows(), b.id, '2026-11-02').nightMin, 0); assert.equal(day(rows(), c.id, '2026-11-02').nightMin, 90, '22:00 to 23:30');
+  assert.equal(day(rows(), a.id, '2026-11-03').nightMin, 0, 'the morning belongs to the shift that started the evening before');
+  const sum = tna.summary(T, '2026-11-02', '2026-11-02', a.id, NOW_AFTER)[0]; assert.equal(sum.nightMin, 480);
+  const pay = tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER).find(x => x.name === 'Ann T') as any; assert.deepEqual([pay.normalHours, pay.nightAllowanceHours, pay.nightAllowanceRate], [11, 8, 0.1]);
+  tna.setRules(T, { nightFrom: '', nightTo: '' }); assert.equal('nightAllowanceHours' in (tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER)[0] as any), false);
+});
