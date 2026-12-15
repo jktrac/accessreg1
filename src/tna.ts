@@ -46,6 +46,8 @@ export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
 
 export class TnaService {
   private svc: AccessService;
+  /** Shift Register, when it is in use: the published roster decides a person's shift on a date, ahead of the fixed shift on their record. */
+  roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string>; governed: Set<string> } };
   constructor(svc: AccessService) { this.svc = svc; }
   private get store() { return this.svc.store; }
 
@@ -127,17 +129,20 @@ export class TnaService {
       const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
     }
     const today = ymd(now, off), rows: DayRow[] = [];
+    const live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
     for (const p of people) {
-      const shift = p.shiftId ? shifts.get(p.shiftId) : undefined;
-      const overnight = !!shift && hm(shift.end) <= hm(shift.start);
+      const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
+      // The shift for a date: the published roster where the person is rostered that week (a day without a shift is then a day off), else the fixed shift on their record.
+      const on = (d: string): { shift?: Shift; rostered: boolean } => { if (!live || !live.governed.has(p.id + '|' + monday(d))) return { shift: fixed, rostered: false }; const s = shifts.get(live.shift.get(p.id + '|' + d) ?? ''); return { shift: s ? { ...s, days: [0, 1, 2, 3, 4, 5, 6] } : undefined, rostered: true }; };
+      const nightOn = (d: string) => { const s = on(d).shift; return !!s && hm(s.end) <= hm(s.start); };
       const perDay = new Map<string, AccessEvent[]>();
       for (const e of byPerson.get(p.id) ?? []) {
         const local = Date.parse(e.time) + off * MIN, minutes = Math.floor((local % DAY + DAY) % DAY / MIN);
         let d = new Date(local).toISOString().slice(0, 10);
-        if (overnight && minutes < 12 * 60) d = addDays(d, -1); // early-morning punches belong to the shift that started the evening before
+        if (minutes < 12 * 60 && nightOn(addDays(d, -1))) d = addDays(d, -1); // early-morning punches belong to the shift that started the evening before
         const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
       }
-      for (let d = from; d <= to; d = addDays(d, 1)) rows.push(this.day(p, shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today));
+      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)'; rows.push(row); }
     }
     return rows;
   }

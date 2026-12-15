@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
-export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'Time & Attendance', emap: 'E-map', alarms: 'Alarm panel' };
+export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'WFM (Time Register and Shift Register)', emap: 'E-map', alarms: 'Alarm panel' };
 /**
  * What a role may do on one screen: letters from "vaed" (view, add, edit, delete); empty means the screen is hidden.
  * Older roles stored none / view / edit; those are read as "", "v" and every right the screen has.
@@ -69,6 +69,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'emaps': return { areas: ['emap'], need: 'v' };                         // looking at maps; drawing them is for admins, checked where it is done
     case 'alarms': return { areas: ['alarms'], need: get ? 'v' : 'e' };          // acknowledging and closing an alarm is the edit right
     case 'rollcall': return { areas: [], need: 'v', lookup: true };               // an emergency: anyone who can sign in sees the roll call and may tick people off
+    case 'shiftreg': return { areas: ['tna'], need: 'v' };                       // seeing WFM lets you see the roster; drafting it needs an operator and publishing an administrator, checked where it is done
     case 'tna': return { areas: ['tna'], need, lookup: get && (b === 'shifts' || b === 'rules') && !c };
     default: return { areas: [], need };                                       // account, admin-only areas: the base role decides
   }

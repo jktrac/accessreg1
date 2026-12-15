@@ -65,7 +65,7 @@ export class ReportScheduler {
     const all = this.list(tenant), old = input?.id ? all.find(s => s.id === input.id) : undefined;
     if (input?.id && !old) throw new HttpError(404, 'schedule not found');
     const name = String(input?.name ?? '').trim().slice(0, 80); if (!name) throw new HttpError(400, 'give the schedule a name');
-    const def = REPORT_DEFS[input?.report]; if (!def || (def.group === 'Time & attendance' && !this.ctx.tna)) throw new HttpError(400, 'choose a report');
+    const def = REPORT_DEFS[input?.report]; if (!def || (def.group === 'Time Register' && !this.ctx.tna)) throw new HttpError(400, 'choose a report');
     if (input.report === 'masterfile') throw new HttpError(400, 'the people details report holds ID numbers and is not sent by email. Download it instead.');
     const params: ReportParams = {};
     for (const k of FILTER_KEYS) { const v = input.params?.[k]; if (v !== undefined && v !== null && String(v).trim() !== '' && def.filters.includes(k)) (params as any)[k] = String(v).trim().slice(0, 100); }

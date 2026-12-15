@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { VisitService } from './visits.ts';
 import { ReportService } from './reports.ts';
 import { TnaService } from './tna.ts';
+import { ShiftRegisterService } from './shiftreg.ts';
 import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
@@ -103,7 +104,7 @@ const emaps = new EmapService(store), alarmPanel = new AlarmService(svc), lifecy
 const whatsapp = new WhatsAppService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM });
 visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, kind, params, now);
 const telegram = new TelegramService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM }); visits.telegram = (t, host, kind, params, now) => telegram.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
-const reports = new ReportService(store), tna = new TnaService(svc);
+const reports = new ReportService(store), tna = new TnaService(svc), shiftreg = new ShiftRegisterService(svc, tna); tna.roster = shiftreg;
 const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
 // Licence keys: the supplier's public key, from the environment or from licence-public.pem beside the program. Only used where there is no platform tenant.
@@ -137,7 +138,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, shiftreg, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

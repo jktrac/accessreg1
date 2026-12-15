@@ -1000,6 +1000,29 @@ The retouched copy is for the printed card only. The terminals and the person's 
 
 Standard and Enterprise levels (`idcards`).
 
+## WFM: Time Register and Shift Register
+
+Workforce management sits under one **WFM** button in the top menu, with two parts in the row beneath it:
+
+- **Time Register** is time and attendance: shifts, rules, timesheets, corrections and the payroll export. It is the screen that used to be called Time & Attendance; nothing in it has changed but the name.
+- **Shift Register** is the roster: who works which shift on which date. This is the first stage of the Shift Register specification (v1.2).
+
+**What Shift Register does now**
+
+- **A week at a time.** People linked to time and attendance down the side, Monday to Sunday across, public holidays marked. Step a week back or forward, or jump to a date. Search, filter by department, or show only the people on the roster.
+- **Shifts on dates.** Click a day to give a person one of the shifts set up under Time Register. Night shifts show "(next day)". One shift per person per day for now.
+- **Open shifts.** A row at the top holds shifts nobody has yet, with a number of places and a note. Open one to give it to a person.
+- **Draft, then publish.** Everything you add or change is a draft, drawn with a dashed edge. An administrator publishes the week. A published shift is never overwritten: a change or a removal waits beside it, the published one stays in force, and either can be undone. Every publication is kept as a numbered version listing what was added, changed and removed, by whom and when.
+- **Checks.** One person on two shifts at once stops publication. Too little rest between shifts and too many rostered hours in a week are warnings, with limits you set (12 hours and 45 hours to begin with). The checks look across the weeks either side. The limits are a starting point, not legal advice: set them to your own policies and agreements.
+- **Copy the week before** into the week shown, as drafts. What is already there is skipped and the reasons are listed, so copying twice adds nothing.
+- **Who may do what.** Anyone who can see WFM sees the roster. An operator drafts. An administrator publishes and sets the limits. A user limited to some people sees and changes only those, and cannot publish.
+
+**How it drives Time Register.** Time Register uses the roster that was last published, never a draft. In a week where a person has at least one published shift, the roster decides their shift for each day of that week, and a day with no shift is a day off ("rostered off"), not an absence. In a week with no roster for them, the fixed shift on their record applies as before. Late, early, overtime and the night-shift rule all follow the rostered shift.
+
+**Not built yet** from the specification: employment profiles and pay rules by agreement, split shifts and rotating crew patterns, availability and leave, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, roster cost and budgets, demand and optimisation, fatigue and fair allocation, mobile clocking and geofences, timesheet approval steps, and roster-driven access windows on the terminals.
+
+Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
+
 ## Self-enrolment from a phone
 
 People can enrol their own face with their phone, at reception:
@@ -1024,7 +1047,7 @@ Each person can have a photo on file (**People**, **Edit**, top of the form). It
 
 ## The top menu
 
-Related screens share one button. **People** opens People, with **ID cards** and **Self-enrol** in a row beneath the menu. **Events** opens Events, with **Alarms** and **Audit** beneath. The count of open alarms shows on the Events button from every screen. Account and Settings (Users, Devices, Sites, Sync) are under the user icon.
+Related screens share one button. **People** opens People, with **ID cards** and **Self-enrol** in a row beneath the menu. **Events** opens Events, with **Alarms** and **Audit** beneath. **WFM** opens Time Register, with **Shift Register** beneath. The count of open alarms shows on the Events button from every screen. Account and Settings (Users, Devices, Sites, Sync) are under the user icon.
 
 ## Guided tours
 

@@ -162,7 +162,7 @@ export interface ReportParams {
 }
 type Need = 'period' | 'days' | 'now' | 'none';
 const PERSON = ['personKind', 'department', 'company', 'branch'] as const;
-export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: readonly string[]; group: 'Access' | 'Time & attendance'; admin?: boolean }> = {
+export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: readonly string[]; group: 'Access' | 'Time Register'; admin?: boolean }> = {
   onsite: { label: 'Who is on site', needs: 'now', filters: PERSON, group: 'Access' },
   muster: { label: 'Emergency muster list', needs: 'now', filters: PERSON, group: 'Access' },
   headcount: { label: 'Headcount by area', needs: 'now', filters: PERSON, group: 'Access' },
@@ -177,15 +177,15 @@ export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: 
   compliance: { label: 'Certificates, medicals, inductions and permits', needs: 'none', filters: ['itemStatus', 'itemType', ...PERSON], group: 'Access' },
   compliancesummary: { label: 'Certificates and permits by department', needs: 'none', filters: ['itemType', ...PERSON], group: 'Access' },
   masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
-  'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.late': { label: 'Late arrivals', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.early': { label: 'Early departures', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.absent': { label: 'Absent', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.present': { label: 'Present', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
-  'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time & attendance' },
+  'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.late': { label: 'Late arrivals', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.early': { label: 'Early departures', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.absent': { label: 'Absent', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.present': { label: 'Present', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
 };
 const LABELS: Record<string, string> = { date: 'Date', name: 'Name', employeeNo: 'Employee no.', shift: 'Shift', firstIn: 'First in', lastOut: 'Last out', lateMin: 'Late (min)', earlyMin: 'Early (min)',
   workedHours: 'Worked (h)', normalHours: 'Normal (h)', overtimeHours: 'Overtime (h)', sundayHours: 'Sunday (h)', holidayHours: 'Holiday (h)', dayType: 'Day', status: 'Status', problem: 'Problem', note: 'Note', daysWorked: 'Days worked' };
@@ -214,7 +214,7 @@ const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase(
 
 /** `limit` narrows a report to the terminals and people a site- or area-limited role may see. */
 export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now(), limit?: { deviceIds: Set<string>; personIds: Set<string> }): ReportResult {
-  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time & attendance' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas) || (key.startsWith('compliance') && !ctx.compliance)) throw new HttpError(404, 'unknown report');
+  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time Register' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas) || (key.startsWith('compliance') && !ctx.compliance)) throw new HttpError(404, 'unknown report');
   const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
   const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
   // a filter on the person: build one test, and say in words what was applied

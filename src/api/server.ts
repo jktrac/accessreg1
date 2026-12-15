@@ -40,6 +40,7 @@ import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
 import type { SelfEnrolService } from '../selfenrol.ts';
+import type { ShiftRegisterService } from '../shiftreg.ts';
 import { FIELDS as CARD_FIELDS, TEMPLATES as CARD_TEMPLATES, FONTS as CARD_FONTS, SIZES as CARD_SIZES, KINDS as CARD_KINDS, type IdCardService } from '../idcards.ts';
 import { qrSvg } from '../qr.ts';
 
@@ -57,6 +58,7 @@ export interface ApiOptions {
   visits?: VisitService;
   reports?: ReportService;
   tna?: TnaService;
+  shiftreg?: ShiftRegisterService;
   /** Email settings, alert rules and delivery. */
   alerts?: AlertService;
   schedules?: ReportScheduler;
@@ -284,7 +286,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = url.searchParams, feature =
           ['visits', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
-          : a === 'reports' && b?.startsWith('tna.') ? 'tna'
+          : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' ? 'shiftreg'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
           : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
@@ -608,6 +610,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }
+      if (a === 'shiftreg' && opts.shiftreg) {                           // the roster: drafted by an operator, published by an administrator
+        const sr = opts.shiftreg, keep = scope ? (id: string) => scope.hasPerson(id) : undefined, wk = url.searchParams.get('start') ?? new Date(Date.now() + (opts.tna?.rules(tenant).tzOffsetMinutes ?? 120) * 60_000).toISOString().slice(0, 10);
+        if (b === 'week' && m === 'GET') return send(200, { ...sr.week(tenant, wk, keep), canEdit: me.role !== 'viewer', canPublish: me.role === 'admin' && !scope });
+        if (b === 'history' && m === 'GET') return send(200, sr.history(tenant, wk));
+        if (b === 'assign' && m === 'POST') return send(200, sr.assign(tenant, body, actor, keep));
+        if (b === 'remove' && m === 'POST') return send(200, sr.remove(tenant, body, actor, keep));
+        if (b === 'copy' && m === 'POST') return send(200, sr.copy(tenant, body?.start, actor, keep));
+        if (b === 'publish' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'publishing a roster is for a user who sees every person'); return send(200, sr.publish(tenant, body?.start, actor)); }
+        if (b === 'settings' && m === 'GET') return send(200, sr.settings(tenant));
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, sr.setSettings(tenant, body, actor)); }
+      }
       if (a === 'dashboard' && !b && m === 'GET' && opts.reports) {
         // One call for the first screen: who is on site, where, recent movement, and whether the system is healthy.
         const now = Date.now(), rp = opts.reports, here = rp.onSite(tenant, now, 16, undefined, scope?.deviceIds).filter(x => !scope?.byPeople || scope.hasPerson(x.personId)), fresh = here.filter(x => !x.stale);
@@ -664,7 +677,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time & attendance' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time Register' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
           return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
