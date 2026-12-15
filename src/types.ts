@@ -38,7 +38,7 @@ export interface Person {
   permits?: { type: string; expiresAt: string; ref?: string; issuedAt?: string }[];
   /** Set once the expiry sweep has re-pushed this person after their expiry date passed. */
   expiryHandled?: boolean;
-  /** Time & attendance link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
+  /** Time Register link (spec: 'Time & Attendance Link Y/N') and the shift this person is rostered on. */
   tna?: boolean;
   shiftId?: string;
   // ---- masterfile details (all optional). idNumber, passportNumber, dateOfBirth and address are encrypted at rest.
