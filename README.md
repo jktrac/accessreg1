@@ -1012,6 +1012,14 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Paid and unpaid breaks.** A shift lists its breaks one by one, each with a name, its minutes and whether it is paid. A paid break, such as a tea break, stays in the paid hours; an unpaid break, such as lunch, is taken off them (on a day of five hours or more, as before). Two paid teas of 15 minutes and an unpaid lunch hour on 08:00 to 17:00 is 8 paid hours; one press sets exactly that. Where "do not pay time off site" is on, time away up to the paid breaks is allowed before anything more is deducted. Existing shifts keep their single unpaid break until changed, with the new **Change** button.
 - **Night shift allowance.** Under Pay rules, set the two times the allowance runs between, and what it adds. Time worked inside that window is counted on the timesheet (`nightMin`), in the period summary, and in the payroll export as `nightAllowanceHours` with `nightAllowanceRate`. The window is its own: a night shift from 18:00 to 06:00 with an allowance from 22:00 earns it for 8 hours, not 12. It counts the time between first clock-in and last clock-out that lies in the window, never more than the hours worked; it does not know when in the shift an unpaid meal was taken. With both times empty there is no allowance and nothing changes.
 
+**Approving timesheets (Time Register)**
+
+- **Approve the period.** An administrator approves every day in the period shown that has passed. A person with a missing clock-in or clock-out in the period is left out whole and named, to be corrected and approved after.
+- **Kept as approved.** An approved day is stored exactly as it stood: a late clocking, a change of shift, roster or pay rule afterwards does not move it. It shows who approved it and when.
+- **Locked.** An approved day cannot be corrected until **Take approval off** is used for it; it is then worked out afresh.
+- **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
+- One step of approval by an administrator, for everyone in the period at once. Not yet: approval per department or by a line manager, the employee confirming their own time, or disputes.
+
 **What Shift Register does now**
 
 - **A week at a time.** People linked to time and attendance down the side, Monday to Sunday across, public holidays marked. Step a week back or forward, or jump to a date. Search, filter by department, or show only the people on the roster.
@@ -1038,7 +1046,7 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 
 **How it drives Time Register.** Time Register uses the roster that was last published, never a draft. In a week where a person has at least one published shift, the roster decides their shift for each day of that week, and a day with no shift is a day off ("rostered off"), not an absence. In a week with no roster for them, the fixed shift on their record applies as before. Late, early, overtime and the night-shift rule all follow the rostered shift.
 
-**Not built yet** from the specification: employment profiles and pay rules by agreement, split shifts (more than one shift for a person in a day), leave requests and balances, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and timesheet approval steps.
+**Not built yet** from the specification: employment profiles and pay rules by agreement, split shifts (more than one shift for a person in a day), leave requests and balances, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
 
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
 

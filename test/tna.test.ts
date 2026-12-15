@@ -267,3 +267,28 @@ test('night shift allowance: only the time inside its own window, whenever the s
   const pay = tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER).find(x => x.name === 'Ann T') as any; assert.deepEqual([pay.normalHours, pay.nightAllowanceHours, pay.nightAllowanceRate], [11, 8, 0.1]);
   tna.setRules(T, { nightFrom: '', nightTo: '' }); assert.equal('nightAllowanceHours' in (tna.payroll(T, '2026-11-02', '2026-11-02', NOW_AFTER)[0] as any), false);
 });
+
+test('approval: an approved day is kept as it was, cannot be corrected, and payroll can wait for it', () => {
+  const { tna, svc, person, punch, day } = setup(), a = person('Ann'), b = person('Bob');
+  punch(a, 'in', '2026-11-02T08:00'); punch(a, 'out', '2026-11-02T17:00'); punch(a, 'in', '2026-11-03T08:00'); punch(a, 'out', '2026-11-03T17:00');
+  punch(b, 'in', '2026-11-02T08:00');                                             // Bob never clocked out on Monday
+  const sheet = () => tna.timesheet(T, '2026-11-02', '2026-11-03', undefined, NOW_AFTER);
+  assert.deepEqual(tna.approve(T, { from: '2026-11-02', to: '2026-11-03' }, 'boss', NOW_AFTER), { people: 1, days: 2, skipped: ['Bob T'] }, 'Ann is approved; Bob has a missing clock-out and is left out, by name');
+  const mon = day(sheet(), a.id, '2026-11-02'); assert.deepEqual([mon.approvedBy, mon.normalMin, !!mon.approvedAt], ['boss', 480, true]); assert.equal(day(sheet(), b.id, '2026-11-02').approvedBy, undefined);
+  assert.deepEqual(tna.approve(T, { from: '2026-11-02', to: '2026-11-03', personIds: [a.id] }, 'other', NOW_AFTER), { people: 0, days: 0, skipped: [] }, 'already approved: left as it is');
+  // kept as approved: a late punch, a change of shift and a change of rules do not move it
+  punch(a, 'out', '2026-11-02T19:30'); tna.setRules(T, { minOvertimeMinutes: 0 }); const office2 = tna.saveShift(T, { name: 'Short', start: '08:00', end: '12:00' }); svc.savePerson(T, { ...svc.store.getPerson(T, a.id)!, shiftId: office2.id });
+  assert.deepEqual([day(sheet(), a.id, '2026-11-02').normalMin, day(sheet(), a.id, '2026-11-02').overtimeMin, day(sheet(), a.id, '2026-11-02').shift], [480, 0, 'Office']);
+  // no corrections while approved
+  assert.throws(() => tna.adjust(T, { personId: a.id, date: '2026-11-02', lastOut: '2026-11-02T15:00:00.000Z', note: 'x' }, 'boss'), /This day is approved/); assert.throws(() => tna.removeAdjustment(T, a.id, '2026-11-02', 'boss'), /This day is approved/);
+  // the summary counts what is approved and what still waits; payroll can be made to wait
+  tna.adjust(T, { personId: b.id, date: '2026-11-02', lastOut: '2026-11-02T15:00:00.000Z', note: 'forgot to clock out' }, 'boss');
+  const sum = tna.summary(T, '2026-11-02', '2026-11-03', undefined, NOW_AFTER); assert.deepEqual(sum.map(s => [s.name, s.approvedDays, s.toApprove]), [['Ann T', 2, 0], ['Bob T', 0, 2]], 'Bob: Monday worked, Tuesday absent');
+  assert.equal(tna.payroll(T, '2026-11-02', '2026-11-03', NOW_AFTER).length, 2, 'not required unless the rule is on');
+  tna.setRules(T, { payrollNeedsApproval: true }); assert.throws(() => tna.payroll(T, '2026-11-02', '2026-11-03', NOW_AFTER), /1 person\(s\) have days in this period that are not approved yet \(Bob T\)/);
+  assert.deepEqual(tna.approve(T, { from: '2026-11-02', to: '2026-11-03' }, 'boss', NOW_AFTER), { people: 1, days: 2, skipped: [] }); assert.equal(tna.payroll(T, '2026-11-02', '2026-11-03', NOW_AFTER).length, 2);
+  // taking it off: worked out afresh (the late punch and the new shift now count), and it can be corrected again
+  assert.deepEqual(tna.unapprove(T, { from: '2026-11-02', to: '2026-11-02', personIds: [a.id] }, 'boss'), { people: 1, days: 1 });
+  const fresh = day(sheet(), a.id, '2026-11-02'); assert.deepEqual([fresh.approvedBy, fresh.shift, fresh.normalMin > 0, fresh.overtimeMin > 0], [undefined, 'Short', true, true]); assert.equal(day(sheet(), a.id, '2026-11-03').approvedBy, 'boss', 'Tuesday is still approved');
+  tna.adjust(T, { personId: a.id, date: '2026-11-02', lastOut: '2026-11-02T10:00:00.000Z', note: 'left at noon' }, 'boss');
+});

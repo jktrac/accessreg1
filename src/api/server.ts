@@ -607,6 +607,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'summary' && m === 'GET') return out(mine(wrap(() => tna.summary(tenant, from, to, q('personId')))));
         if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to, Date.now(), { only: scope?.personIds })));
         if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
+        if ((b === 'approve' || b === 'unapprove') && m === 'POST') { need('admin'); const only = scope?.personIds; return send(200, wrap(() => b === 'approve' ? tna.approve(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, Date.now(), only) : tna.unapprove(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, only))); }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }

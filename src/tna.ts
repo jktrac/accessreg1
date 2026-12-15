@@ -27,6 +27,8 @@ export interface TnaRules {
   /** Night shift allowance: time worked between these two site times (HH:MM; the window may run past midnight) is counted as night allowance time. Both empty: no allowance.
    *  A night shift can start before the allowance does: a shift from 18:00 with an allowance from 22:00 earns it from 22:00 only. */
   nightFrom?: string; nightTo?: string;
+  /** When on, the payroll export refuses while any day in the period that has passed is not approved. */
+  payrollNeedsApproval?: boolean;
   /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
   nightRate?: number;
 }
@@ -43,6 +45,7 @@ export interface DayRow {
   normalMin: number; overtimeMin: number; sundayMin: number; holidayMin: number; lateMin: number; earlyMin: number;
   status: DayStatus; edited: boolean; note?: string;
   /** Minutes inside the night allowance window. Present only when the allowance is set. */ nightMin?: number;
+  /** Set when the day has been approved: who by and when. An approved day is kept exactly as it was approved, whatever arrives or changes afterwards. */ approvedBy?: string; approvedAt?: string;
 }
 export interface Adjustment { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string; by: string; at: string }
 
@@ -109,6 +112,7 @@ export class TnaService {
   shifts(tenant: string): Shift[] { return this.store.listShifts(tenant); }
 
   adjust(tenant: string, a: { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string }, actor: string, now = Date.now()): Adjustment {
+    if (DATE.test(String(a?.date)) && this.approved(tenant, a.date, a.date, a.personId).size) throw new HttpError(409, 'This day is approved. Take the approval off before correcting it.');
     const p = this.store.getPerson(tenant, a.personId);
     if (!p) throw new HttpError(404, 'person not found');
     if (!DATE.test(String(a.date))) throw new HttpError(400, 'date must be YYYY-MM-DD');
@@ -122,11 +126,40 @@ export class TnaService {
     return rec;
   }
   removeAdjustment(tenant: string, personId: string, date: string, actor: string) {
+    if (DATE.test(date) && this.approved(tenant, date, date, personId).size) throw new HttpError(409, 'This day is approved. Take the approval off before correcting it.');
     this.store.deleteAdjust(tenant, personId, date); this.store.audit(tenant, actor, 'tna.adjust.remove', { personId, date });
   }
 
   // ---- computation
   /** Daily timesheet rows for everyone linked to T&A (or one person) between two local dates, inclusive. */
+  // ---- approval: a day, once approved, is kept as it was and cannot be corrected until the approval is taken off
+  private apprIndex(tenant: string): Record<string, string[]> { try { return JSON.parse(this.store.getSetting(tenant, 'tna.appr.index') ?? '{}'); } catch { return {}; } }
+  private apprDoc(tenant: string, month: string, personId: string): Record<string, DayRow> { try { return JSON.parse(this.store.getSetting(tenant, `tna.appr.${month}.${personId}`) ?? '{}'); } catch { return {}; } }
+  /** The approved days in a period, as they were approved ("personId|date"). */
+  private approved(tenant: string, from: string, to: string, personId?: string): Map<string, DayRow> {
+    const out = new Map<string, DayRow>(), idx = this.apprIndex(tenant);
+    for (const month of Object.keys(idx)) { if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue; for (const pid of idx[month]) { if (personId && pid !== personId) continue; for (const [d, row] of Object.entries(this.apprDoc(tenant, month, pid))) if (d >= from && d <= to) out.set(pid + '|' + d, row); } }
+    return out;
+  }
+  /** Approve the days of a period that have passed, for some people or for everyone. A person with a missing clock-in or clock-out on any of those days is left out whole, and named, until it is corrected. Days already approved are left as they are. */
+  approve(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, now = Date.now(), only?: Set<string>) {
+    const today = ymd(now, this.rules(tenant).tzOffsetMinutes), want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined;
+    const all = this.timesheet(tenant, String(input.from), String(input.to), undefined, now).filter(r => r.date < today && !r.approvedAt && (!want || want.has(r.personId)) && (!only || only.has(r.personId)));
+    const bad = new Map(all.filter(r => r.status === 'incomplete').map(r => [r.personId, r.name])), rows = all.filter(r => !bad.has(r.personId));
+    const idx = this.apprIndex(tenant), at = new Date(now).toISOString(), docs = new Map<string, Record<string, DayRow>>(), people = new Set<string>();
+    for (const r of rows) { const month = r.date.slice(0, 7), key = `${month}.${r.personId}`, doc = docs.get(key) ?? this.apprDoc(tenant, month, r.personId); doc[r.date] = { ...r, approvedBy: actor, approvedAt: at }; docs.set(key, doc); people.add(r.personId); if (!(idx[month] ??= []).includes(r.personId)) idx[month].push(r.personId); }
+    for (const [key, doc] of docs) this.store.setSetting(tenant, 'tna.appr.' + key, JSON.stringify(doc)); if (rows.length) this.store.setSetting(tenant, 'tna.appr.index', JSON.stringify(idx));
+    this.store.audit(tenant, actor, 'tna.approve', { from: input.from, to: input.to, people: people.size, days: rows.length, skipped: bad.size }); return { people: people.size, days: rows.length, skipped: [...bad.values()].sort() };
+  }
+  /** Take approval off the days of a period, so they can be corrected and are worked out afresh. */
+  unapprove(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, only?: Set<string>) {
+    const from = String(input.from), to = String(input.to); if (!DATE.test(from) || !DATE.test(to) || to < from) throw new HttpError(400, 'from and to must be YYYY-MM-DD, in order');
+    const want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined, idx = this.apprIndex(tenant); let days = 0; const people = new Set<string>();
+    for (const month of Object.keys(idx)) { if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue; idx[month] = idx[month].filter(pid => { if ((want && !want.has(pid)) || (only && !only.has(pid))) return true; const doc = this.apprDoc(tenant, month, pid); let n = 0; for (const d of Object.keys(doc)) if (d >= from && d <= to) { delete doc[d]; n++; }
+        if (n) { days += n; people.add(pid); this.store.setSetting(tenant, `tna.appr.${month}.${pid}`, JSON.stringify(doc)); } return Object.keys(doc).length > 0; }); if (!idx[month].length) delete idx[month]; }
+    this.store.setSetting(tenant, 'tna.appr.index', JSON.stringify(idx)); this.store.audit(tenant, actor, 'tna.unapprove', { from, to, people: people.size, days }); return { people: people.size, days };
+  }
+
   timesheet(tenant: string, from: string, to: string, personId?: string, now = Date.now()): DayRow[] {
     if (!DATE.test(from) || !DATE.test(to)) throw new HttpError(400, 'from and to must be YYYY-MM-DD');
     if (to < from) throw new HttpError(400, 'to is before from');
@@ -147,7 +180,7 @@ export class TnaService {
       lastAt.set(key, t);
       const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
     }
-    const today = ymd(now, off), rows: DayRow[] = [];
+    const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId);
     const onLeave = this.roster?.leaveBetween?.(tenant, from, to), live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
@@ -163,7 +196,7 @@ export class TnaService {
       }
       for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)';
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
-        rows.push(row); }
+        rows.push(kept.get(p.id + '|' + d) ?? row); }
     }
     return rows;
   }
@@ -242,7 +275,8 @@ export class TnaService {
   summary(tenant: string, from: string, to: string, personId?: string, now = Date.now()) {
     const m = new Map<string, any>();
     for (const r of this.timesheet(tenant, from, to, personId, now)) {
-      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, ...(r.nightMin !== undefined ? { nightMin: 0 } : {}) };
+      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, ...(r.nightMin !== undefined ? { nightMin: 0 } : {}), approvedDays: 0, toApprove: 0 };
+      if (r.approvedAt) s.approvedDays++; else if (r.status !== 'future' && r.status !== 'rest') s.toApprove++;   // days with something to approve: worked, absent or incomplete
       if (r.status === 'present' || r.status === 'worked_rest') s.daysWorked++;
       if (r.status === 'absent') s.daysAbsent++;
       if (r.status === 'incomplete') s.incompleteDays++;
@@ -258,6 +292,7 @@ export class TnaService {
     const rows = this.summary(tenant, from, to, undefined, now), bad = rows.filter(r => r.incompleteDays > 0);
     if (bad.length) throw new HttpError(409, `${bad.length} person(s) have days with a missing clock-in or clock-out (${bad.slice(0, 3).map(b => b.name).join(', ')}${bad.length > 3 ? ', …' : ''}). Fix them on the timesheet first.`);
     const r = this.rules(tenant);
+    if (r.payrollNeedsApproval) { const open = rows.filter(x => x.toApprove > 0); if (open.length) throw new HttpError(409, `${open.length} person(s) have days in this period that are not approved yet (${open.slice(0, 3).map(b => b.name).join(', ')}${open.length > 3 ? ', …' : ''}). Approve the period first.`); }
     return rows.map(x => ({ employeeNo: x.employeeNo, name: x.name, normalHours: hours(x.normalMin), overtimeHours: hours(x.overtimeMin), sundayHours: hours(x.sundayMin), holidayHours: hours(x.holidayMin),
       daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate, ...(r.nightFrom && r.nightTo ? { nightAllowanceHours: hours(x.nightMin ?? 0), nightAllowanceRate: r.nightRate ?? 0 } : {}) }));
   }
