@@ -15,6 +15,22 @@ export const TEMPLATES: Record<string, { name: string; portrait: boolean; about:
   bold: { name: 'Bold', portrait: false, about: 'A coloured panel holding the photo, large name' },
   minimal: { name: 'Minimal', portrait: false, about: 'White, with a thin coloured edge and the photo on the right' },
   portrait: { name: 'Portrait', portrait: true, about: 'Upright, photo in the middle, for cards worn on a lanyard' },
+  banner: { name: 'Banner', portrait: false, about: 'A coloured band along the bottom with your heading, photo on the left' },
+  sidebar: { name: 'Sidebar', portrait: false, about: 'A coloured panel on the right holding the photo' },
+  frame: { name: 'Frame', portrait: false, about: 'A coloured border all round, heading centred at the top' },
+  dark: { name: 'Dark', portrait: false, about: 'A charcoal card with light text and your colour as the accent' },
+  lanyard: { name: 'Lanyard', portrait: true, about: 'Upright, a coloured top with a round photo set into it' },
+  solid: { name: 'Solid', portrait: true, about: 'Upright, your colour all over, white text' },
+};
+/** Typefaces a card can be set in: ones every computer and printer driver has, so the print matches the screen. */
+export const FONTS: Record<string, string> = {
+  Arial: 'Arial, Helvetica, sans-serif', Verdana: 'Verdana, Geneva, sans-serif', Tahoma: 'Tahoma, Geneva, sans-serif', 'Trebuchet MS': '"Trebuchet MS", Arial, sans-serif',
+  Georgia: 'Georgia, "Times New Roman", serif', 'Times New Roman': '"Times New Roman", Times, serif', 'Courier New': '"Courier New", Courier, monospace',
+};
+/** Sizes an administrator can set, each with the range that still fits a card. Type sizes are in points. */
+export const SIZES: Record<string, { label: string; min: number; max: number; step: number; unit: string }> = {
+  photoScale: { label: 'Photo size', min: 60, max: 140, step: 5, unit: '%' }, headingSize: { label: 'Heading', min: 6, max: 16, step: 0.5, unit: 'pt' },
+  nameSize: { label: 'Name', min: 8, max: 20, step: 0.5, unit: 'pt' }, textSize: { label: 'Other details', min: 5, max: 12, step: 0.5, unit: 'pt' },
 };
 export const FIELDS: Record<string, string> = {
   photo: 'Photo', name: 'Name', userNo: 'User number', kind: 'Employee, contractor or visitor', occupation: 'Occupation', department: 'Department', branch: 'Branch',
@@ -23,11 +39,12 @@ export const FIELDS: Record<string, string> = {
 export interface CardSettings {
   template: string; /** A colour as #rrggbb. */ accent: string; fields: string[]; /** The words at the head of the card. Empty: your company name. */ heading: string;
   /** Even out dark or washed-out photos when the card is drawn. The stored photo is not changed. */ improve: boolean;
+  /** The typeface (a name from FONTS), the photo's size as a percentage of the design's own, and type sizes in points. */ font: string; photoScale: number; headingSize: number; nameSize: number; textSize: number;
   retouch: { enabled: boolean; url: string; model: string; hasKey: boolean };
 }
 export interface CardPhotoState { consentAt?: string; consentBy?: string; pendingAt?: string; approvedAt?: string; approvedBy?: string }
 const DEFAULTS: Omit<CardSettings, 'retouch'> & { retouch: { enabled: boolean; url: string; model: string } } = {
-  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true,
+  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true, font: 'Arial', photoScale: 100, headingSize: 10, nameSize: 12, textSize: 7.5,
   retouch: { enabled: false, url: 'https://api.openai.com/v1/images/edits', model: 'gpt-image-1' },
 };
 /** What the image service is asked to do. Fixed here on purpose: a card has to stay a true likeness of its holder. */
@@ -55,13 +72,16 @@ export class IdCardService {
     const fields = Array.isArray(input?.fields) ? [...new Set(input.fields.map(String))] as string[] : cur.fields;
     for (const f of fields) if (!FIELDS[f]) throw new HttpError(400, `"${f}" is not something a card can show`);
     if (!fields.includes('name') && !fields.includes('photo') && !fields.includes('userNo')) throw new HttpError(400, 'a card needs at least a name, a photo or a user number');
+    const font = String(input?.font ?? cur.font); if (!FONTS[font]) throw new HttpError(400, 'that typeface cannot be used on a card');
+    const sizes: Record<string, number> = {};
+    for (const [k, lim] of Object.entries(SIZES)) { const v = input?.[k] === undefined ? (cur as any)[k] : Number(input[k]); if (!Number.isFinite(v) || v < lim.min || v > lim.max) throw new HttpError(400, `${lim.label}: ${lim.min} to ${lim.max} ${lim.unit}`); sizes[k] = Math.round(v * 2) / 2; }
     const heading = String(input?.heading ?? cur.heading).trim().slice(0, 40), r = input?.retouch ?? {};
     const url = String(r.url ?? cur.retouch.url).trim(), model = String(r.model ?? cur.retouch.model).trim().slice(0, 80), enabled = r.enabled === undefined ? cur.retouch.enabled : r.enabled === true;
     if ((enabled || r.url !== undefined) && !/^https:\/\/[^\s/]+\//i.test(url)) throw new HttpError(400, 'the image service address must start with https://');
     if (r.key === null) this.svc.store.deleteSetting(tenant, 'idcards.key');
     else if (typeof r.key === 'string' && r.key.trim()) this.svc.store.setSecretSetting(tenant, 'idcards.key', r.key.trim());
     if (enabled && !this.svc.store.getSecretSetting(tenant, 'idcards.key')) throw new HttpError(400, 'photo retouch needs the key of your image service');
-    this.svc.store.setSetting(tenant, 'idcards.settings', JSON.stringify({ template, accent, fields, heading, improve: input?.improve === undefined ? cur.improve : input.improve === true, retouch: { enabled, url, model } }));
+    this.svc.store.setSetting(tenant, 'idcards.settings', JSON.stringify({ template, accent, fields, heading, font, ...sizes, improve: input?.improve === undefined ? cur.improve : input.improve === true, retouch: { enabled, url, model } }));
     this.svc.store.audit(tenant, actor, 'idcards.settings', { template, fields, retouch: enabled });
     return this.settings(tenant);
   }

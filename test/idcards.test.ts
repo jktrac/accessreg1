@@ -24,11 +24,14 @@ test('ID cards: the design is the customer\'s choice, a card carries the chosen 
   svc.setPhoto(T, ann.id, jpeg(1));
 
   // the design: four to choose from, a colour, and which details show; set by an admin only
-  const first = (await call(look, 'GET', 'idcards')).json; assert.deepEqual(Object.keys(first.templates), ['classic', 'bold', 'minimal', 'portrait']); assert.equal(first.settings.template, 'classic'); assert.equal(first.settings.retouch.enabled, false); assert.ok(first.fields.qr);
+  const first = (await call(look, 'GET', 'idcards')).json; assert.deepEqual(Object.keys(first.templates), ['classic', 'bold', 'minimal', 'portrait', 'banner', 'sidebar', 'frame', 'dark', 'lanyard', 'solid']); assert.equal(Object.values(first.templates).filter((x: any) => x.portrait).length, 3);
+  assert.deepEqual([first.settings.font, first.settings.photoScale, first.settings.headingSize, first.settings.nameSize, first.settings.textSize], ['Arial', 100, 10, 12, 7.5]); assert.ok(first.fonts.Georgia && first.sizes.photoScale.max === 140); assert.equal(first.settings.template, 'classic'); assert.equal(first.settings.retouch.enabled, false); assert.ok(first.fields.qr);
   assert.equal((await call(oper, 'POST', 'idcards/settings', { template: 'bold' })).status, 403);
-  for (const bad of [{ template: 'nope' }, { accent: 'red' }, { fields: ['shoe size'] }, { fields: ['department'] }]) assert.equal((await call(boss, 'POST', 'idcards/settings', bad)).status, 400);
+  for (const bad of [{ template: 'nope' }, { accent: 'red' }, { fields: ['shoe size'] }, { fields: ['department'] }, { font: 'Comic Papyrus' }, { photoScale: 300 }, { nameSize: 2 }, { textSize: 'big' }]) assert.equal((await call(boss, 'POST', 'idcards/settings', bad)).status, 400);
   const set = (await call(boss, 'POST', 'idcards/settings', { template: 'portrait', accent: '#AA2200', fields: ['photo', 'name', 'userNo', 'department', 'qr'], heading: 'Acme Mining', improve: false })).json;
   assert.deepEqual([set.template, set.accent, set.fields.length, set.heading, set.improve], ['portrait', '#aa2200', 5, 'Acme Mining', false]);
+  const sized = (await call(boss, 'POST', 'idcards/settings', { template: 'lanyard', font: 'Georgia', photoScale: 120, headingSize: 9, nameSize: 14.2, textSize: 8 })).json;
+  assert.deepEqual([sized.template, sized.font, sized.photoScale, sized.headingSize, sized.nameSize, sized.textSize, sized.accent], ['lanyard', 'Georgia', 120, 9, 14, 8, '#aa2200'], 'sizes are kept to half points, and what was not sent stays');
 
   // what goes on the cards asked for
   const cards = (await call(oper, 'POST', 'idcards/cards', { ids: [ann.id, bob.id, 'nobody'] })).json; assert.equal(cards.length, 2);

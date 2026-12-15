@@ -981,7 +981,8 @@ Security: the protocol has no password and no encryption, as with UNIS. Access R
 
 **ID cards** in the top menu prints identity cards from the people on file.
 
-- **Design.** Four designs to choose from (Classic, Bold, Minimal and an upright Portrait), in your own colour, with your own heading. An administrator saves the design for everyone.
+- **Design.** Ten designs to choose from: seven across the card (Classic, Bold, Minimal, Banner, Sidebar, Frame, Dark) and three upright (Portrait, Lanyard, Solid), in your own colour, with your own heading. An administrator saves the design for everyone.
+- **Sizes and type.** The photo's size (60% to 140% of the design's own), the typeface (Arial, Verdana, Tahoma, Trebuchet MS, Georgia, Times New Roman or Courier New: ones every computer has, so the print matches the screen), and the type size of the heading, the name and the other details, in points. The preview says so when something no longer fits on the card.
 - **What shows.** Tick what the card carries: photo, name, user number, employee/contractor/visitor, occupation, department, branch, company, valid-until date, a QR code of the user number, and your logo (the one loaded under Settings).
 - **Who.** Search or filter by department, tick people, and press **Print cards**: up to 200 at a time, one card per page.
 - **Photos.** The card uses the photo on the person's record. Dark or washed-out photos can be evened out when the card is drawn; the stored photo is not changed.

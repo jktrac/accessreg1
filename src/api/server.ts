@@ -40,7 +40,7 @@ import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
 import type { SelfEnrolService } from '../selfenrol.ts';
-import { FIELDS as CARD_FIELDS, TEMPLATES as CARD_TEMPLATES, type IdCardService } from '../idcards.ts';
+import { FIELDS as CARD_FIELDS, TEMPLATES as CARD_TEMPLATES, FONTS as CARD_FONTS, SIZES as CARD_SIZES, type IdCardService } from '../idcards.ts';
 import { qrSvg } from '../qr.ts';
 
 export interface ApiOptions {
@@ -738,7 +738,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (opts.idcards && a === 'idcards') {                             // ID cards: the design, and what goes on each card
         const ic = opts.idcards;
-        if (!b && m === 'GET') return send(200, { settings: ic.settings(tenant), templates: CARD_TEMPLATES, fields: CARD_FIELDS, canSet: me.role === 'admin' && !me.access });
+        if (!b && m === 'GET') return send(200, { settings: ic.settings(tenant), templates: CARD_TEMPLATES, fields: CARD_FIELDS, fonts: CARD_FONTS, sizes: CARD_SIZES, canSet: me.role === 'admin' && !me.access });
         if (b === 'settings' && m === 'POST') { need('admin'); return send(200, ic.setSettings(tenant, body, actor)); }
         if (b === 'cards' && m === 'POST') return send(200, ic.cards(tenant, body.ids, scope ? id => scope.hasPerson(id) : undefined));
       }
