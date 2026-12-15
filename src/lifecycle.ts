@@ -23,9 +23,10 @@ export const NOTICES: Record<string, string> = {
   leave: 'Planned suspensions (leave) that start or end',
   blocklist_use: 'A person on the block list uses, or tries to use, a terminal',
   compliance: 'Certificates, medicals, inductions and permits that are due to expire or have expired',
+  roster_access: 'An access change from the roster that was refused or has not reached a terminal',
 };
 /** The licence module each notice belongs to. */
-export const NOTICE_MODULE: Record<string, string> = { suspended_use: 'lifecycle', inactive_people: 'lifecycle', unused_methods: 'lifecycle', leave: 'lifecycle', blocklist_use: 'blocklist', compliance: 'compliance' };
+export const NOTICE_MODULE: Record<string, string> = { suspended_use: 'lifecycle', inactive_people: 'lifecycle', unused_methods: 'lifecycle', leave: 'lifecycle', blocklist_use: 'blocklist', compliance: 'compliance', roster_access: 'shiftreg' };
 export const METHODS: Record<string, string> = { card: 'Card', pin: 'PIN', face: 'Face', fingerprint: 'Fingerprint', qr: 'QR code' };
 export interface LifecycleSettings {
   /** Suspend a person after this many days without a granted transaction. null: off. */ inactiveDays: number | null;

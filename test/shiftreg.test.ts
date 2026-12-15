@@ -189,7 +189,7 @@ test('access from the roster: a published shift moves the person to that shift\'
   // off: nothing published changes access while the link is off
   sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: office.id }); const v1 = sr.publish(T, '2026-11-02', 'boss', NOW0); assert.equal(v1.access, undefined); assert.equal((P(ann.id).profileRoster ?? []).length, 0);
   // on: office shift = Day worker, night shift = Night worker, a day without a shift = own groups only
-  assert.deepEqual(sr.setAccessLink(T, { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none' }), { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none' });
+  assert.deepEqual(sr.setAccessLink(T, { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none' }), { enabled: true, shiftProfiles: { [office.id]: pDay.id, [night.id]: pNight.id }, off: 'none', mode: 'day', leadMinutes: 30, afterMinutes: 30 });
   sr.assign(T, { personId: ann.id, date: '2026-11-04', shiftId: night.id }); sr.assign(T, { personId: ann.id, date: '2026-11-07', shiftId: office.id });
   const v2 = sr.publish(T, '2026-11-02', 'boss', NOW0); assert.deepEqual(v2.access, { people: 1, changes: 7 });
   const plan = () => (P(ann.id).profileRoster ?? []).map(r => `${r.from.slice(5)} ${r.profileId === pDay.id ? 'day' : r.profileId === pNight.id ? 'night' : r.profileId === pBase.id ? 'base' : r.profileId === null ? 'none' : '?'}`);
@@ -205,4 +205,35 @@ test('access from the roster: a published shift moves the person to that shift\'
   assert.equal(at('2026-11-09T05:00:00Z'), 'base'); assert.deepEqual([...P(ann.id).accessGroupIds], [gBase.id]);
   // a week long over changes nothing
   sr.assign(T, { personId: ann.id, date: '2026-10-06', shiftId: office.id }); assert.deepEqual(sr.publish(T, '2026-10-05', 'boss', Date.parse('2026-11-10T06:00:00Z')).access, { people: 0, changes: 0 });
+});
+
+test('access windows to the minute, a profile per branch, approved overtime, and a record of every change', async () => {
+  const { ProfileService } = await import('../src/profiles.ts');
+  const { sr, svc, office, person, fails } = setup(), profiles = new ProfileService(svc), P = (id: string) => svc.store.getPerson(T, id)!, notes: string[] = []; sr.notify = (_t, subject) => { notes.push(subject); };
+  const g = (n: string) => svc.saveGroup(T, { name: n, areaIds: ['plant'] }), pCpt = svc.saveProfile(T, { name: 'CPT day', groupIds: [g('a').id] }), pJhb = svc.saveProfile(T, { name: 'JHB day', groupIds: [g('b').id] }), pOut = svc.saveProfile(T, { name: 'Canteen only', groupIds: [g('c').id] });
+  const ann = person('Ann', { branch: 'Cape Town' }), jay = person('Jay', { branch: 'Johannesburg' }); svc.setPersonProfile(T, ann.id, pOut.id); svc.setPersonProfile(T, jay.id, pOut.id);
+  fails(() => sr.setAccessLink(T, { shiftProfiles: { [office.id]: pCpt.id }, leadMinutes: 900 }), 400, /before the shift: 0 to 240/);
+  // the office shift (08:00 to 17:00) opens the day profile from 07:30 to 17:15; Johannesburg has its own profile
+  const link = sr.setAccessLink(T, { enabled: true, mode: 'window', leadMinutes: 30, afterMinutes: 15, off: 'last', shiftProfiles: { [office.id]: pCpt.id, [office.id + '|Johannesburg']: pJhb.id } }); assert.deepEqual([link.mode, link.leadMinutes, link.afterMinutes, Object.keys(link.shiftProfiles).length], ['window', 30, 15, 2]);
+  fails(() => sr.extend(T, { start: '2026-11-02', id: 'nope', until: '19:00' }, 'boss'), 404, /not published/);
+  const tue = sr.assign(T, { personId: ann.id, date: '2026-11-03', shiftId: office.id }); sr.assign(T, { personId: ann.id, date: '2026-11-04', shiftId: office.id }); sr.assign(T, { personId: jay.id, date: '2026-11-03', shiftId: office.id });
+  const sun = Date.parse('2026-11-01T10:00:00Z'), pub = sr.publish(T, '2026-11-02', 'boss', sun); assert.deepEqual(pub.access, { people: 2, changes: 8 });
+  const name = (id: string | null) => id === pCpt.id ? 'cpt' : id === pJhb.id ? 'jhb' : id === pOut.id ? 'out' : 'none', plan = (id: string) => (P(id).profileRoster ?? []).map(r => `${r.from.slice(8)} ${r.time} ${name(r.profileId)}`);
+  assert.deepEqual(plan(ann.id), ['02 00:00 out', '03 07:30 cpt', '03 17:15 out', '04 07:30 cpt', '04 17:15 out']); assert.deepEqual(plan(jay.id), ['02 00:00 out', '03 07:30 jhb', '03 17:15 out'], 'going back to how they were needs no extra step when that is where they already are');
+  // the profile roster applies each one at its minute (site time is UTC+2), and the follow-up marks the record
+  const at = (iso: string) => { profiles.apply(T, Date.parse(iso)); sr.accessTick(T, Date.parse(iso)); return [name(P(ann.id).profileId ?? null), name(P(jay.id).profileId ?? null)].join(' '); };
+  assert.deepEqual([at('2026-11-03T05:29:00Z'), at('2026-11-03T05:30:00Z'), at('2026-11-03T15:14:00Z'), at('2026-11-03T15:15:00Z')], ['out out', 'cpt jhb', 'cpt jhb', 'out out']);
+  const states = () => { const c: Record<string, number> = {}; for (const x of sr.grantList(T, '2026-11-02')) c[x.state] = (c[x.state] ?? 0) + 1; return c; };
+  assert.deepEqual(states(), { accepted: 2, expired: 4, pending: 2 }, 'the two now in force are accepted, the four they replaced have ended, two are still to come');
+  assert.deepEqual(sr.grantList(T, '2026-11-02').filter(x => x.state === 'accepted').map(x => [x.person, x.from, x.time, x.profile]).sort(), [['Ann T', '2026-11-03', '17:15', 'Canteen only'], ['Jay T', '2026-11-03', '17:15', 'Canteen only']]);
+  // approved overtime on Wednesday to 19:00: the window is rewritten from now on, at once, and what was pending is withdrawn
+  const wed = sr.week(T, '2026-11-02').assignments.find(a => a.personId === ann.id && a.date === '2026-11-04')!, x = sr.extend(T, { start: '2026-11-02', id: wed.id, until: '19:00' }, 'boss', Date.parse('2026-11-04T08:00:00Z'));
+  assert.equal(x.until, '19:00'); assert.deepEqual(plan(ann.id).slice(-2), ['04 10:00 cpt', '04 19:15 out'], 'inside the window now: the day profile at once, then out at 19:15');
+  assert.equal(sr.week(T, '2026-11-02').extend[wed.id], '19:00'); assert.equal(at('2026-11-04T16:00:00Z'), 'cpt out', 'still in at 18:00 site time'); assert.equal(at('2026-11-04T17:15:00Z'), 'out out');
+  assert.ok(states().withdrawn >= 2); void tue;
+  // refused: the profile is removed before a change comes due. The record says why and a notice goes out; nothing else changes.
+  sr.assign(T, { personId: jay.id, date: '2026-11-06', shiftId: office.id }); sr.publish(T, '2026-11-02', 'boss', Date.parse('2026-11-05T08:00:00Z'));
+  svc.setPersonProfile(T, jay.id, null); svc.store.setSetting(T, 'access.profiles', JSON.stringify(svc.listProfiles(T).filter(p => p.id !== pJhb.id)));
+  at('2026-11-06T05:31:00Z'); const refused = sr.grantList(T, '2026-11-02').filter(v => v.state === 'rejected'); assert.deepEqual(refused.map(v => [v.person, v.reason]), [['Jay T', 'its access profile was removed']]);
+  assert.deepEqual(notes, ['Roster access change refused: Jay T']); at('2026-11-06T05:35:00Z'); assert.equal(notes.length, 1, 'told once');
 });

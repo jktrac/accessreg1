@@ -9,7 +9,8 @@ import { weekOf, mergeBands as merge, type DayBands } from './schedule.ts';
 export { weekOf, type DayBands };
 
 const DATE = /^\d{4}-\d\d-\d\d$/;
-export interface RosterEntry { id: string; from: string; profileId: string | null }
+/** `time` (HH:MM, site time) puts the entry into force at that time on its date instead of at the start of the day; Shift Register writes those. */
+export interface RosterEntry { id: string; from: string; profileId: string | null; time?: string }
 export interface AccessChart {
   kind: 'group' | 'profile'; id: string; name: string; people: number;
   /** For a profile: the groups in it. */ groups: { id: string; name: string; schedule: string; /** What its schedule does on a public holiday. */ onHoliday: string }[];
@@ -55,13 +56,13 @@ export class ProfileService {
   }
   /** Put into force the roster entries whose date has come. Run every minute; cheap. */
   apply(tenant: string, now = Date.now()): number {
-    const today = this.today(tenant, now), names = new Map(this.svc.listProfiles(tenant).map(x => [x.id, x.name])); let n = 0;
+    const today = this.today(tenant, now), clock = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(11, 16), key = (r: { from: string; time?: string }) => r.from + ' ' + (r.time ?? ''), names = new Map(this.svc.listProfiles(tenant).map(x => [x.id, x.name])); let n = 0;
     for (const p of this.store.listPeople(tenant)) {
       if (!p.profileRoster?.length || p.status === 'deleted') continue;
-      const due = p.profileRoster.filter(r => r.from <= today).pop(); if (!due || p.rosterApplied === due.id) continue;
+      const due = [...p.profileRoster].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).filter(r => r.from < today || (r.from === today && (!(r as RosterEntry).time || (r as RosterEntry).time! <= clock))).pop(); if (!due || p.rosterApplied === due.id) continue;
       if (due.profileId && !names.has(due.profileId)) continue;       // its profile was removed: nothing to apply
       // entries older than the one now in force have done their work
-      this.svc.setPersonProfile(tenant, p.id, due.profileId, 'roster', { rosterApplied: due.id, profileRoster: p.profileRoster.filter(r => r.from >= due.from) }); n++;
+      this.svc.setPersonProfile(tenant, p.id, due.profileId, 'roster', { rosterApplied: due.id, profileRoster: p.profileRoster.filter(r => key(r) >= key(due)) }); n++;
     }
     return n;
   }

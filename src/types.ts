@@ -22,7 +22,7 @@ export interface Person {
   /** The access profile (a named set of access groups) in force now. */
   profileId?: string;
   /** Dated changes of profile, for shift work: from each date the person has that profile (null: none) until the next entry. Dates are the site's own. */
-  profileRoster?: { id: string; from: string; profileId: string | null }[];
+  profileRoster?: { id: string; from: string; profileId: string | null; time?: string; src?: string; wk?: string }[];
   /** The roster entry last put into force, so a profile set by hand afterwards is not undone. */
   rosterApplied?: string;
   antiPassback?: boolean;

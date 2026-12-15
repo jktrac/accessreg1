@@ -27,7 +27,10 @@ export interface Assignment extends Slot {
   /** What is in force while a change waits. */ was?: Slot;
 }
 /** Access from the roster. Each shift can stand for an access profile; a person rostered on that shift is moved to that profile for the day. `off` is what a day without a shift means: 'last' (stay as they are), 'none' (their own access groups only) or a profile. */
-export interface AccessLink { enabled: boolean; shiftProfiles: Record<string, string>; off: string }
+/** `shiftProfiles` is keyed by shift, or by "shift|branch" for a branch with its own profile. `mode` 'day' changes the profile for the whole day; 'window' changes it from `leadMinutes` before the shift to `afterMinutes` after it, and back outside. */
+export interface AccessLink { enabled: boolean; shiftProfiles: Record<string, string>; off: string; mode: 'day' | 'window'; leadMinutes: number; afterMinutes: number }
+/** One change of access asked for by the roster, and what became of it. */
+export interface Grant { id: string; personId: string; from: string; time?: string; profileId: string | null; shiftId?: string; version: number; state: 'pending' | 'accepted' | 'rejected' | 'expired' | 'withdrawn'; at: string; decidedAt?: string; reason?: string; problem?: string; delivered?: boolean; notified?: boolean }
 export interface Publication { version: number; at: string; by: string; access?: { people: number; changes: number }; changes: { kind: 'added' | 'changed' | 'cancelled'; date: string; person: string; shift: string; before?: string }[] }
 /** When a person can work, by day of the week (0 = Sunday): any time, not at all, or between two times. */
 export type DayRule = { kind: 'any' | 'none' | 'window'; from?: string; to?: string };
@@ -37,7 +40,7 @@ export const LEAVE_TYPES: Record<string, string> = { annual: 'Annual leave', sic
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DOWN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** A rotation: the shift for each day of a repeating cycle; an empty entry is a day off. "Two days, two nights, four off" is a cycle of eight. */
 export interface Pattern { id: string; name: string; cycle: string[] }
-interface WeekDoc { assignments: Assignment[]; history: Publication[] }
+interface WeekDoc { assignments: Assignment[]; history: Publication[]; /** Approved overtime: a shift's access window runs to this time (HH:MM) instead of the shift's end. By assignment id. */ extend?: Record<string, string> }
 export interface Issue { level: 'block' | 'warn'; personId: string | null; date: string; ids: string[]; text: string }
 
 const DAY = 86_400_000, DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -51,6 +54,7 @@ const span = (start: string, date: string, s: Shift) => { const base = Math.roun
 
 export class ShiftRegisterService {
   private svc: AccessService; private tna: TnaService;
+  /** Tells the people who should know when an access change is refused or has not reached a terminal. Set at start-up. */ notify?: (tenant: string, subject: string, text: string) => void;
   constructor(svc: AccessService, tna: TnaService) { this.svc = svc; this.tna = tna; }
   private get store() { return this.svc.store; }
 
@@ -70,7 +74,7 @@ export class ShiftRegisterService {
   }
 
   private start(input: unknown) { const d = String(input ?? ''); if (!DATE.test(d) || Number.isNaN(Date.parse(d))) throw new HttpError(400, 'the week must be a date, YYYY-MM-DD'); return weekOf(d); }
-  private load(tenant: string, start: string): WeekDoc { try { const d = JSON.parse(this.store.getSetting(tenant, 'shiftreg.week.' + start) ?? '{}'); return { assignments: d.assignments ?? [], history: d.history ?? [] }; } catch { return { assignments: [], history: [] }; } }
+  private load(tenant: string, start: string): WeekDoc { try { const d = JSON.parse(this.store.getSetting(tenant, 'shiftreg.week.' + start) ?? '{}'); return { assignments: d.assignments ?? [], history: d.history ?? [], ...(d.extend ? { extend: d.extend } : {}) }; } catch { return { assignments: [], history: [] }; } }
   private save(tenant: string, start: string, doc: WeekDoc) { this.store.setSetting(tenant, 'shiftreg.week.' + start, JSON.stringify(doc)); }
   /** The people a roster is made for: those linked to time and attendance. */
   private people(tenant: string) { return this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'deleted' && p.status !== 'blacklist'); }
@@ -154,6 +158,7 @@ export class ShiftRegisterService {
     return { start, days, holidays: days.filter(d => this.svc.holidays.is(tenant, d, 'tna')), shifts: shifts.map(s => ({ id: s.id, name: s.name, start: s.start, end: s.end, breakMinutes: s.breakMinutes, hours: Math.round(paidMin(s) / 6) / 10 })),
       people: people.map(p => ({ id: p.id, name: names.get(p.id)!, employeeNo: p.employeeNo ?? '', department: p.department ?? '', shiftId: p.shiftId ?? null, category: order.has((p as any).empCategory) ? (p as any).empCategory as string : '', hours: hrs(mins.get(p.id) ?? 0), rank: rank(p) })).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)),
       away: (() => { const f = this.away(tenant), o: Record<string, Record<string, { kind: string; text: string }>> = {}; for (const p of people) for (const d of days) { const w = f(p.id, d); if (w) (o[p.id] ??= {})[d] = { kind: w.kind, text: w.text }; } return o; })(),
+      access: (() => { const l = this.accessLink(tenant); return { enabled: l.enabled, mode: l.mode }; })(), extend: doc.extend ?? {},
       categories, assignments, issues, totals, pending: assignments.filter(a => a.state !== 'published').length, version: doc.history.length, published: doc.history.length ? doc.history[doc.history.length - 1] : null, settings: set };
   }
   history(tenant: string, startIn: unknown) { return [...this.load(tenant, this.start(startIn)).history].reverse(); }
@@ -203,13 +208,15 @@ export class ShiftRegisterService {
     if (copied) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.copy', { start, copied, skipped: skipped.length }); return { copied, skipped };
   }
   // ---- access from the roster
-  accessLink(tenant: string): AccessLink { let s: any = {}; try { s = JSON.parse(this.store.getSetting(tenant, 'shiftreg.access') ?? '{}'); } catch { /* defaults */ } return { enabled: s.enabled === true, shiftProfiles: s.shiftProfiles ?? {}, off: s.off ?? 'last' }; }
+  accessLink(tenant: string): AccessLink { let s: any = {}; try { s = JSON.parse(this.store.getSetting(tenant, 'shiftreg.access') ?? '{}'); } catch { /* defaults */ } return { enabled: s.enabled === true, shiftProfiles: s.shiftProfiles ?? {}, off: s.off ?? 'last', mode: s.mode === 'window' ? 'window' : 'day', leadMinutes: s.leadMinutes ?? 30, afterMinutes: s.afterMinutes ?? 30 }; }
   setAccessLink(tenant: string, input: any, actor = 'system'): AccessLink {
     const cur = this.accessLink(tenant), profiles = new Set(this.svc.listProfiles(tenant).map(p => p.id)), shifts = new Set(this.tna.shifts(tenant).map(s => s.id)), map: Record<string, string> = {};
-    for (const [sid, pid] of Object.entries(input?.shiftProfiles ?? cur.shiftProfiles)) { if (!pid) continue; if (!shifts.has(sid)) continue; if (!profiles.has(String(pid))) throw new HttpError(400, 'choose an access profile from the list'); map[sid] = String(pid); }
+    for (const [sid, pid] of Object.entries(input?.shiftProfiles ?? cur.shiftProfiles)) { if (!pid) continue; if (!shifts.has(sid.split('|')[0])) continue; if (!profiles.has(String(pid))) throw new HttpError(400, 'choose an access profile from the list'); map[sid] = String(pid); }
     const off = String(input?.off ?? cur.off); if (off !== 'last' && off !== 'none' && !profiles.has(off)) throw new HttpError(400, 'choose what a day without a shift means');
     const enabled = input?.enabled === undefined ? cur.enabled : input.enabled === true; if (enabled && !Object.keys(map).length) throw new HttpError(400, 'link at least one shift to an access profile first');
-    const s = { enabled, shiftProfiles: map, off }; this.store.setSetting(tenant, 'shiftreg.access', JSON.stringify(s)); this.store.audit(tenant, actor, 'shiftreg.access', { enabled, shifts: Object.keys(map).length, off }); return s;
+    const mode = input?.mode === undefined ? cur.mode : input.mode === 'window' ? 'window' as const : 'day' as const, lead = input?.leadMinutes === undefined ? cur.leadMinutes : Math.round(Number(input.leadMinutes)), aft = input?.afterMinutes === undefined ? cur.afterMinutes : Math.round(Number(input.afterMinutes));
+    for (const [v, label] of [[lead, 'before the shift'], [aft, 'after the shift']] as const) if (!Number.isInteger(v) || v < 0 || v > 240) throw new HttpError(400, `minutes ${label}: 0 to 240`);
+    const s: AccessLink = { enabled, shiftProfiles: map, off, mode, leadMinutes: lead, afterMinutes: aft }; this.store.setSetting(tenant, 'shiftreg.access', JSON.stringify(s)); this.store.audit(tenant, actor, 'shiftreg.access', { enabled, mode, shifts: Object.keys(map).length, off }); return s;
   }
   /** Turn the published roster of a week into dated changes of access profile, on each person's own profile roster (the one under Access). Only today and later; what the roster wrote for this week before is replaced.
    *  The profile changes at the start of the day. After a night shift the person stays on that shift's profile for the following day, so the morning is covered. After the last rostered week they go back to the profile they had before the roster took over. */
@@ -220,22 +227,68 @@ export class ShiftRegisterService {
     const liveOf = (wk: string) => { const m = new Map<string, Map<string, string>>(); for (const a of this.load(tenant, wk).assignments) { const l = this.live(a); if (!l || !l.personId) continue; const d = m.get(l.personId) ?? new Map(); d.set(l.date, l.shiftId); m.set(l.personId, d); } return m; };
     const here = liveOf(start), before = liveOf(addDays(start, -7)), after = liveOf(addDays(start, 7));
     let bases: Record<string, string | null> = {}; try { bases = JSON.parse(this.store.getSetting(tenant, 'shiftreg.accessbase') ?? '{}'); } catch { /* none */ }
-    const night = (sid?: string) => { const s = sid ? shifts.get(sid) : undefined; return !!s && hm(s.end) <= hm(s.start); }, prof = (sid?: string) => sid && profiles.has(link.shiftProfiles[sid]) ? link.shiftProfiles[sid] : undefined;
-    let people = 0, changes = 0;
+    const night = (sid?: string) => { const s = sid ? shifts.get(sid) : undefined; return !!s && hm(s.end) <= hm(s.start); }, pick = (sid: string | undefined, branch?: string) => { const id = sid ? (branch && link.shiftProfiles[sid + '|' + branch]) || link.shiftProfiles[sid] : undefined; return id && profiles.has(id) ? id : undefined; };
+    let people = 0, changes = 0; const doc = this.load(tenant, start), version = doc.history.length, grants = this.grants(tenant, start), clock = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(11, 16), idOn = new Map<string, string>(); for (const a of doc.assignments) { const l = this.live(a); if (l?.personId) idOn.set(l.personId + '|' + l.date, a.id); }
+    for (const g of grants) if (g.state === 'pending') { g.state = 'withdrawn'; g.decidedAt = new Date(now).toISOString(); }
     for (const p of this.store.listPeople(tenant)) { const mine = here.get(p.id), old = (p.profileRoster ?? []) as any[], had = old.some(r => r.src === 'shiftreg' && r.wk === start); if ((!mine && !had) || p.status === 'deleted' || p.kind === 'visitor') continue;
-      if (!(p.id in bases)) bases[p.id] = p.profileId ?? null; const base = bases[p.id], add: { from: string; profileId: string | null }[] = [];
-      if (mine) { let cur: string | null | undefined, sent: string | null | undefined, any = false, touched = false, prevShift = before.get(p.id)?.get(addDays(start, -1));
-        const emit = (from: string) => { if (cur === undefined || (any && cur === sent)) return; add.push({ from, profileId: cur }); sent = cur; any = true; };
+      if (!(p.id in bases)) bases[p.id] = p.profileId ?? null; const base = bases[p.id], add: { from: string; time?: string; profileId: string | null; shiftId?: string }[] = [], prof = (sid?: string) => pick(sid, p.branch);
+      if (mine && link.mode === 'window') {   // on the shift's profile from a little before it to a little after it, and on the outside profile the rest of the time
+        const outside = link.off === 'last' ? base : link.off === 'none' ? null : profiles.has(link.off) ? link.off : base, wins: { a: number; b: number; profileId: string; shiftId: string }[] = [];
+        for (const [date, sid] of [...mine].sort((x, y) => x[0] < y[0] ? -1 : 1)) { const sh = shifts.get(sid), pr = prof(sid); if (!sh || !pr) continue; let [a, b] = span(start, date, sh); const ext = doc.extend?.[idOn.get(p.id + '|' + date) ?? ''];
+          if (ext) { const dayStart = a - hm(sh.start); let e = dayStart + hm(ext); if (e <= a) e += 1440; if (e > b) b = e; } wins.push({ a: a - link.leadMinutes, b: b + link.afterMinutes, profileId: pr, shiftId: sid }); }
+        const steps: { t: number; profileId: string | null; shiftId?: string }[] = []; if (wins.length && !before.has(p.id)) steps.push({ t: 0, profileId: outside });
+        wins.forEach((w, i) => { steps.push({ t: w.a, profileId: w.profileId, shiftId: w.shiftId }); const nx = wins[i + 1]; if (!nx || nx.a > w.b) steps.push({ t: w.b, profileId: outside }); });
+        if (wins.length && !after.has(p.id)) steps.push({ t: Math.max(7 * 1440, wins[wins.length - 1].b), profileId: base });                // no roster the week after: back to how they were
+        const nowT = Math.round((Date.parse(today + 'T' + clock + ':00Z') - Date.parse(start + 'T00:00:00Z')) / 60_000), stamp = (t: number) => ({ from: addDays(start, Math.floor(t / 1440)), time: `${String(Math.floor((t % 1440) / 60)).padStart(2, '0')}:${String(t % 1440 % 60).padStart(2, '0')}` });
+        const past = steps.filter(x => x.t <= nowT).pop(); if (past && nowT >= 0) add.push({ ...stamp(Math.max(nowT, 0)), profileId: past.profileId, shiftId: past.shiftId });   // what should be in force right now
+        for (const x of steps.filter(v => v.t > nowT)) { const last = add[add.length - 1]; if (last && last.profileId === x.profileId && !x.shiftId) continue; add.push({ ...stamp(x.t), profileId: x.profileId, shiftId: x.shiftId }); }
+      } else if (mine) { let cur: string | null | undefined, sent: string | null | undefined, any = false, touched = false, prevShift = before.get(p.id)?.get(addDays(start, -1));
+        const emit = (from: string, shiftId?: string) => { if (cur === undefined || (any && cur === sent)) return; add.push({ from, profileId: cur, shiftId }); sent = cur; any = true; };
         for (let i = 0; i < 7; i++) { const d = addDays(start, i), sid = mine.get(d), carried = night(prevShift) ? prof(prevShift) : undefined;   // the morning after a night shift
           const want = sid ? prof(sid) : carried ?? (link.off === 'last' ? undefined : link.off === 'none' ? null : profiles.has(link.off) ? link.off : undefined);
-          prevShift = sid; if (want !== undefined) { cur = want; touched = true; } if (d >= today) emit(d); }
+          prevShift = sid; if (want !== undefined) { cur = want; touched = true; } if (d >= today) emit(d, sid); }
         if (touched && !after.has(p.id)) { const d = addDays(start, night(prevShift) && prof(prevShift) ? 8 : 7); cur = base; emit(d < today ? today : d); } }   // no roster the week after: back to how they were
       else add.push({ from: start < today ? today : start, profileId: base });                                     // no longer on this week's roster at all
-      const dates = new Set(add.map(a => a.from)), kept = old.filter(r => !(r.src === 'shiftreg' && r.wk === start) && !dates.has(r.from));
-      const next = [...kept, ...add.map(a => ({ id: randomUUID(), from: a.from, profileId: a.profileId, src: 'shiftreg', wk: start }))].sort((a, b) => a.from < b.from ? -1 : 1).slice(0, 60);
-      this.store.savePerson({ ...p, profileRoster: next } as any); people++; changes += add.length; }
+      const dates = new Set(add.map(a => a.from)), kept = old.filter(r => !(r.src === 'shiftreg' && r.wk === start) && !(dates.has(r.from) && !r.src)), k = (r: any) => r.from + ' ' + (r.time ?? '');
+      const made = add.map(a => ({ id: randomUUID(), from: a.from, ...(a.time ? { time: a.time } : {}), profileId: a.profileId, src: 'shiftreg', wk: start, shiftId: a.shiftId })), next = [...kept, ...made.map(({ shiftId: _s, ...r }) => r)].sort((a, b) => k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0).slice(0, 60), inPlan = new Set(next.map(r => r.id));
+      this.store.savePerson({ ...p, profileRoster: next } as any); people++; changes += add.length;
+      for (const m of made) grants.push({ id: m.id, personId: p.id, from: m.from, ...(m.time ? { time: m.time } : {}), profileId: m.profileId, ...(m.shiftId ? { shiftId: m.shiftId } : {}), version, at: new Date(now).toISOString(), ...(inPlan.has(m.id) ? { state: 'pending' as const } : { state: 'rejected' as const, decidedAt: new Date(now).toISOString(), reason: 'this person already has 60 dated profile changes waiting' }) }); }
+    this.store.setSetting(tenant, 'shiftreg.grants.' + start, JSON.stringify(grants.slice(-4000)));
     this.store.setSetting(tenant, 'shiftreg.accessbase', JSON.stringify(bases)); this.store.audit(tenant, 'shiftreg', 'shiftreg.access.sync', { start, people, changes });
     return { people, changes };
+  }
+
+  private grants(tenant: string, start: string): Grant[] { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.grants.' + start) ?? '[]'); } catch { return []; } }
+  /** The access changes the roster asked for in a week, newest first, with what became of each. */
+  grantList(tenant: string, startIn: unknown, keep?: (personId: string) => boolean) {
+    const start = this.start(startIn), names = new Map(this.store.listPeople(tenant).map(p => [p.id, `${p.firstName} ${p.lastName}`.trim()])), profs = new Map(this.svc.listProfiles(tenant).map(p => [p.id, p.name])), shifts = new Map(this.tna.shifts(tenant).map(s => [s.id, s.name]));
+    return this.grants(tenant, start).filter(g => !keep || keep(g.personId)).map(g => ({ ...g, person: names.get(g.personId) ?? 'No longer on file', profile: g.profileId ? profs.get(g.profileId) ?? 'A profile since removed' : 'Own access groups only', shift: g.shiftId ? shifts.get(g.shiftId) ?? '' : '' })).sort((a, b) => (a.from + (a.time ?? '')) < (b.from + (b.time ?? '')) ? 1 : -1);
+  }
+  /** Follow up the access changes that have come due: accepted once in force, rejected with the reason when they cannot be, and a notice when one is refused or has not reached a terminal. Run every minute. */
+  accessTick(tenant: string, now = Date.now()) {
+    if (!this.accessLink(tenant).enabled) return 0; const local = new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString(), today = local.slice(0, 10), clock = local.slice(11, 16), profs = new Set(this.svc.listProfiles(tenant).map(p => p.id)); let moved = 0;
+    const failing = new Map<string, string>(); for (const f of this.store.failing(tenant, 500)) if (!failing.has(f.personId)) failing.set(f.personId, `${this.store.listDevices(tenant).find(d => d.id === f.deviceId)?.name ?? f.deviceId}: ${f.lastError ?? 'no answer'}`);
+    for (const wk of [addDays(weekOf(today), -7), weekOf(today), addDays(weekOf(today), 7)]) { const list = this.grants(tenant, wk); if (!list.length) continue; let dirty = false; const stamp = new Date(now).toISOString();
+      for (const g of list) { const p = this.store.getPerson(tenant, g.personId), name = p ? `${p.firstName} ${p.lastName}`.trim() : 'Someone', due = g.from < today || (g.from === today && (g.time ?? '00:00') <= clock);
+        if (g.state === 'pending' && due) { const set = (state: Grant['state'], reason?: string) => { (g as Grant).state = state; g.decidedAt = stamp; if (reason) g.reason = reason; dirty = true; moved++; };
+          if (!p || p.status === 'deleted') set('rejected', 'the person is no longer on file'); else if (g.profileId && !profs.has(g.profileId)) set('rejected', 'its access profile was removed');
+          else if (p.rosterApplied === g.id) { set('accepted'); for (const o of list) if (o !== g && o.personId === g.personId && o.state === 'accepted') { o.state = 'expired'; o.decidedAt = stamp; } }
+          else if (!(p.profileRoster ?? []).some(r => r.id === g.id)) set('expired', 'a later change took its place before it came into force');
+          if ((g.state as string) === 'rejected' && !g.notified) { g.notified = true; this.notify?.(tenant, `Roster access change refused: ${name}`, `The roster asked for ${name}'s access to change on ${g.from}${g.time ? ' at ' + g.time : ''}, and it could not be done: ${g.reason}. Their access has not changed. The roster itself is unchanged.`); } }
+        if (g.state === 'accepted' && !g.delivered) { const bad = failing.get(g.personId), age = now - Date.parse(g.decidedAt ?? stamp);
+          if (bad && g.problem !== bad) { g.problem = bad; dirty = true; if (!g.notified && age > 120_000) { g.notified = true; this.notify?.(tenant, `Roster access change has not reached a terminal: ${name}`, `${name}'s access changed on ${g.from}${g.time ? ' at ' + g.time : ''} as the roster asked, but a terminal has not taken the change yet (${bad}). Until it does, that terminal works on what it had before. It is tried again automatically; see Sync.`); } }
+          else if (!bad && age > 120_000) { g.delivered = true; delete g.problem; dirty = true; } } }
+      if (dirty) this.store.setSetting(tenant, 'shiftreg.grants.' + wk, JSON.stringify(list)); }
+    return moved;
+  }
+  accessTickAll(now = Date.now()) { for (const t of this.store.tenants()) { try { this.accessTick(t, now); } catch (e) { console.error('roster access error', t, e); } } }
+  /** Approved overtime: let a published shift's access window run to a later time (or back to the shift's end, with no time). Takes effect at once. Only where access follows the shift to the minute. */
+  extend(tenant: string, input: any, actor: string, now = Date.now()) {
+    const link = this.accessLink(tenant); if (!link.enabled || link.mode !== 'window') throw new HttpError(409, 'access windows are not switched on: under "Access from the roster", choose access around each shift');
+    const start = this.start(input?.start), doc = this.load(tenant, start), a = doc.assignments.find(x => x.id === String(input?.id ?? '')), l = a && this.live(a); if (!a || !l || !l.personId) throw new HttpError(404, 'that shift is not published, or is no longer on the roster');
+    const until = input?.until ? String(input.until) : ''; if (until && !HHMM.test(until)) throw new HttpError(400, 'the time must be HH:MM');
+    const ext = { ...(doc.extend ?? {}) }; if (until) ext[a.id] = until; else delete ext[a.id]; doc.extend = ext; this.save(tenant, start, doc);
+    this.store.audit(tenant, actor, 'shiftreg.extend', { date: l.date, personId: l.personId, until: until || null }); return { until, access: this.syncAccess(tenant, start, now) };
   }
 
   // ---- rotating patterns

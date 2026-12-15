@@ -105,6 +105,7 @@ const whatsapp = new WhatsAppService(store, { platformTenant: process.env.ACCESS
 visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, kind, params, now);
 const telegram = new TelegramService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM }); visits.telegram = (t, host, kind, params, now) => telegram.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
 const reports = new ReportService(store), tna = new TnaService(svc), shiftreg = new ShiftRegisterService(svc, tna); tna.roster = shiftreg;
+shiftreg.notify = (t, subject, text) => { try { lifecycle.notify(t, 'roster_access', subject, text, []); } catch (e) { console.error('roster access notice error', e); } };
 const areas = new AreaMonitor(svc, reports);
 // Licensing is on when the supplier's own tenant is named. Its full admins are the super admins.
 // Licence keys: the supplier's public key, from the environment or from licence-public.pem beside the program. Only used where there is no platform tenant.
@@ -189,7 +190,7 @@ setInterval(() => { telegram.poll().catch(e => console.error('telegram error', e
 setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
-setInterval(() => { profiles.applyAll(); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
+setInterval(() => { profiles.applyAll(); shiftreg.accessTickAll(); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
 // certificates and permits: once a day, tell terminals and people what has come due or run out. Managers and supervisors hear about their own people.
 svc.compliance.mail = (t, subject, text, extraTo, now) => { lifecycle.notify(t, 'compliance', subject, text, extraTo, now); };
 if (licence.enabled) svc.compliance.licensed = t => licence.isPlatform(t) || licence.has(t, 'compliance');
