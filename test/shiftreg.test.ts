@@ -237,3 +237,24 @@ test('access windows to the minute, a profile per branch, approved overtime, and
   at('2026-11-06T05:31:00Z'); const refused = sr.grantList(T, '2026-11-02').filter(v => v.state === 'rejected'); assert.deepEqual(refused.map(v => [v.person, v.reason]), [['Jay T', 'its access profile was removed']]);
   assert.deepEqual(notes, ['Roster access change refused: Jay T']); at('2026-11-06T05:35:00Z'); assert.equal(notes.length, 1, 'told once');
 });
+
+test('roster cost, demand, fatigue and how the work is shared', () => {
+  const { sr, tna, office, night, person, fails } = setup(), ann = person('Ann'), bob = person('Bob'), cas = person('Cas'); sr.setCategory(T, { personIds: [ann.id, bob.id], category: 'permanent' }); sr.setCategory(T, { personIds: [cas.id], category: 'casual' });
+  // pay: R100 an hour for permanent, Bob on his own R150; casual has no rate. Sunday is paid double (the Time Register rule).
+  fails(() => sr.setPay(T, { rates: { permanent: -5 } }), 400, /Permanent rate: 0 to/); const pay = sr.setPay(T, { rates: { permanent: 100 }, people: { [bob.id]: 150 }, budget: 3000 }); assert.deepEqual([pay.rates, pay.people[bob.id], pay.budget, pay.currency], [{ permanent: 100 }, 150, 3000, 'R']);
+  sr.assign(T, { personId: ann.id, date: '2026-11-02', shiftId: office.id }); sr.assign(T, { personId: bob.id, date: '2026-11-02', shiftId: office.id }); sr.assign(T, { personId: ann.id, date: '2026-11-08', shiftId: office.id }); sr.assign(T, { personId: cas.id, date: '2026-11-03', shiftId: office.id });
+  assert.equal((sr.week(T, '2026-11-02') as any).cost, undefined, 'not shown unless asked for by an administrator'); assert.equal((sr.week(T, '2026-11-02', () => true, true) as any).cost, undefined, 'nor to a user limited to some people');
+  const c = (sr.week(T, '2026-11-02', undefined, true) as any).cost; assert.deepEqual([c.total, c.byDay[0], c.byDay[6], c.byCategory, c.budget, c.over, c.unpriced], [3600, 2000, 1600, { permanent: 3600 }, 3000, 600, 1], 'Mon 8 h x 100 + 8 h x 150; Sun 8 h x 100 x 2; the casual has no rate');
+  // demand: the office shift needs 3 on Monday and 2 on Tuesday; two are rostered on Monday and one on Tuesday
+  fails(() => sr.setDemand(T, { demand: { [office.id]: [5000] } }), 400, /0 to 999/); sr.setDemand(T, { demand: { [office.id]: [3, 2, 0, 0, 0, 0, 0], nope: [1] } }); assert.deepEqual(sr.demand(T), { [office.id]: [3, 2, 0, 0, 0, 0, 0] });
+  assert.deepEqual(sr.week(T, '2026-11-02').short, [1, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(sr.openFromDemand(T, '2026-11-02'), { places: 2, shifts: 2 }); assert.deepEqual(sr.week(T, '2026-11-02').short, [0, 0, 0, 0, 0, 0, 0]); assert.deepEqual(sr.openFromDemand(T, '2026-11-02'), { places: 0, shifts: 0 }, 'twice adds nothing');
+  // fatigue: Cas on seven days in a row, then five nights in a row, against limits of 6 and 4
+  for (const d of ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15']) sr.assign(T, { personId: cas.id, date: d, shiftId: office.id });
+  const texts = (wk: string) => sr.week(T, wk).issues.map(i => i.text).join(' | '); assert.match(texts('2026-11-09'), /Cas T works more than 6 days in a row, up to 2026-11-15/);
+  for (const d of ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']) sr.assign(T, { personId: bob.id, date: d, shiftId: night.id }); assert.match(texts('2026-11-16'), /Bob T works more than 4 night shifts in a row, up to 2026-11-20/);
+  assert.deepEqual([sr.setSettings(T, { maxDaysInRow: 10, maxNightsInRow: 7 }).maxDaysInRow, /in a row/.test(texts('2026-11-09') + texts('2026-11-16'))], [10, false]); fails(() => sr.setSettings(T, { maxDaysInRow: 0 }), 400, /1 to 31/);
+  // how the work was shared over the three weeks to 22 November
+  const f = sr.fairness(T, '2026-11-16', 3); assert.deepEqual([f.from, f.to], ['2026-11-02', '2026-11-22']);
+  assert.deepEqual(f.rows.map(r => [r.name, r.categoryName, r.hours, r.shifts, r.nights, r.weekend, r.categoryAverage]), [['Bob T', 'Permanent', 45.5, 6, 5, 0, 30.8], ['Ann T', 'Permanent', 16, 2, 0, 1, 30.8], ['Cas T', 'Casual', 64, 8, 0, 2, 64]]); void tna;
+});

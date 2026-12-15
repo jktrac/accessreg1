@@ -612,7 +612,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'shiftreg' && opts.shiftreg) {                           // the roster: drafted by an operator, published by an administrator
         const sr = opts.shiftreg, keep = scope ? (id: string) => scope.hasPerson(id) : undefined, wk = url.searchParams.get('start') ?? new Date(Date.now() + (opts.tna?.rules(tenant).tzOffsetMinutes ?? 120) * 60_000).toISOString().slice(0, 10);
-        if (b === 'week' && m === 'GET') return send(200, { ...sr.week(tenant, wk, keep), canEdit: me.role !== 'viewer', canPublish: me.role === 'admin' && !scope });
+        const boss = me.role === 'admin' && !scope && !me.access;   // pay rates and cost are for full administrators only
+        if (b === 'week' && m === 'GET') return send(200, { ...sr.week(tenant, wk, keep, boss), canEdit: me.role !== 'viewer', canPublish: me.role === 'admin' && !scope, canPay: boss });
+        if (b === 'pay' && m === 'GET') { if (!boss) throw new HttpError(403, 'forbidden'); return send(200, sr.pay(tenant)); }
+        if (b === 'pay' && m === 'POST') { if (!boss) throw new HttpError(403, 'forbidden'); return send(200, sr.setPay(tenant, body, actor)); }
+        if (b === 'demand' && !c && m === 'GET') return send(200, sr.demand(tenant));
+        if (b === 'demand' && !c && m === 'POST') { need('admin'); return send(200, sr.setDemand(tenant, body, actor)); }
+        if (b === 'demand' && c === 'open' && m === 'POST') { if (scope) throw new HttpError(403, 'adding open shifts is for a user who sees every person'); return send(200, sr.openFromDemand(tenant, body?.start, actor)); }
+        if (b === 'fairness' && m === 'GET') return send(200, sr.fairness(tenant, wk, url.searchParams.get('weeks') ?? 4, keep));
         if (b === 'history' && m === 'GET') return send(200, sr.history(tenant, wk));
         if (b === 'assign' && m === 'POST') return send(200, sr.assign(tenant, body, actor, keep));
         if (b === 'remove' && m === 'POST') return send(200, sr.remove(tenant, body, actor, keep));

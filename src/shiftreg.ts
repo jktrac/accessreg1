@@ -16,9 +16,11 @@ import { siteOffset } from './reports.ts';
 /** The categories of employment. Each has the weekly hours its people are rostered for, and the list is kept in the order they are given work: the first category is filled first. */
 export const EMP_CATEGORIES: Record<string, string> = { permanent: 'Permanent', permanent_pt: 'Permanent Part Time', part_time: 'Part Time', casual: 'Casual', seasonal: 'Seasonal' };
 export interface CategoryRule { id: string; name: string; weeklyHours: number }
-export interface RosterSettings { /** Fewer hours than this between two shifts is flagged. */ minRestHours: number; /** More rostered hours than this in a week is flagged. */ maxWeekHours: number; /** In the order they are given work. */ categories: CategoryRule[] }
+export interface RosterSettings { /** Fewer hours than this between two shifts is flagged. */ minRestHours: number; /** More rostered hours than this in a week is flagged. */ maxWeekHours: number; /** More working days in a row than this is flagged. */ maxDaysInRow: number; /** More night shifts in a row than this is flagged. */ maxNightsInRow: number; /** In the order they are given work. */ categories: CategoryRule[] }
+/** What an hour costs, for the forecast on the roster: a rate per employment category, a rate of their own for some people, and the week's budget. Only administrators see any of it. */
+export interface PaySettings { rates: Record<string, number>; people: Record<string, number>; budget: number; currency: string }
 // Starting values only: each employer sets its own hours and order.
-export const DEFAULT_ROSTER_SETTINGS: RosterSettings = { minRestHours: 12, maxWeekHours: 45, categories: [['permanent', 40], ['permanent_pt', 30], ['part_time', 24], ['casual', 16], ['seasonal', 16]].map(([id, h]) => ({ id: id as string, name: EMP_CATEGORIES[id as string], weeklyHours: h as number })) };
+export const DEFAULT_ROSTER_SETTINGS: RosterSettings = { minRestHours: 12, maxWeekHours: 45, maxDaysInRow: 6, maxNightsInRow: 4, categories: [['permanent', 40], ['permanent_pt', 30], ['part_time', 24], ['casual', 16], ['seasonal', 16]].map(([id, h]) => ({ id: id as string, name: EMP_CATEGORIES[id as string], weeklyHours: h as number })) };
 type Slot = { personId: string | null; shiftId: string; places?: number; note?: string };
 export interface Assignment extends Slot {
   id: string; date: string;
@@ -61,7 +63,7 @@ export class ShiftRegisterService {
   settings(tenant: string): RosterSettings { let s: any = {}; try { s = JSON.parse(this.store.getSetting(tenant, 'shiftreg.settings') ?? '{}'); } catch { /* defaults */ }
     const saved: { id: string; weeklyHours: number }[] = Array.isArray(s.categories) ? s.categories.filter((c: any) => EMP_CATEGORIES[c?.id]) : [], def = DEFAULT_ROSTER_SETTINGS.categories;
     const categories = [...saved, ...def.filter(c => !saved.some(x => x.id === c.id))].map(c => ({ id: c.id, name: EMP_CATEGORIES[c.id], weeklyHours: Number(c.weeklyHours) }));
-    return { minRestHours: s.minRestHours ?? DEFAULT_ROSTER_SETTINGS.minRestHours, maxWeekHours: s.maxWeekHours ?? DEFAULT_ROSTER_SETTINGS.maxWeekHours, categories }; }
+    return { minRestHours: s.minRestHours ?? DEFAULT_ROSTER_SETTINGS.minRestHours, maxWeekHours: s.maxWeekHours ?? DEFAULT_ROSTER_SETTINGS.maxWeekHours, maxDaysInRow: s.maxDaysInRow ?? DEFAULT_ROSTER_SETTINGS.maxDaysInRow, maxNightsInRow: s.maxNightsInRow ?? DEFAULT_ROSTER_SETTINGS.maxNightsInRow, categories }; }
   setSettings(tenant: string, input: any, actor = 'system'): RosterSettings {
     const cur = this.settings(tenant), rest = input?.minRestHours === undefined ? cur.minRestHours : Number(input.minRestHours), week = input?.maxWeekHours === undefined ? cur.maxWeekHours : Number(input.maxWeekHours);
     if (!Number.isFinite(rest) || rest < 0 || rest > 24) throw new HttpError(400, 'rest between shifts: 0 to 24 hours');
@@ -69,7 +71,8 @@ export class ShiftRegisterService {
     let categories = cur.categories;
     if (input?.categories !== undefined) { const list = input.categories; if (!Array.isArray(list) || list.length !== cur.categories.length || new Set(list.map((c: any) => c?.id)).size !== list.length || !list.every((c: any) => EMP_CATEGORIES[c?.id])) throw new HttpError(400, 'send every category once, in the order they are given work');
       categories = list.map((c: any) => { const h = Number(c.weeklyHours); if (!Number.isFinite(h) || h < 0 || h > 112) throw new HttpError(400, `${EMP_CATEGORIES[c.id]}: 0 to 112 hours a week`); return { id: c.id, name: EMP_CATEGORIES[c.id], weeklyHours: Math.round(h * 2) / 2 }; }); }
-    const s = { minRestHours: Math.round(rest * 2) / 2, maxWeekHours: Math.round(week * 2) / 2, categories: categories.map(c => ({ id: c.id, weeklyHours: c.weeklyHours })) };
+    const inRow = (k: 'maxDaysInRow' | 'maxNightsInRow', label: string) => { const v = input?.[k] === undefined ? cur[k] : Math.round(Number(input[k])); if (!Number.isInteger(v) || v < 1 || v > 31) throw new HttpError(400, `${label}: 1 to 31`); return v; };
+    const s = { minRestHours: Math.round(rest * 2) / 2, maxWeekHours: Math.round(week * 2) / 2, maxDaysInRow: inRow('maxDaysInRow', 'working days in a row'), maxNightsInRow: inRow('maxNightsInRow', 'night shifts in a row'), categories: categories.map(c => ({ id: c.id, weeklyHours: c.weeklyHours })) };
     this.store.setSetting(tenant, 'shiftreg.settings', JSON.stringify(s)); this.store.audit(tenant, actor, 'shiftreg.settings', s); return this.settings(tenant);
   }
 
@@ -136,6 +139,9 @@ export class ShiftRegisterService {
         if (gap < 0) out.push({ level: 'block', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} is on two shifts at once: ${p.s.name} (${p.date}, ${p.s.start} to ${p.s.end}) and ${n.s.name} (${n.date}, ${n.s.start} to ${n.s.end}).` });
         else if (gap < set.minRestHours * 60) out.push({ level: 'warn', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} has ${Math.round(gap / 6) / 10} hours of rest between ${p.s.name} (${p.date}) and ${n.s.name} (${n.date}); your limit is ${set.minRestHours}.` }); }
       for (const x of list.filter(v => v.here)) { const w = away(pid, x.date, x.s); if (w) out.push({ level: w.level, personId: pid, date: x.date, ids: [x.id], text: w.kind === 'leave' ? `${who} is on leave on ${x.date} (${w.text}) and is rostered for ${x.s.name}.` : `${who} is rostered for ${x.s.name} on ${x.date} outside their availability (${w.text.toLowerCase()}).` }); }
+      const onDay = new Map(list.map(v => [v.date, hm(v.s.end) <= hm(v.s.start)])), run = (d: string, nights: boolean) => { let n = 0; for (let x = d; onDay.has(x) && (!nights || onDay.get(x)); x = addDays(x, -1)) n++; return n; };
+      for (const x of list.filter(v => v.here)) { if (run(x.date, false) === set.maxDaysInRow + 1) out.push({ level: 'warn', personId: pid, date: x.date, ids: [x.id], text: `${who} works more than ${set.maxDaysInRow} days in a row, up to ${x.date}.` });
+        if (onDay.get(x.date) && run(x.date, true) === set.maxNightsInRow + 1) out.push({ level: 'warn', personId: pid, date: x.date, ids: [x.id], text: `${who} works more than ${set.maxNightsInRow} night shifts in a row, up to ${x.date}.` }); }
       const mine = list.filter(v => v.here), total = mine.reduce((t, v) => t + paidMin(v.s), 0);
       const cat = catOf.get(pid); if (cat && total > cat.weeklyHours * 60 && total <= set.maxWeekHours * 60) out.push({ level: 'warn', personId: pid, date: mine[0].date, ids: mine.map(v => v.id), text: `${who} is rostered for ${Math.round(total / 6) / 10} hours this week; ${cat.name} is set to ${cat.weeklyHours}.` });
       if (total > set.maxWeekHours * 60) out.push({ level: 'warn', personId: pid, date: mine[0].date, ids: mine.map(v => v.id), text: `${who} is rostered for ${Math.round(total / 6) / 10} hours this week; your limit is ${set.maxWeekHours}.` }); }
@@ -143,7 +149,7 @@ export class ShiftRegisterService {
   }
 
   /** One week for the planning screen. `keep` limits it to the people a user may see. */
-  week(tenant: string, startIn: unknown, keep?: (personId: string) => boolean) {
+  week(tenant: string, startIn: unknown, keep?: (personId: string) => boolean, showCost = false) {
     const start = this.start(startIn), doc = this.load(tenant, start), shifts = this.tna.shifts(tenant), byId = new Map(shifts.map(s => [s.id, s]));
     const all = this.people(tenant), names = new Map(all.map(p => [p.id, `${p.firstName} ${p.lastName}`.trim()])), people = all.filter(p => !keep || keep(p.id));
     const seen = new Set(people.map(p => p.id)), mine = (pid: string | null) => pid === null ? !keep : seen.has(pid);
@@ -158,6 +164,11 @@ export class ShiftRegisterService {
     return { start, days, holidays: days.filter(d => this.svc.holidays.is(tenant, d, 'tna')), shifts: shifts.map(s => ({ id: s.id, name: s.name, start: s.start, end: s.end, breakMinutes: s.breakMinutes, hours: Math.round(paidMin(s) / 6) / 10 })),
       people: people.map(p => ({ id: p.id, name: names.get(p.id)!, employeeNo: p.employeeNo ?? '', department: p.department ?? '', shiftId: p.shiftId ?? null, category: order.has((p as any).empCategory) ? (p as any).empCategory as string : '', hours: hrs(mins.get(p.id) ?? 0), rank: rank(p) })).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)),
       away: (() => { const f = this.away(tenant), o: Record<string, Record<string, { kind: string; text: string }>> = {}; for (const p of people) for (const d of days) { const w = f(p.id, d); if (w) (o[p.id] ??= {})[d] = { kind: w.kind, text: w.text }; } return o; })(),
+      short: (() => { const dem = this.demand(tenant); return days.map((d, i) => shifts.reduce((t, sh) => { const need = dem[sh.id]?.[i] ?? 0; return t + Math.max(0, need - plan.filter(p => p.date === d && p.shiftId === sh.id).reduce((n, p) => n + (p.personId ? 1 : p.places ?? 1), 0)); }, 0)); })(),
+      ...(showCost && !keep ? { cost: (() => { const pay = this.pay(tenant), rules = this.tna.rules(tenant), catOfP = new Map(people.map(p => [p.id, (p as any).empCategory as string | undefined])), byDay = days.map(() => 0), byCat: Record<string, number> = {}, unpriced = new Set<string>();
+        for (const a of plan) { const sh = a.personId ? byId.get(a.shiftId) : undefined; if (!sh || !a.personId) continue; const cat = catOfP.get(a.personId) ?? '', rate = pay.people[a.personId] ?? pay.rates[cat]; if (!rate) { unpriced.add(a.personId); continue; }
+          const mult = this.svc.holidays.is(tenant, a.date, 'tna') ? rules.holidayRate : new Date(a.date + 'T00:00:00Z').getUTCDay() === 0 ? rules.sundayRate : 1, c = paidMin(sh) / 60 * rate * mult; byDay[days.indexOf(a.date)] += c; byCat[cat] = (byCat[cat] ?? 0) + c; }
+        const r2 = (n: number) => Math.round(n * 100) / 100, total = r2(byDay.reduce((t, n) => t + n, 0)); return { currency: pay.currency, total, budget: pay.budget, over: pay.budget ? r2(total - pay.budget) : null, byDay: byDay.map(r2), byCategory: Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, r2(v)])), unpriced: unpriced.size }; })() } : {}),
       access: (() => { const l = this.accessLink(tenant); return { enabled: l.enabled, mode: l.mode }; })(), extend: doc.extend ?? {},
       categories, assignments, issues, totals, pending: assignments.filter(a => a.state !== 'published').length, version: doc.history.length, published: doc.history.length ? doc.history[doc.history.length - 1] : null, settings: set };
   }
@@ -289,6 +300,37 @@ export class ShiftRegisterService {
     const until = input?.until ? String(input.until) : ''; if (until && !HHMM.test(until)) throw new HttpError(400, 'the time must be HH:MM');
     const ext = { ...(doc.extend ?? {}) }; if (until) ext[a.id] = until; else delete ext[a.id]; doc.extend = ext; this.save(tenant, start, doc);
     this.store.audit(tenant, actor, 'shiftreg.extend', { date: l.date, personId: l.personId, until: until || null }); return { until, access: this.syncAccess(tenant, start, now) };
+  }
+
+  // ---- pay rates and the cost of a roster (administrators only)
+  pay(tenant: string): PaySettings { let s: any = {}; try { s = JSON.parse(this.store.getSecretSetting(tenant, 'shiftreg.pay') ?? '{}'); } catch { /* none */ } return { rates: s.rates ?? {}, people: s.people ?? {}, budget: s.budget ?? 0, currency: s.currency ?? 'R' }; }
+  setPay(tenant: string, input: any, actor = 'system'): PaySettings {
+    const cur = this.pay(tenant), money = (v: unknown, label: string, max: number) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > max) throw new HttpError(400, `${label}: 0 to ${max}`); return Math.round(n * 100) / 100; };
+    const rates = { ...cur.rates }; for (const [k, v] of Object.entries(input?.rates ?? {})) { if (!EMP_CATEGORIES[k]) continue; const n = money(v, EMP_CATEGORIES[k] + ' rate', 100000); if (n) rates[k] = n; else delete rates[k]; }
+    const people = { ...cur.people }; for (const [k, v] of Object.entries(input?.people ?? {})) { if (!this.store.getPerson(tenant, k)) continue; const n = v === null || v === '' ? 0 : money(v, 'the person\'s rate', 100000); if (n) people[k] = n; else delete people[k]; }
+    const s: PaySettings = { rates, people, budget: input?.budget === undefined ? cur.budget : money(input.budget, 'the weekly budget', 1e9), currency: input?.currency === undefined ? cur.currency : String(input.currency).trim().slice(0, 4) || 'R' };
+    this.store.setSecretSetting(tenant, 'shiftreg.pay', JSON.stringify(s)); this.store.audit(tenant, actor, 'shiftreg.pay', { categories: Object.keys(rates).length, people: Object.keys(people).length }); return s;   // the audit log says that rates changed, never what they are
+  }
+  // ---- demand: how many people each shift needs on each day of the week (Monday first)
+  demand(tenant: string): Record<string, number[]> { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.demand') ?? '{}'); } catch { return {}; } }
+  setDemand(tenant: string, input: any, actor = 'system') { const shifts = new Set(this.tna.shifts(tenant).map(s => s.id)), out: Record<string, number[]> = {};
+    for (const [sid, list] of Object.entries(input?.demand ?? {})) { if (!shifts.has(sid) || !Array.isArray(list)) continue; const row = Array.from({ length: 7 }, (_, i) => { const n = Math.round(Number(list[i] ?? 0)); if (!Number.isInteger(n) || n < 0 || n > 999) throw new HttpError(400, 'people needed: 0 to 999'); return n; }); if (row.some(Boolean)) out[sid] = row; }
+    this.store.setSetting(tenant, 'shiftreg.demand', JSON.stringify(out)); this.store.audit(tenant, actor, 'shiftreg.demand', { shifts: Object.keys(out).length }); return out; }
+  /** Add open shifts to a week for what the demand asks beyond the people already rostered and the places already open. Drafts; running it twice adds nothing. */
+  openFromDemand(tenant: string, startIn: unknown, actor = 'system') {
+    const start = this.start(startIn), doc = this.load(tenant, start), dem = this.demand(tenant), shifts = new Set(this.tna.shifts(tenant).map(s => s.id)); let places = 0, shiftsAdded = 0;
+    for (const [sid, row] of Object.entries(dem)) { if (!shifts.has(sid)) continue; row.forEach((need, i) => { const date = addDays(start, i), have = doc.assignments.reduce((n, a) => { const p = this.planned(a); return p && p.date === date && p.shiftId === sid ? n + (p.personId ? 1 : p.places ?? 1) : n; }, 0), more = need - have; if (more <= 0) return;
+      const open = doc.assignments.find(a => a.date === date && !a.personId && a.shiftId === sid && a.state === 'draft'); if (open) open.places = (open.places ?? 1) + more; else { doc.assignments.push({ id: randomUUID(), date, state: 'draft', personId: null, shiftId: sid, places: more }); shiftsAdded++; } places += more; }); }
+    if (places) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.demand.open', { start, places }); return { places, shifts: shiftsAdded };
+  }
+  /** How the work has been shared over the last weeks (the planned roster, this week included): hours, shifts, nights and weekend days for each person, with the average of their category beside it. */
+  fairness(tenant: string, startIn: unknown, weeksIn: unknown = 4, keep?: (personId: string) => boolean) {
+    const start = this.start(startIn), weeks = Math.min(12, Math.max(1, Math.round(Number(weeksIn) || 4))), shifts = new Map(this.tna.shifts(tenant).map(s => [s.id, s])), set = this.settings(tenant), tally = new Map<string, { min: number; shifts: number; nights: number; weekend: number }>();
+    for (let w = 0; w < weeks; w++) for (const a of this.load(tenant, addDays(start, -7 * w)).assignments) { const p = this.planned(a), s = p && shifts.get(p.shiftId); if (!p || !s || !p.personId) continue; const t = tally.get(p.personId) ?? { min: 0, shifts: 0, nights: 0, weekend: 0 }, dow = new Date(p.date + 'T00:00:00Z').getUTCDay();
+      t.min += paidMin(s); t.shifts++; if (hm(s.end) <= hm(s.start)) t.nights++; if (dow === 0 || dow === 6) t.weekend++; tally.set(p.personId, t); }
+    const rows = this.people(tenant).filter(p => !keep || keep(p.id)).map(p => { const t = tally.get(p.id) ?? { min: 0, shifts: 0, nights: 0, weekend: 0 }, cat = set.categories.find(c => c.id === (p as any).empCategory); return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), category: cat?.id ?? '', categoryName: cat?.name ?? 'No category', rank: cat ? set.categories.indexOf(cat) : 99, hours: Math.round(t.min / 6) / 10, shifts: t.shifts, nights: t.nights, weekend: t.weekend }; });
+    const avg = new Map<string, number>(); for (const c of new Set(rows.map(r => r.category))) { const l = rows.filter(r => r.category === c); avg.set(c, Math.round(l.reduce((t, r) => t + r.hours, 0) / l.length * 10) / 10); }
+    return { from: addDays(start, -7 * (weeks - 1)), to: addDays(start, 6), weeks, rows: rows.map(r => ({ ...r, categoryAverage: avg.get(r.category) ?? 0 })).sort((a, b) => a.rank - b.rank || b.hours - a.hours || a.name.localeCompare(b.name)) };
   }
 
   // ---- rotating patterns
