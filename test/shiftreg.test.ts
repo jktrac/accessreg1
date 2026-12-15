@@ -129,3 +129,32 @@ test('employment categories: weekly hours each, and open shifts given out in the
   sr.publish(T, '2026-11-02', 'boss'); sr.setCategory(T, { personIds: [nil.id], category: 'permanent' }); sr.fill(T, '2026-11-02');
   assert.deepEqual(sr.week(T, '2026-11-02').assignments.filter(a => a.shiftId === late.id).map(a => [a.personId === nil.id ? 'Nil' : a.personId, a.state, a.places ?? 0]).sort((x, y) => String(x[1]).localeCompare(String(y[1]))), [[null, 'changed', 1], ['Nil', 'draft', 0]]);
 });
+
+test('availability and leave: checked on the roster, respected by the fill, and leave is not an absence', () => {
+  const { sr, tna, office, night, person, day, fails } = setup(), ann = person('Ann'), bob = person('Bob'); sr.setCategory(T, { personIds: [ann.id, bob.id], category: 'permanent' });
+  // a normal week: Ann never on Wednesdays, and on Thursdays only 07:00 to 18:00
+  fails(() => sr.setAvailability(T, { personId: ann.id, days: { 4: { kind: 'window', from: '18:00', to: '07:00' } } }), 400, /Thursday: give a start and a later end/);
+  const a = sr.setAvailability(T, { personId: ann.id, days: { 3: { kind: 'none' }, 4: { kind: 'window', from: '07:00', to: '18:00' } } }); assert.deepEqual([a.days[3], a.days[4], a.days[1]], [{ kind: 'none' }, { kind: 'window', from: '07:00', to: '18:00' }, { kind: 'any' }]);
+  // time off: Bob on annual leave Mon to Tue; Ann not available on Friday
+  fails(() => sr.addTimeOff(T, { personId: bob.id, from: '2026-11-03', to: '2026-11-02' }), 400, /before the first/); fails(() => sr.addTimeOff(T, { personId: 'ghost', from: '2026-11-03' }), 404, /person not found/);
+  const lv = sr.addTimeOff(T, { personId: bob.id, from: '2026-11-02', to: '2026-11-03', type: 'annual' }, 'hr'); sr.addTimeOff(T, { personId: ann.id, from: '2026-11-06', kind: 'unavailable', note: 'Exam' }, 'hr');
+  assert.deepEqual(sr.person(T, bob.id).timeOff.map(o => [o.from, o.to, o.kind, o.type, o.by]), [['2026-11-02', '2026-11-03', 'leave', 'annual', 'hr']]);
+  let wk = sr.week(T, '2026-11-02'); assert.deepEqual([wk.away[bob.id]['2026-11-02'], wk.away[ann.id]['2026-11-04'].kind, wk.away[ann.id]['2026-11-05'].text, wk.away[ann.id]['2026-11-06'].text], [{ kind: 'leave', text: 'Annual leave' }, 'unavailable', 'Available 07:00 to 18:00', 'Not available: Exam']);
+
+  // by hand: a shift on leave stops publishing; outside availability is a warning (the office day fits Thursday's window, a night shift does not)
+  sr.assign(T, { personId: bob.id, date: '2026-11-02', shiftId: office.id }); sr.assign(T, { personId: ann.id, date: '2026-11-04', shiftId: office.id }); const thu = sr.assign(T, { personId: ann.id, date: '2026-11-05', shiftId: office.id });
+  wk = sr.week(T, '2026-11-02'); assert.deepEqual(wk.issues.map(i => [i.level, i.date]), [['block', '2026-11-02'], ['warn', '2026-11-04']]); assert.match(wk.issues[0].text, /Bob T is on leave on 2026-11-02 \(Annual leave\)/);
+  fails(() => sr.publish(T, '2026-11-02', 'boss'), 409, /cannot be published yet: Bob T is on leave/);
+  sr.assign(T, { id: thu.id, personId: ann.id, date: '2026-11-05', shiftId: night.id }); assert.match(sr.week(T, '2026-11-02').issues.map(i => i.text).join(' '), /Night on 2026-11-05 outside their availability \(available 07:00 to 18:00\)/);
+  for (const x of sr.week(T, '2026-11-02').assignments) sr.remove(T, { start: '2026-11-02', id: x.id });
+
+  // the fill leaves people out on days they are away: Monday goes to Ann only, Wednesday to Bob only, Friday to Bob only
+  for (const d of ['2026-11-02', '2026-11-04', '2026-11-06']) sr.assign(T, { date: d, shiftId: office.id, places: 2 });
+  sr.fill(T, '2026-11-02'); wk = sr.week(T, '2026-11-02'); const on = (id: string) => wk.assignments.filter(x => x.personId === id).map(x => x.date).sort();
+  assert.deepEqual([on(ann.id), on(bob.id), wk.issues.length], [['2026-11-02'], ['2026-11-04', '2026-11-06'], 0]);
+
+  // Time Register: Bob has his fixed office shift and no roster that week once the drafts are gone; his leave days are not absences
+  for (const x of sr.week(T, '2026-11-02').assignments) sr.remove(T, { start: '2026-11-02', id: x.id });
+  const mon = day(bob.id, '2026-11-02'), wed = day(bob.id, '2026-11-04'); assert.deepEqual([mon.status, mon.note, wed.status], ['rest', 'on leave: Annual leave', 'absent']);
+  sr.removeTimeOff(T, lv.id); assert.equal(day(bob.id, '2026-11-02').status, 'absent'); fails(() => sr.removeTimeOff(T, lv.id), 404, /no longer on file/); void tna;
+});

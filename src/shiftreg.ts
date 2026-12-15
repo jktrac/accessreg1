@@ -26,6 +26,12 @@ export interface Assignment extends Slot {
   /** What is in force while a change waits. */ was?: Slot;
 }
 export interface Publication { version: number; at: string; by: string; changes: { kind: 'added' | 'changed' | 'cancelled'; date: string; person: string; shift: string; before?: string }[] }
+/** When a person can work, by day of the week (0 = Sunday): any time, not at all, or between two times. */
+export type DayRule = { kind: 'any' | 'none' | 'window'; from?: string; to?: string };
+/** Days a person is away. Leave stops a shift being published on those dates; "unavailable" is a warning the planner can overrule. */
+export interface TimeOff { id: string; personId: string; from: string; to: string; kind: 'leave' | 'unavailable'; type?: string; note?: string; by: string; at: string }
+export const LEAVE_TYPES: Record<string, string> = { annual: 'Annual leave', sick: 'Sick leave', family: 'Family responsibility leave', unpaid: 'Unpaid leave', study: 'Study leave', other: 'Other leave' };
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DOWN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 interface WeekDoc { assignments: Assignment[]; history: Publication[] }
 export interface Issue { level: 'block' | 'warn'; personId: string | null; date: string; ids: string[]; text: string }
 
@@ -68,9 +74,51 @@ export class ShiftRegisterService {
   /** What is in force now (the published view), or nothing if it has never been published. */
   private live(a: Assignment): (Slot & { id: string; date: string }) | undefined { return a.state === 'draft' ? undefined : a.state === 'published' ? a : { id: a.id, date: a.date, ...(a.was ?? a) }; }
 
+  // ---- availability and leave
+  private avail(tenant: string): Record<string, Record<string, DayRule>> { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.avail') ?? '{}'); } catch { return {}; } }
+  private offs(tenant: string): TimeOff[] { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.timeoff') ?? '[]'); } catch { return []; } }
+  private known(tenant: string, id: unknown, keep?: (personId: string) => boolean) { const p = this.store.getPerson(tenant, String(id ?? '')); if (!p || p.status === 'deleted' || (keep && !keep(p.id))) throw new HttpError(404, 'person not found'); return p; }
+  /** One person's weekly availability and their time off, newest first. */
+  person(tenant: string, id: string, keep?: (personId: string) => boolean) { const p = this.known(tenant, id, keep), days = this.avail(tenant)[p.id] ?? {};
+    return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), days: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, days[d] ?? { kind: 'any' }])), timeOff: this.offs(tenant).filter(o => o.personId === p.id).sort((a, b) => a.from < b.from ? 1 : -1), leaveTypes: LEAVE_TYPES }; }
+  setAvailability(tenant: string, input: any, actor = 'system', keep?: (personId: string) => boolean) {
+    const p = this.known(tenant, input?.personId, keep), all = this.avail(tenant), days: Record<string, DayRule> = {};
+    for (let d = 0; d < 7; d++) { const v = input?.days?.[d]; if (!v || v.kind === 'any') continue;
+      if (v.kind === 'none') days[d] = { kind: 'none' };
+      else if (v.kind === 'window') { if (!HHMM.test(String(v.from)) || !HHMM.test(String(v.to)) || v.from >= v.to) throw new HttpError(400, `${DOWN[d]}: give a start and a later end, as HH:MM`); days[d] = { kind: 'window', from: v.from, to: v.to }; }
+      else throw new HttpError(400, `${DOWN[d]}: choose any time, not available, or between two times`); }
+    if (Object.keys(days).length) all[p.id] = days; else delete all[p.id];
+    this.store.setSetting(tenant, 'shiftreg.avail', JSON.stringify(all)); this.store.audit(tenant, actor, 'shiftreg.availability', { personId: p.id, days: Object.keys(days).length }); return this.person(tenant, p.id);
+  }
+  addTimeOff(tenant: string, input: any, actor = 'system', keep?: (personId: string) => boolean, now = Date.now()) {
+    const p = this.known(tenant, input?.personId, keep), from = String(input?.from ?? ''), to = String(input?.to ?? input?.from ?? ''), kind = input?.kind === 'unavailable' ? 'unavailable' as const : 'leave' as const;
+    if (!DATE.test(from) || !DATE.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) throw new HttpError(400, 'the dates must be YYYY-MM-DD'); if (to < from) throw new HttpError(400, 'the last day is before the first');
+    if ((Date.parse(to) - Date.parse(from)) / DAY > 366) throw new HttpError(400, 'time off is limited to a year at a time');
+    const type = kind === 'leave' ? String(input?.type ?? 'annual') : undefined; if (type && !LEAVE_TYPES[type]) throw new HttpError(400, 'that kind of leave does not exist');
+    const note = input?.note ? String(input.note).trim().slice(0, 200) : undefined, list = this.offs(tenant), o: TimeOff = { id: randomUUID(), personId: p.id, from, to, kind, ...(type ? { type } : {}), ...(note ? { note } : {}), by: actor, at: new Date(now).toISOString() };
+    list.push(o); this.store.setSetting(tenant, 'shiftreg.timeoff', JSON.stringify(list)); this.store.audit(tenant, actor, 'shiftreg.timeoff.add', { personId: p.id, from, to, kind }); return o;
+  }
+  removeTimeOff(tenant: string, id: unknown, actor = 'system', keep?: (personId: string) => boolean) {
+    const list = this.offs(tenant), o = list.find(x => x.id === String(id ?? '')); if (!o || (keep && !keep(o.personId))) throw new HttpError(404, 'that time off is no longer on file');
+    this.store.setSetting(tenant, 'shiftreg.timeoff', JSON.stringify(list.filter(x => x !== o))); this.store.audit(tenant, actor, 'shiftreg.timeoff.remove', { personId: o.personId, from: o.from, to: o.to }); return { ok: true };
+  }
+  /** Why a person should not work on a date (and, given a shift, at its times): leave blocks, the rest warns. */
+  private away(tenant: string) {
+    const avail = this.avail(tenant), by = new Map<string, TimeOff[]>(); for (const o of this.offs(tenant)) { const l = by.get(o.personId) ?? []; l.push(o); by.set(o.personId, l); }
+    return (pid: string, date: string, s?: Shift): { level: 'block' | 'warn'; kind: 'leave' | 'unavailable' | 'window'; text: string } | undefined => {
+      const offs = (by.get(pid) ?? []).filter(o => o.from <= date && date <= o.to), leave = offs.find(o => o.kind === 'leave');
+      if (leave) return { level: 'block', kind: 'leave', text: LEAVE_TYPES[leave.type ?? 'other'] ?? 'Leave' }; if (offs.length) return { level: 'warn', kind: 'unavailable', text: 'Not available' + (offs[0].note ? `: ${offs[0].note}` : '') };
+      const r = avail[pid]?.[new Date(date + 'T00:00:00Z').getUTCDay()]; if (!r || r.kind === 'any') return undefined; if (r.kind === 'none') return { level: 'warn', kind: 'unavailable', text: 'Not available on this day of the week' };
+      return !s || s.start < r.from! || s.end > r.to! || s.end <= s.start ? { level: 'warn', kind: 'window', text: `Available ${r.from} to ${r.to}` } : undefined; };
+  }
+  /** For Time Register: the days people are on recorded leave in a period ("personId|date" to the kind of leave). */
+  leaveBetween(tenant: string, from: string, to: string) { const out = new Map<string, string>();
+    for (const o of this.offs(tenant)) if (o.kind === 'leave' && o.to >= from && o.from <= to) for (let d = o.from < from ? from : o.from; d <= o.to && d <= to; d = addDays(d, 1)) out.set(o.personId + '|' + d, LEAVE_TYPES[o.type ?? 'other'] ?? 'Leave');
+    return out; }
+
   /** Problems in the planned roster of one week, looking one week either side for overnight shifts and rest. */
   private issues(tenant: string, start: string, shifts: Map<string, Shift>, names: Map<string, string>): Issue[] {
-    const set = this.settings(tenant), catOf = new Map(this.people(tenant).map(p => [p.id, set.categories.find(c => c.id === (p as any).empCategory)])), out: Issue[] = [], per = new Map<string, { id: string; date: string; a: number; b: number; s: Shift; here: boolean }[]>();
+    const away = this.away(tenant), set = this.settings(tenant), catOf = new Map(this.people(tenant).map(p => [p.id, set.categories.find(c => c.id === (p as any).empCategory)])), out: Issue[] = [], per = new Map<string, { id: string; date: string; a: number; b: number; s: Shift; here: boolean }[]>();
     for (const [wk, here] of [[addDays(start, -7), false], [start, true], [addDays(start, 7), false]] as const)
       for (const x of this.load(tenant, wk).assignments) { const p = this.planned(x), s = p && shifts.get(p.shiftId); if (!p || !s || !p.personId) continue; const [a, b] = span(start, p.date, s); const l = per.get(p.personId) ?? []; l.push({ id: p.id, date: p.date, a, b, s, here }); per.set(p.personId, l); }
     for (const [pid, list] of per) { list.sort((x, y) => x.a - y.a); const who = names.get(pid) ?? 'Someone';
@@ -78,6 +126,7 @@ export class ShiftRegisterService {
       for (let i = 1; i < list.length; i++) { const p = list[i - 1], n = list[i]; if (!p.here && !n.here) continue; const gap = n.a - p.b;
         if (gap < 0) out.push({ level: 'block', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} is on two shifts at once: ${p.s.name} (${p.date}, ${p.s.start} to ${p.s.end}) and ${n.s.name} (${n.date}, ${n.s.start} to ${n.s.end}).` });
         else if (gap < set.minRestHours * 60) out.push({ level: 'warn', personId: pid, date: n.date, ids: [p.id, n.id], text: `${who} has ${Math.round(gap / 6) / 10} hours of rest between ${p.s.name} (${p.date}) and ${n.s.name} (${n.date}); your limit is ${set.minRestHours}.` }); }
+      for (const x of list.filter(v => v.here)) { const w = away(pid, x.date, x.s); if (w) out.push({ level: w.level, personId: pid, date: x.date, ids: [x.id], text: w.kind === 'leave' ? `${who} is on leave on ${x.date} (${w.text}) and is rostered for ${x.s.name}.` : `${who} is rostered for ${x.s.name} on ${x.date} outside their availability (${w.text.toLowerCase()}).` }); }
       const mine = list.filter(v => v.here), total = mine.reduce((t, v) => t + paidMin(v.s), 0);
       const cat = catOf.get(pid); if (cat && total > cat.weeklyHours * 60 && total <= set.maxWeekHours * 60) out.push({ level: 'warn', personId: pid, date: mine[0].date, ids: mine.map(v => v.id), text: `${who} is rostered for ${Math.round(total / 6) / 10} hours this week; ${cat.name} is set to ${cat.weeklyHours}.` });
       if (total > set.maxWeekHours * 60) out.push({ level: 'warn', personId: pid, date: mine[0].date, ids: mine.map(v => v.id), text: `${who} is rostered for ${Math.round(total / 6) / 10} hours this week; your limit is ${set.maxWeekHours}.` }); }
@@ -99,6 +148,7 @@ export class ShiftRegisterService {
       .map(c => ({ id: c.id, name: c.name, weeklyHours: c.weeklyHours, people: c.list.length, rosteredHours: hrs(c.list.reduce((t, p) => t + (mins.get(p.id) ?? 0), 0)), targetHours: c.weeklyHours * c.list.length, below: c.id ? c.list.filter(p => (mins.get(p.id) ?? 0) < c.weeklyHours * 60).length : 0 }));
     return { start, days, holidays: days.filter(d => this.svc.holidays.is(tenant, d, 'tna')), shifts: shifts.map(s => ({ id: s.id, name: s.name, start: s.start, end: s.end, breakMinutes: s.breakMinutes, hours: Math.round(paidMin(s) / 6) / 10 })),
       people: people.map(p => ({ id: p.id, name: names.get(p.id)!, employeeNo: p.employeeNo ?? '', department: p.department ?? '', shiftId: p.shiftId ?? null, category: order.has((p as any).empCategory) ? (p as any).empCategory as string : '', hours: hrs(mins.get(p.id) ?? 0), rank: rank(p) })).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)),
+      away: (() => { const f = this.away(tenant), o: Record<string, Record<string, { kind: string; text: string }>> = {}; for (const p of people) for (const d of days) { const w = f(p.id, d); if (w) (o[p.id] ??= {})[d] = { kind: w.kind, text: w.text }; } return o; })(),
       categories, assignments, issues, totals, pending: assignments.filter(a => a.state !== 'published').length, version: doc.history.length, published: doc.history.length ? doc.history[doc.history.length - 1] : null, settings: set };
   }
   history(tenant: string, startIn: unknown) { return [...this.load(tenant, this.start(startIn)).history].reverse(); }
@@ -163,7 +213,7 @@ export class ShiftRegisterService {
       const l = spans.get(p.personId) ?? []; l.push(span(start, p.date, s)); spans.set(p.personId, l); if (wk === start) { mins.set(p.personId, (mins.get(p.personId) ?? 0) + paidMin(s)); taken.add(p.personId + '|' + p.date); } }
     const opens = doc.assignments.filter(a => a.state !== 'cancelled' && !a.personId && shifts.has(a.shiftId)).map(a => ({ a, s: shifts.get(a.shiftId)!, left: a.places ?? 1, sp: span(start, a.date, shifts.get(a.shiftId)!) })).sort((x, y) => x.sp[0] - y.sp[0]);
     const places = opens.reduce((t, o) => t + o.left, 0); if (!places) throw new HttpError(409, 'there are no open shifts in this week to give out: add them in the Open shifts row first');
-    const fits = (pid: string, o: typeof opens[number]) => !taken.has(pid + '|' + o.a.date) && !(spans.get(pid) ?? []).some(sp => o.sp[0] < sp[1] + rest && sp[0] < o.sp[1] + rest);
+    const away = this.away(tenant), fits = (pid: string, o: typeof opens[number]) => !taken.has(pid + '|' + o.a.date) && !away(pid, o.a.date, o.s) && !(spans.get(pid) ?? []).some(sp => o.sp[0] < sp[1] + rest && sp[0] < o.sp[1] + rest);
     const by: { id: string; name: string; shifts: number; hours: number; people: number; stillBelow: number }[] = [];
     for (const c of set.categories) { const members = people.filter(p => (p as any).empCategory === c.id), cap = Math.min(c.weeklyHours, set.maxWeekHours) * 60; let given = 0, m = 0;
       for (let again = true; again;) { again = false;
@@ -178,7 +228,7 @@ export class ShiftRegisterService {
       else doc.assignments[i] = { ...a, places: o.left, state: was ? 'changed' : 'draft', ...(was ? { was } : {}) }; }
     const assigned = by.reduce((t, c) => t + c.shifts, 0), left = opens.reduce((t, o) => t + o.left, 0);
     if (assigned) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.fill', { start, assigned, left });
-    return { assigned, left, places, byCategory: by, uncategorised: people.filter(p => !EMP_CATEGORIES[(p as any).empCategory]).length };
+    return { assigned, left, places, byCategory: by, awaySkipped: new Set(people.filter(p => EMP_CATEGORIES[(p as any).empCategory]).flatMap(p => opens.filter(o => o.left > 0 && away(p.id, o.a.date, o.s)).map(() => p.id))).size, uncategorised: people.filter(p => !EMP_CATEGORIES[(p as any).empCategory]).length };
   }
   /** Make the planned roster of a week the one in force. Refused while one person is on two shifts at once. */
   publish(tenant: string, startIn: unknown, actor: string, now = Date.now()): Publication {

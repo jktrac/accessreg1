@@ -47,7 +47,7 @@ export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
 export class TnaService {
   private svc: AccessService;
   /** Shift Register, when it is in use: the published roster decides a person's shift on a date, ahead of the fixed shift on their record. */
-  roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string>; governed: Set<string> } };
+  roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string>; governed: Set<string> }; leaveBetween?(tenant: string, from: string, to: string): Map<string, string> };
   constructor(svc: AccessService) { this.svc = svc; }
   private get store() { return this.svc.store; }
 
@@ -129,7 +129,7 @@ export class TnaService {
       const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
     }
     const today = ymd(now, off), rows: DayRow[] = [];
-    const live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
+    const onLeave = this.roster?.leaveBetween?.(tenant, from, to), live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
       // The shift for a date: the published roster where the person is rostered that week (a day without a shift is then a day off), else the fixed shift on their record.
@@ -142,7 +142,9 @@ export class TnaService {
         if (minutes < 12 * 60 && nightOn(addDays(d, -1))) d = addDays(d, -1); // early-morning punches belong to the shift that started the evening before
         const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
       }
-      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)'; rows.push(row); }
+      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)';
+        const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
+        rows.push(row); }
     }
     return rows;
   }
