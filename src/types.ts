@@ -58,6 +58,7 @@ export interface Person {
   costCentre?: string;
   position?: string;
   occupation?: string;
+  /** Employment category for rostering: permanent, permanent_pt, part_time, casual or seasonal. */ empCategory?: string;
   skills?: string[];
   payRate?: number;
   mealCode?: string;

@@ -35,7 +35,7 @@ const COLUMNS: Record<string, string[]> = {
   company: ['company', 'employer', 'contractor'], card: ['card', 'cardno', 'cardnumber', 'tag', 'tagnumber', 'accesscard'],
   title: ['title'], knownAs: ['knownas', 'nickname', 'preferredname'], idNumber: ['idnumber', 'idno', 'identitynumber', 'said'], passportNumber: ['passport', 'passportnumber', 'passportno'],
   nationality: ['nationality'], gender: ['gender', 'sex'], dateOfBirth: ['dateofbirth', 'dob', 'birthdate'], address: ['address'], branch: ['branch'], department: ['department', 'dept'],
-  costCentre: ['costcentre', 'costcenter'], position: ['position', 'jobtitle'], occupation: ['occupation'], skills: ['skills'],
+  costCentre: ['costcentre', 'costcenter'], position: ['position', 'jobtitle'], occupation: ['occupation'], skills: ['skills'], empCategory: ['category', 'employmentcategory', 'empcategory', 'employmenttype'],
   groups: ['groups', 'group', 'accessgroup', 'accessgroups'], status: ['status'], expiresAt: ['expires', 'expiresat', 'expiry', 'expirydate', 'enddate', 'accessends'], kind: ['kind', 'type', 'persontype'],
 };
 export const IMPORT_TEMPLATE = 'Employee no,First name,Last name,Email,Phone,Company,Card,Groups,Status,Expires\nE1001,Thandi,Nkosi,thandi@example.co.za,082 000 0000,,0004521,Office staff,active,\nE1002,Pieter,Botha,,,,,Office staff;Warehouse,active,2027-06-30\n';
@@ -96,6 +96,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       if (emp) body.employeeNo = emp;
       for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
       if (get('gender')) body.gender = ({ m: 'M', male: 'M', f: 'F', female: 'F', other: 'Other' } as Record<string, string>)[get('gender').toLowerCase()] ?? get('gender');
+      if (get('empCategory')) body.empCategory = ({ permanent: 'permanent', permanentparttime: 'permanent_pt', parttime: 'part_time', casual: 'casual', seasonal: 'seasonal' } as Record<string, string>)[get('empCategory').toLowerCase().replace(/[^a-z]/g, '')] ?? get('empCategory');
       if (get('dateOfBirth')) body.dateOfBirth = toDate(get('dateOfBirth')).slice(0, 10);
       const msgs = opts.noMessaging ? [] : Object.keys(MESSAGING_COLUMNS).filter(a => get('msg:' + a)).map(a => ({ app: a, handle: get('msg:' + a) })); if (msgs.length) body.messaging = msgs;
       if (get('skills')) body.skills = get('skills').split(/[;|]/).map(x => x.trim()).filter(Boolean);

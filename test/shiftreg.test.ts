@@ -71,7 +71,7 @@ test('checks, open shifts and copying a week', () => {
   // moved to the office shift: 2 hours after the night shift ends, so it is a rest warning, not a block
   sr.assign(T, { id: clash.id, personId: ann.id, date: '2026-11-03', shiftId: office.id });
   wk = sr.week(T, '2026-11-02'); assert.deepEqual(wk.issues.map(i => i.level), ['warn']); assert.match(wk.issues[0].text, /2 hours of rest .* your limit is 12/);
-  assert.deepEqual(sr.setSettings(T, { minRestHours: 1, maxWeekHours: 10 }), { minRestHours: 1, maxWeekHours: 10 }); fails(() => sr.setSettings(T, { minRestHours: 30 }), 400, /0 to 24/);
+  { const v = sr.setSettings(T, { minRestHours: 1, maxWeekHours: 10 }); assert.deepEqual([v.minRestHours, v.maxWeekHours], [1, 10]); } fails(() => sr.setSettings(T, { minRestHours: 30 }), 400, /0 to 24/);
   wk = sr.week(T, '2026-11-02'); assert.match(wk.issues[0].text, /rostered for 15.5 hours this week; your limit is 10/);
   // an open shift: nobody yet, with places; then given to someone
   fails(() => sr.assign(T, { date: '2026-11-04', shiftId: office.id, places: 0 }), 400, /1 to 99 places/);
@@ -88,4 +88,44 @@ test('checks, open shifts and copying a week', () => {
   // a user limited to some people sees and changes only those
   const onlyAnn = (id: string) => id === ann.id; assert.equal(sr.week(T, '2026-11-02', onlyAnn).people.length, 1);
   fails(() => sr.assign(T, { personId: bob.id, date: '2026-11-12', shiftId: office.id }, 'x', onlyAnn), 404, /not on file/);
+});
+
+test('employment categories: weekly hours each, and open shifts given out in the order of the categories', () => {
+  const { sr, svc, tna, office, person, fails } = setup();
+  const set = sr.settings(T); assert.deepEqual(set.categories.map(c => [c.id, c.name, c.weeklyHours]), [['permanent', 'Permanent', 40], ['permanent_pt', 'Permanent Part Time', 30], ['part_time', 'Part Time', 24], ['casual', 'Casual', 16], ['seasonal', 'Seasonal', 16]]);
+  fails(() => sr.setSettings(T, { categories: [{ id: 'permanent', weeklyHours: 40 }] }), 400, /every category once/);
+  fails(() => sr.setSettings(T, { categories: set.categories.map(c => ({ id: c.id, weeklyHours: c.id === 'casual' ? 500 : 8 })) }), 400, /Casual: 0 to 112/);
+  // the employer's own order and hours: permanent 16 h first, then casual 8 h, then the rest
+  const mine = sr.setSettings(T, { categories: [{ id: 'permanent', weeklyHours: 16 }, { id: 'casual', weeklyHours: 8 }, { id: 'permanent_pt', weeklyHours: 0 }, { id: 'part_time', weeklyHours: 8 }, { id: 'seasonal', weeklyHours: 8 }] });
+  assert.deepEqual([mine.categories.map(c => c.id), mine.minRestHours], [['permanent', 'casual', 'permanent_pt', 'part_time', 'seasonal'], 12], 'the other settings stay');
+
+  const pam = person('Pam'), pete = person('Pete'), cas = person('Cas'), ppt = person('Ppt'), nil = person('Nil');
+  assert.deepEqual(sr.setCategory(T, { personIds: [pam.id, pete.id], category: 'permanent' }), { changed: 2 }); sr.setCategory(T, { personIds: [cas.id], category: 'casual' }); sr.setCategory(T, { personIds: [ppt.id], category: 'permanent_pt' });
+  fails(() => sr.setCategory(T, { personIds: [pam.id], category: 'boss' }), 400, /does not exist/); assert.equal(svc.store.getPerson(T, pam.id)!.empCategory, 'permanent');
+  assert.equal(svc.savePerson(T, { ...svc.store.getPerson(T, cas.id)!, firstName: 'Cass' }).empCategory, 'casual', 'saving the person keeps the category');
+
+  fails(() => sr.fill(T, '2026-11-02'), 409, /no open shifts/);
+  // 8-hour office shifts: 2 places on each of Mon, Tue and Wed = 6 places. Pam already works Monday.
+  sr.assign(T, { personId: pam.id, date: '2026-11-02', shiftId: office.id });
+  for (const d of ['2026-11-02', '2026-11-03', '2026-11-04']) sr.assign(T, { date: d, shiftId: office.id, places: 2 });
+  const r = sr.fill(T, '2026-11-02', 'planner');
+  // permanent first, each to 16 h: Pete gets Mon and Tue, Pam (8 h already) gets Tue. Then casual to 8 h: Cas gets Mon. Permanent Part Time is set to 0 hours, and Nil has no category.
+  assert.deepEqual([r.assigned, r.left, r.places, r.uncategorised], [4, 2, 6, 1]);
+  assert.deepEqual(r.byCategory.map(c => [c.id, c.shifts, c.hours, c.stillBelow]), [['permanent', 3, 24, 0], ['casual', 1, 8, 0], ['permanent_pt', 0, 0, 0], ['part_time', 0, 0, 0], ['seasonal', 0, 0, 0]]);
+  const wk = sr.week(T, '2026-11-02'), on = (id: string) => wk.assignments.filter(a => a.personId === id).map(a => a.date).sort();
+  assert.deepEqual([on(pam.id), on(pete.id), on(cas.id), on(ppt.id), on(nil.id)], [['2026-11-02', '2026-11-03'], ['2026-11-02', '2026-11-03'], ['2026-11-02'], [], []]);
+  assert.ok(wk.assignments.every(a => a.state === 'draft'), 'given out as drafts');
+  assert.deepEqual(wk.assignments.filter(a => !a.personId).map(a => [a.date, a.places]), [['2026-11-04', 2]], 'what was given out is no longer open');
+  assert.deepEqual(wk.people.map(p => [p.name, p.category, p.hours]), [['Pam T', 'permanent', 16], ['Pete T', 'permanent', 16], ['Cass T', 'casual', 8], ['Ppt T', 'permanent_pt', 0], ['Nil T', '', 0]], 'listed in the order of the categories');
+  assert.deepEqual(wk.categories.map(c => [c.id, c.people, c.rosteredHours, c.targetHours, c.below]), [['permanent', 2, 32, 32, 0], ['casual', 1, 8, 8, 0], ['permanent_pt', 1, 0, 0, 0], ['part_time', 0, 0, 0, 0], ['seasonal', 0, 0, 0, 0], ['', 1, 0, 0, 0]]);
+  assert.equal(sr.fill(T, '2026-11-02').assigned, 0, 'everyone is at their hours: a second run gives nothing');
+  // more than the category's hours by hand is a warning; rest is respected when filling (a night shift cannot follow the office day)
+  sr.assign(T, { personId: cas.id, date: '2026-11-05', shiftId: office.id }); assert.match(sr.week(T, '2026-11-02').issues.map(i => i.text).join(' '), /Cass T is rostered for 16 hours this week; Casual is set to 8/);
+  const late = tna.saveShift(T, { name: 'Late', start: '18:00', end: '23:00', breakMinutes: 0 }); sr.setSettings(T, { categories: mine.categories.map(c => ({ id: c.id, weeklyHours: c.id === 'permanent' ? 40 : 0 })) });
+  sr.assign(T, { date: '2026-11-03', shiftId: late.id, places: 2 }); const r2 = sr.fill(T, '2026-11-02');
+  assert.equal(wk.assignments.length > 0 && sr.week(T, '2026-11-02').assignments.some(a => a.shiftId === late.id && a.personId), false, 'both permanent people work Tuesday already: one shift a day');
+  assert.equal(r2.assigned, 2, 'they take the two Wednesday office places instead');
+  // an open shift that was published and is then given out stays in force until the week is published again
+  sr.publish(T, '2026-11-02', 'boss'); sr.setCategory(T, { personIds: [nil.id], category: 'permanent' }); sr.fill(T, '2026-11-02');
+  assert.deepEqual(sr.week(T, '2026-11-02').assignments.filter(a => a.shiftId === late.id).map(a => [a.personId === nil.id ? 'Nil' : a.personId, a.state, a.places ?? 0]).sort((x, y) => String(x[1]).localeCompare(String(y[1]))), [[null, 'changed', 1], ['Nil', 'draft', 0]]);
 });

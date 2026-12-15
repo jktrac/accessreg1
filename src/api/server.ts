@@ -617,6 +617,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'assign' && m === 'POST') return send(200, sr.assign(tenant, body, actor, keep));
         if (b === 'remove' && m === 'POST') return send(200, sr.remove(tenant, body, actor, keep));
         if (b === 'copy' && m === 'POST') return send(200, sr.copy(tenant, body?.start, actor, keep));
+        if (b === 'category' && m === 'POST') return send(200, sr.setCategory(tenant, body, actor, keep));
+        if (b === 'fill' && m === 'POST') { if (scope) throw new HttpError(403, 'giving out open shifts is for a user who sees every person'); return send(200, sr.fill(tenant, body?.start, actor)); }
         if (b === 'publish' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'publishing a roster is for a user who sees every person'); return send(200, sr.publish(tenant, body?.start, actor)); }
         if (b === 'settings' && m === 'GET') return send(200, sr.settings(tenant));
         if (b === 'settings' && m === 'POST') { need('admin'); return send(200, sr.setSettings(tenant, body, actor)); }
