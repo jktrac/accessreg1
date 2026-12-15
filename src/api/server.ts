@@ -621,6 +621,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'availability' && m === 'POST') return send(200, sr.setAvailability(tenant, body, actor, keep));
         if (b === 'timeoff' && !c && m === 'POST') return send(200, sr.addTimeOff(tenant, body, actor, keep));
         if (b === 'timeoff' && c === 'remove' && m === 'POST') return send(200, sr.removeTimeOff(tenant, body?.id, actor, keep));
+        if (b === 'patterns' && !c && m === 'GET') return send(200, sr.patterns(tenant));
+        if (b === 'patterns' && !c && m === 'POST') { need('admin'); return send(200, sr.savePattern(tenant, body, actor)); }
+        if (b === 'patterns' && c === 'remove' && m === 'POST') { need('admin'); return send(200, sr.removePattern(tenant, body?.id, actor)); }
+        if (b === 'patterns' && c === 'apply' && m === 'POST') return send(200, sr.applyPattern(tenant, body, actor, keep));
         if (b === 'category' && m === 'POST') return send(200, sr.setCategory(tenant, body, actor, keep));
         if (b === 'fill' && m === 'POST') { if (scope) throw new HttpError(403, 'giving out open shifts is for a user who sees every person'); return send(200, sr.fill(tenant, body?.start, actor)); }
         if (b === 'publish' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'publishing a roster is for a user who sees every person'); return send(200, sr.publish(tenant, body?.start, actor)); }

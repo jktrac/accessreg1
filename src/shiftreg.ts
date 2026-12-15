@@ -32,6 +32,8 @@ export type DayRule = { kind: 'any' | 'none' | 'window'; from?: string; to?: str
 export interface TimeOff { id: string; personId: string; from: string; to: string; kind: 'leave' | 'unavailable'; type?: string; note?: string; by: string; at: string }
 export const LEAVE_TYPES: Record<string, string> = { annual: 'Annual leave', sick: 'Sick leave', family: 'Family responsibility leave', unpaid: 'Unpaid leave', study: 'Study leave', other: 'Other leave' };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DOWN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** A rotation: the shift for each day of a repeating cycle; an empty entry is a day off. "Two days, two nights, four off" is a cycle of eight. */
+export interface Pattern { id: string; name: string; cycle: string[] }
 interface WeekDoc { assignments: Assignment[]; history: Publication[] }
 export interface Issue { level: 'block' | 'warn'; personId: string | null; date: string; ids: string[]; text: string }
 
@@ -196,6 +198,34 @@ export class ShiftRegisterService {
       if (p.personId ? doc.assignments.some(a => a.date === date && a.personId === p.personId) : doc.assignments.some(a => a.date === date && !a.personId && a.shiftId === p.shiftId)) { skipped.push({ date, reason: 'already on this week' }); continue; }
       doc.assignments.push({ id: randomUUID(), date, state: 'draft', personId: p.personId, shiftId: p.shiftId, ...(p.places ? { places: p.places } : {}), ...(p.note ? { note: p.note } : {}) }); copied++; }
     if (copied) this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.copy', { start, copied, skipped: skipped.length }); return { copied, skipped };
+  }
+  // ---- rotating patterns
+  patterns(tenant: string): Pattern[] { try { return JSON.parse(this.store.getSetting(tenant, 'shiftreg.patterns') ?? '[]'); } catch { return []; } }
+  savePattern(tenant: string, input: any, actor = 'system'): Pattern {
+    const name = String(input?.name ?? '').trim().slice(0, 60); if (!name) throw new HttpError(400, 'give the pattern a name');
+    const shifts = new Set(this.tna.shifts(tenant).map(s => s.id)), cycle: string[] = Array.isArray(input?.cycle) ? input.cycle.map((x: unknown) => x ? String(x) : '') : [];
+    if (cycle.length < 2 || cycle.length > 56) throw new HttpError(400, 'a pattern is 2 to 56 days long'); if (!cycle.some(Boolean)) throw new HttpError(400, 'a pattern needs at least one shift'); if (cycle.some(x => x && !shifts.has(x))) throw new HttpError(400, 'the pattern uses a shift that does not exist');
+    const list = this.patterns(tenant), cur = input?.id ? list.find(p => p.id === String(input.id)) : undefined; if (input?.id && !cur) throw new HttpError(404, 'that pattern no longer exists');
+    if (list.some(p => p !== cur && p.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'another pattern already has that name');
+    const p: Pattern = { id: cur?.id ?? randomUUID(), name, cycle }; if (cur) list[list.indexOf(cur)] = p; else list.push(p);
+    this.store.setSetting(tenant, 'shiftreg.patterns', JSON.stringify(list)); this.store.audit(tenant, actor, 'shiftreg.pattern.save', { name, days: cycle.length }); return p;
+  }
+  removePattern(tenant: string, id: unknown, actor = 'system') { const list = this.patterns(tenant), p = list.find(x => x.id === String(id ?? '')); if (!p) throw new HttpError(404, 'that pattern no longer exists');
+    this.store.setSetting(tenant, 'shiftreg.patterns', JSON.stringify(list.filter(x => x !== p))); this.store.audit(tenant, actor, 'shiftreg.pattern.remove', { name: p.name }); return { ok: true }; }
+  /** Roll a pattern out over whole weeks for some people, as drafts. `startDay` is where in the cycle the first date falls (1 = its first day); `stagger` moves each next person that many days on, for crews that follow one another.
+   *  A date a person already has a shift on, or is on leave, is left alone, so applying twice adds nothing. Shifts that have gone are skipped too. */
+  applyPattern(tenant: string, input: any, actor = 'system', keep?: (personId: string) => boolean) {
+    const pat = this.patterns(tenant).find(p => p.id === String(input?.patternId ?? '')); if (!pat) throw new HttpError(404, 'choose a pattern');
+    const from = this.start(input?.from), weeks = Math.round(Number(input?.weeks ?? 1)), startDay = Math.round(Number(input?.startDay ?? 1)), stagger = Math.round(Number(input?.stagger ?? 0));
+    if (!Number.isInteger(weeks) || weeks < 1 || weeks > 12) throw new HttpError(400, 'roll a pattern out over 1 to 12 weeks at a time'); if (!Number.isInteger(startDay) || startDay < 1 || startDay > pat.cycle.length) throw new HttpError(400, `the starting day is 1 to ${pat.cycle.length}`); if (!Number.isInteger(stagger) || stagger < 0 || stagger > 56) throw new HttpError(400, 'the step between people is 0 to 56 days');
+    const ok = new Set(this.people(tenant).filter(p => !keep || keep(p.id)).map(p => p.id)), ids: string[] = (Array.isArray(input?.personIds) ? [...new Set<string>(input.personIds.map(String))] : []).filter(id => ok.has(id)); if (!ids.length || ids.length > 1000) throw new HttpError(400, 'choose 1 to 1000 people who are linked to time and attendance');
+    const shifts = new Set(this.tna.shifts(tenant).map(s => s.id)), away = this.away(tenant); let added = 0, existing = 0, leave = 0;
+    for (let w = 0; w < weeks; w++) { const wk = addDays(from, w * 7), doc = this.load(tenant, wk); let touched = false;
+      for (let d = 0; d < 7; d++) { const date = addDays(wk, d); ids.forEach((pid, i) => { const shiftId = pat.cycle[(startDay - 1 + i * stagger + w * 7 + d) % pat.cycle.length]; if (!shiftId || !shifts.has(shiftId)) return;
+        if (doc.assignments.some(a => a.date === date && (a.personId === pid || a.was?.personId === pid))) { existing++; return; } if (away(pid, date)?.kind === 'leave') { leave++; return; }
+        doc.assignments.push({ id: randomUUID(), date, state: 'draft', personId: pid, shiftId }); added++; touched = true; }); }
+      if (touched) this.save(tenant, wk, doc); }
+    this.store.audit(tenant, actor, 'shiftreg.pattern.apply', { pattern: pat.name, from, weeks, people: ids.length, added }); return { added, existing, leave, people: ids.length, from, to: addDays(from, weeks * 7 - 1) };
   }
   /** Put people in an employment category (or none). */
   setCategory(tenant: string, input: any, actor = 'system', keep?: (personId: string) => boolean) {

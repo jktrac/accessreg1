@@ -158,3 +158,22 @@ test('availability and leave: checked on the roster, respected by the fill, and 
   const mon = day(bob.id, '2026-11-02'), wed = day(bob.id, '2026-11-04'); assert.deepEqual([mon.status, mon.note, wed.status], ['rest', 'on leave: Annual leave', 'absent']);
   sr.removeTimeOff(T, lv.id); assert.equal(day(bob.id, '2026-11-02').status, 'absent'); fails(() => sr.removeTimeOff(T, lv.id), 404, /no longer on file/); void tna;
 });
+
+test('rotating patterns: a cycle rolled out over weeks as drafts, staggered for crews, and safe to repeat', () => {
+  const { sr, tna, office, night, person, fails } = setup(), ann = person('Ann'), bob = person('Bob'), day = tna.saveShift(T, { name: 'Day', start: '06:00', end: '18:00', breakMinutes: 60 }); void office;
+  fails(() => sr.savePattern(T, { name: '', cycle: [day.id, ''] }), 400, /name/); fails(() => sr.savePattern(T, { name: 'x', cycle: [day.id] }), 400, /2 to 56 days/); fails(() => sr.savePattern(T, { name: 'x', cycle: ['', ''] }), 400, /at least one shift/); fails(() => sr.savePattern(T, { name: 'x', cycle: ['nope', ''] }), 400, /does not exist/);
+  // two days, two nights, four off: a cycle of eight
+  const p = sr.savePattern(T, { name: '2-2-4', cycle: [day.id, day.id, night.id, night.id, '', '', '', ''] }, 'boss'); fails(() => sr.savePattern(T, { name: '2-2-4', cycle: [day.id, ''] }), 409, /already has that name/);
+  assert.equal(sr.savePattern(T, { id: p.id, name: '2-2-4 crew', cycle: p.cycle }).id, p.id); assert.deepEqual(sr.patterns(T).map(x => [x.name, x.cycle.length]), [['2-2-4 crew', 8]]);
+  fails(() => sr.applyPattern(T, { patternId: p.id, personIds: [ann.id], from: '2026-11-02', weeks: 20 }), 400, /1 to 12 weeks/); fails(() => sr.applyPattern(T, { patternId: p.id, personIds: [ann.id], from: '2026-11-02', startDay: 9 }), 400, /1 to 8/); fails(() => sr.applyPattern(T, { patternId: p.id, personIds: ['ghost'], from: '2026-11-02' }), 400, /choose 1 to 1000/);
+  // Ann is on leave on the first Monday; the second crew member starts four days into the cycle
+  sr.addTimeOff(T, { personId: ann.id, from: '2026-11-02', type: 'annual' });
+  const r = sr.applyPattern(T, { patternId: p.id, personIds: [ann.id, bob.id], from: '2026-11-04', weeks: 2, startDay: 1, stagger: 4 }, 'planner');
+  assert.deepEqual([r.from, r.to, r.added, r.leave, r.existing], ['2026-11-02', '2026-11-15', 13, 1, 0], 'whole weeks from the Monday; 7 shifts each in 14 days, less Ann\'s day of leave');
+  const of = (id: string, wk: string) => sr.week(T, wk).assignments.filter(a => a.personId === id).sort((x, y) => x.date < y.date ? -1 : 1).map(a => `${a.date.slice(8)}${a.shiftId === day.id ? 'D' : 'N'}`).join(' ');
+  assert.deepEqual([of(ann.id, '2026-11-02'), of(ann.id, '2026-11-09')], ['03D 04N 05N', '10D 11D 12N 13N'], 'days 1-2 day shift, 3-4 night, 5-8 off, then round again');
+  assert.deepEqual([of(bob.id, '2026-11-02'), of(bob.id, '2026-11-09')], ['06D 07D 08N', '09N 14D 15D'], 'four days behind: off while Ann works');
+  assert.ok(sr.week(T, '2026-11-02').assignments.every(a => a.state === 'draft')); assert.equal(sr.week(T, '2026-11-02').issues.filter(i => i.level === 'block').length, 0);
+  const again = sr.applyPattern(T, { patternId: p.id, personIds: [ann.id, bob.id], from: '2026-11-02', weeks: 2, stagger: 4 }); assert.deepEqual([again.added, again.existing, again.leave], [0, 13, 1], 'rolling out twice adds nothing');
+  sr.removePattern(T, p.id); assert.equal(sr.patterns(T).length, 0); assert.equal(sr.week(T, '2026-11-02').assignments.length, 6, 'the shifts stay when the pattern goes');
+});
