@@ -29,7 +29,7 @@ export const FONTS: Record<string, string> = {
 };
 /** Sizes an administrator can set, each with the range that still fits a card. Type sizes are in points. */
 export const SIZES: Record<string, { label: string; min: number; max: number; step: number; unit: string }> = {
-  photoScale: { label: 'Photo size', min: 60, max: 140, step: 5, unit: '%' }, headingSize: { label: 'Heading', min: 6, max: 16, step: 0.5, unit: 'pt' },
+  photoScale: { label: 'Photo size', min: 60, max: 140, step: 5, unit: '%' }, logoScale: { label: 'Logo size', min: 50, max: 200, step: 5, unit: '%' }, qrScale: { label: 'QR code size', min: 60, max: 160, step: 5, unit: '%' }, headingSize: { label: 'Heading', min: 6, max: 16, step: 0.5, unit: 'pt' },
   nameSize: { label: 'Name', min: 8, max: 20, step: 0.5, unit: 'pt' }, textSize: { label: 'Other details', min: 5, max: 12, step: 0.5, unit: 'pt' },
 };
 export const FIELDS: Record<string, string> = {
@@ -39,12 +39,12 @@ export const FIELDS: Record<string, string> = {
 export interface CardSettings {
   template: string; /** A colour as #rrggbb. */ accent: string; fields: string[]; /** The words at the head of the card. Empty: your company name. */ heading: string;
   /** Even out dark or washed-out photos when the card is drawn. The stored photo is not changed. */ improve: boolean;
-  /** The typeface (a name from FONTS), the photo's size as a percentage of the design's own, and type sizes in points. */ font: string; photoScale: number; headingSize: number; nameSize: number; textSize: number;
+  /** The typeface (a name from FONTS), the photo's size as a percentage of the design's own, and type sizes in points. */ font: string; photoScale: number; logoScale: number; qrScale: number; headingSize: number; nameSize: number; textSize: number;
   retouch: { enabled: boolean; url: string; model: string; hasKey: boolean };
 }
 export interface CardPhotoState { consentAt?: string; consentBy?: string; pendingAt?: string; approvedAt?: string; approvedBy?: string }
 const DEFAULTS: Omit<CardSettings, 'retouch'> & { retouch: { enabled: boolean; url: string; model: string } } = {
-  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true, font: 'Arial', photoScale: 100, headingSize: 10, nameSize: 12, textSize: 7.5,
+  template: 'classic', accent: '#1c63d5', fields: ['photo', 'name', 'userNo', 'department', 'company', 'logo'], heading: '', improve: true, font: 'Arial', photoScale: 100, logoScale: 100, qrScale: 100, headingSize: 10, nameSize: 12, textSize: 7.5,
   retouch: { enabled: false, url: 'https://api.openai.com/v1/images/edits', model: 'gpt-image-1' },
 };
 /** What the image service is asked to do. Fixed here on purpose: a card has to stay a true likeness of its holder. */

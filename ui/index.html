@@ -1334,12 +1334,12 @@ const views = {
       const k = 255 / (hi - lo); for (let i = 0; i < a.length; i += 4) { a[i] = (a[i] - lo) * k; a[i + 1] = (a[i + 1] - lo) * k; a[i + 2] = (a[i + 2] - lo) * k; } g.putImageData(px, 0, 0); done(c.toDataURL('image/jpeg', 0.92)); } catch { done(src); } }; img.onerror = () => done(src); img.src = src; })), improved.get(src));
     /** One card, at its real size. `c` is what the server gave for the person. */
     const card = (c, st = S) => {
-      const T = st.template, F = new Set(st.fields), A = st.accent, port = d.templates[T].portrait, P = (st.photoScale || 100) / 100, DARK = '#1d2430';
+      const T = st.template, F = new Set(st.fields), A = st.accent, port = d.templates[T].portrait, P = (st.photoScale || 100) / 100, LG = (st.logoScale || 100) / 100, QS = (st.qrScale || 100) / 100, DARK = '#1d2430';
       const css = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}:${typeof v === 'number' ? v + 'mm' : v}`).join(';'), box = (cls, o, ...kids) => h('div', { class: cls, style: css(o) }, ...kids);
       const el = h('div', { class: 'idc ' + (port ? 'port' : 'land'), style: `font-family:${d.fonts[st.font] || d.fonts.Arial}` });
       const headingText = st.heading || (brand && brand.name) || '', logoUrl = F.has('logo') && brand && brand.logo ? brand.logo.dataUrl : null, hasQr = F.has('qr') && !!c.qr, hasPhoto = F.has('photo'), kindText = F.has('kind') ? esc(c.kind).toUpperCase() : '';
       const head = o => headingText ? h('div', { class: 'hd', style: css({ 'font-size': st.headingSize + 'pt', ...o }) }, headingText) : '';
-      const logo = (w, ht, chip) => logoUrl ? h('img', { class: 'lg', alt: '', src: logoUrl, style: css({ width: w, height: ht, ...(chip ? { background: '#fff', 'border-radius': '1mm', padding: '0.6mm' } : {}) }) }) : '';
+      const logo = (w, ht, chip) => logoUrl ? h('img', { class: 'lg', alt: '', src: logoUrl, style: css({ width: w * LG, height: ht * LG, ...(chip ? { background: '#fff', 'border-radius': '1mm', padding: '0.6mm' } : {}) }) }) : '';
       const photo = (w, ht, o = {}) => { if (!hasPhoto) return ''; const st2 = { width: w * P, height: ht * P, 'border-radius': '1.5mm', ...o };
         if (!c.photo) return h('div', { class: 'ph', style: css({ ...st2, 'font-size': 7 * P }) }, (c.name || '?').split(/\s+/).map(w0 => w0[0]).slice(0, 2).join('').toUpperCase());
         const src = `data:${c.photoType || 'image/jpeg'};base64,${c.photo}`, img = h('img', { class: 'ph', alt: '', src, style: css(st2) }); if (st.improve) improve(src).then(v => { if (v !== src) img.src = v; }); return img; };
@@ -1347,7 +1347,7 @@ const views = {
       const lines = () => ['occupation', 'userNo', 'department', 'branch', 'company', 'validTo'].filter(f => F.has(f) && c[f]).map(f => h('div', { class: 'ln' }, f === 'userNo' ? [h('b', {}, 'No. '), esc(c.userNo)] : f === 'validTo' ? [h('b', {}, 'Valid until '), esc(c.validTo)] : esc(c[f])));
       const kind = o => kindText ? h('div', { class: 'kd', style: css({ 'font-size': Math.max(5, st.textSize - 1) + 'pt', ...o }) }, kindText) : '';
       const text = (o, ...before) => box('col grow', { 'font-size': st.textSize + 'pt', ...o }, ...before, ...lines());
-      const qr = (size, o = {}) => { if (!hasQr) return ''; const q = box('qr', { width: size, height: size, ...o }); q.innerHTML = c.qr; return q; };
+      const qr = (size, o = {}) => { if (!hasQr) return ''; const q = box('qr', { width: size * QS, height: size * QS, ...o }); q.innerHTML = c.qr; return q; };
       if (T === 'classic') { el.style.flexDirection = 'column';
         el.append(box('row', { background: A, color: '#fff', 'min-height': 11, padding: '0 4mm', 'align-items': 'center', 'justify-content': 'space-between', gap: 3 }, head({}), logo(21, 8, true)),
           box('row grow', { padding: '3mm 4mm 2.5mm', gap: 3, 'min-height': 0 }, hasPhoto ? box('col', { 'align-items': 'center', gap: 1 }, photo(24, 32), kind({ color: A })) : '', text({}, name({}), hasPhoto ? '' : kind({ color: A })), qr(13, { 'align-self': 'flex-end' })), box('', { background: A, height: 1.2, flex: 'none' })); }
@@ -1391,7 +1391,7 @@ const views = {
       requestAnimationFrame(() => { const cut = [...prev.querySelectorAll('.idc')].some(cd => { const r = cd.getBoundingClientRect(); return [...cd.querySelectorAll('.ph, .qr, .nm, .ln, .hd, .kd, .lg')].some(e => { const b = e.getBoundingClientRect(); return b.width && (b.right > r.right + 1.5 || b.bottom > r.bottom + 1.5 || b.left < r.left - 1.5 || b.top < r.top - 1.5); }); });
         fit.textContent = cut ? 'Not everything fits on the card at these sizes. Make the photo or the type smaller, or show fewer details.' : ''; }); };
     // ---- the design
-    const canSet = d.canSet, draft = () => ({ template: S.template, accent: S.accent, heading: S.heading, improve: S.improve, fields: S.fields, font: S.font, photoScale: S.photoScale, headingSize: S.headingSize, nameSize: S.nameSize, textSize: S.textSize });
+    const canSet = d.canSet, draft = () => ({ template: S.template, accent: S.accent, heading: S.heading, improve: S.improve, fields: S.fields, font: S.font, photoScale: S.photoScale, logoScale: S.logoScale, qrScale: S.qrScale, headingSize: S.headingSize, nameSize: S.nameSize, textSize: S.textSize });
     const picks = h('div', { id: 'ic-templates', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end' }), paintPicks = () => picks.replaceChildren(...Object.entries(d.templates).map(([k, t]) => h('button', { class: 'idc-pick' + (S.template === k ? ' on' : ''), 'data-t': k, title: t.about, ...(canSet ? {} : { disabled: '' }), onclick: () => { S = { ...S, template: k }; paintPicks(); repaint(); } },
       h('div', { class: 'mini' }, card(SAMPLE, { ...S, template: k })), h('div', { style: 'font-size:12.5px;margin-top:4px' }, t.name))));
     const colour = h('input', { type: 'color', id: 'ic-accent', value: S.accent, ...(canSet ? {} : { disabled: '' }), oninput: () => { S = { ...S, accent: colour.value }; paintPicks(); repaint(); } });
@@ -1405,7 +1405,7 @@ const views = {
     const dmsg = h('span', { id: 'ic-dmsg' });
     const design = h('div', { class: 'card', id: 'ic-design' }, h('h3', {}, 'Card design'), picks,
       h('div', { class: 'row', style: 'margin-top:12px;align-items:center' }, h('label', { style: 'display:flex;gap:8px;align-items:center' }, 'Colour', colour), h('label', { style: 'display:flex;gap:8px;align-items:center' }, 'Heading', heading)),
-      h('div', { class: 'row', id: 'ic-type', style: 'margin-top:10px;align-items:center;gap:14px 18px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13.5px' }, 'Typeface', fontSel), sizeBox('headingSize'), sizeBox('nameSize'), sizeBox('textSize'), sizeBox('photoScale')),
+      h('div', { class: 'row', id: 'ic-type', style: 'margin-top:10px;align-items:center;gap:14px 18px' }, h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13.5px' }, 'Typeface', fontSel), sizeBox('headingSize'), sizeBox('nameSize'), sizeBox('textSize'), sizeBox('photoScale'), sizeBox('logoScale'), sizeBox('qrScale')),
       h('div', { style: 'margin-top:10px' }, h('b', { style: 'font-size:13.5px' }, 'Show on the card'), h('div', { id: 'ic-fields', style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;margin-top:6px' }, ...fieldBoxes)),
       h('label', { style: 'display:flex;gap:6px;align-items:center;font-size:13.5px;margin-top:10px' }, imp, 'Even out dark or washed-out photos when the card is drawn (the stored photo is not changed)'),
       canSet ? h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'ic-save', onclick: async () => { try { const r = await api('POST', 'idcards/settings', draft()); S = { ...r }; dmsg.className = 'ok'; dmsg.textContent = 'Saved.'; } catch (e) { dmsg.className = 'bad'; dmsg.textContent = 'Not saved: ' + e.message; } } }, 'Save design'), dmsg)
