@@ -18,11 +18,11 @@ export const FEATURES: Record<string, string> = {
   import: 'Import people from a CSV file', dooropen: 'Open a door from the screen', messaging: 'Social media and messaging contacts per person',
   occupancy: 'Occupancy limits per area', apbreports: 'Anti-passback reports', lifecycle: 'Automatic suspension, planned suspension (leave) and their notices',
   keeprecords: 'Deleted people stay on record, with biometric data kept for a set time', blocklist: 'Block list, with an alarm and a notice when a block-listed person tries', telegram: 'Telegram notices to hosts', sso: 'Single sign-on for users (Microsoft, Google or another OpenID Connect provider)', compliance: 'Certificates, medicals, inductions and permits with expiry dates', regions: 'Regions: users limited to departments and branches',
-  rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems', selfenrol: 'Face enrolment from the person\'s own phone, with a changing QR code at reception',
+  rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems', selfenrol: 'Face enrolment from the person\'s own phone, with a changing QR code at reception', idcards: 'ID card printing, with a choice of designs and optional photo retouch',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall'], enterprise: Object.keys(FEATURES) };
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards'], enterprise: Object.keys(FEATURES) };
 /** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
 const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
 /** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,

@@ -40,6 +40,7 @@ import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
 import type { SelfEnrolService } from '../selfenrol.ts';
+import { FIELDS as CARD_FIELDS, TEMPLATES as CARD_TEMPLATES, type IdCardService } from '../idcards.ts';
 import { qrSvg } from '../qr.ts';
 
 export interface ApiOptions {
@@ -72,7 +73,7 @@ export interface ApiOptions {
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
-  /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService;
+  /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService; /** ID card printing. */ idcards?: IdCardService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
   mcpOrigins?: string[];
@@ -293,7 +294,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
-          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : undefined;
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : a === 'idcards' || (a === 'people' && c === 'card-photo') ? 'idcards' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
           if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
@@ -734,6 +735,19 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'areas' && opts.areas) {
         if (!b && m === 'GET') return send(200, opts.areas.list(tenant).filter(x => !scope || scope.areaIds.has(x.areaId)));
         if (b && !c && m === 'POST') { need('admin'); return send(200, opts.areas.setRule(tenant, b, body, actor)); }
+      }
+      if (opts.idcards && a === 'idcards') {                             // ID cards: the design, and what goes on each card
+        const ic = opts.idcards;
+        if (!b && m === 'GET') return send(200, { settings: ic.settings(tenant), templates: CARD_TEMPLATES, fields: CARD_FIELDS, canSet: me.role === 'admin' && !me.access });
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, ic.setSettings(tenant, body, actor)); }
+        if (b === 'cards' && m === 'POST') return send(200, ic.cards(tenant, body.ids, scope ? id => scope.hasPerson(id) : undefined));
+      }
+      if (opts.idcards && a === 'people' && b && c === 'card-photo') {  // a retouched copy of the photo, for the card only
+        if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
+        if (!d && m === 'GET') return send(200, opts.idcards.state(tenant, b));
+        if (d === 'retouch' && m === 'POST') return send(200, await opts.idcards.retouch(tenant, b, body, actor));
+        if (d === 'decide' && m === 'POST') return send(200, opts.idcards.decide(tenant, b, body.use, actor));
+        if (!d && m === 'DELETE') { opts.idcards.remove(tenant, b, actor); return send(200, { ok: true }); }
       }
       if (opts.selfenrol && a === 'selfenrol') {                         // face enrolment from the person's own phone
         const se = opts.selfenrol;

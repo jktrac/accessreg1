@@ -54,7 +54,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
       if (c === 'scans') return { areas: ['people'], need: 'e' };             // listening for a card swipe is part of giving a person a card
       return { areas: ['devices'], need, lookup: get && (!b || b === 'areas') };
     case 'sim': return { areas: ['devices'], need };
-    case 'selfenrol': case 'compliance': case 'org': return { areas: ['people'], need: 'v', lookup: get };          // the kinds of certificate, and the departments and their managers: seen with the people; changed by admins, checked where it is done
+    case 'idcards': case 'selfenrol': case 'compliance': case 'org': return { areas: ['people'], need: 'v', lookup: get };          // the kinds of certificate, and the departments and their managers: seen with the people; changed by admins, checked where it is done
     case 'people':
       if (method === 'POST' && !b) need = 'a';                                // a new person
       if (c === 'apb') need = 'v';                                            // the anti-passback status: seeing the person is enough here, the special right decides the change

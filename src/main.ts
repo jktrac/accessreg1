@@ -1,3 +1,4 @@
+import { IdCardService } from './idcards.ts';
 import { VirdiDriver, virdiHub } from './drivers/virdi.ts';
 import { SelfEnrolService } from './selfenrol.ts';
 import { RollCallService } from './rollcall.ts';
@@ -135,7 +136,7 @@ svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ?
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
 const server = createApi(svc, {
-  rollcall, webhooks, apikeys, privacy, selfenrol,
+  rollcall, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
   tokens, auth, hub, visits, reports, tna, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}

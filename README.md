@@ -977,6 +977,27 @@ A VIRDI terminal is not called: **it calls its server**. Access Register listens
 
 Security: the protocol has no password and no encryption, as with UNIS. Access Register accepts only terminals on file, by terminal ID and MAC address: a device that uses a terminal's ID with another MAC is refused and a tamper event is recorded. A MAC can be faked by someone on the same network, and anyone on that network can read the traffic, so keep terminals on a network of their own. If a terminal is replaced, tick "Forget the address on file" under Edit.
 
+## ID cards
+
+**ID cards** in the top menu prints identity cards from the people on file.
+
+- **Design.** Four designs to choose from (Classic, Bold, Minimal and an upright Portrait), in your own colour, with your own heading. An administrator saves the design for everyone.
+- **What shows.** Tick what the card carries: photo, name, user number, employee/contractor/visitor, occupation, department, branch, company, valid-until date, a QR code of the user number, and your logo (the one loaded under Settings).
+- **Who.** Search or filter by department, tick people, and press **Print cards**: up to 200 at a time, one card per page.
+- **Photos.** The card uses the photo on the person's record. Dark or washed-out photos can be evened out when the card is drawn; the stored photo is not changed.
+
+**Printing.** Cards are printed by the browser at card size (CR80, 85.6 x 54 mm), so any card printer with a driver works. The first one aimed at is the **Zebra ZC100**: install its driver, choose it in the print window, set margins to None and scale to 100%, and switch off headers and footers. It prints one side. This has been checked as a PDF at card size, **not yet on a ZC100**: print one card and check the edges before a batch.
+
+**AI photo retouch (optional, off by default).** An administrator can connect an outside image service (one that offers the OpenAI `images/edits` call) with their own key. Then, per person:
+
+1. The person agrees, and whoever records that ticks the box. Without it nothing is sent. The agreement is kept with the date and who recorded it.
+2. Their photo is sent to the service with a fixed instruction: a light studio retouch (lighting, skin, plain background) that keeps a true likeness and does not change the face, expression or apparent age.
+3. The result is shown beside the original. It is used on the card only once someone presses **Use this on the card**; it can be discarded or redone.
+
+The retouched copy is for the printed card only. The terminals and the person's record keep the real photo, a new photo on the record retires the retouched copy, and erasure removes all of it. Sending photos to an outside service is a decision under POPIA: check that service's terms first. This has been tested against a stand-in for the image service, **not against a real one**.
+
+Standard and Enterprise levels (`idcards`).
+
 ## Self-enrolment from a phone
 
 People can enrol their own face with their phone, at reception:

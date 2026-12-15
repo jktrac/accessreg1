@@ -440,7 +440,7 @@ export class AccessService {
       kind: 'employee', status: 'active', accessGroupIds: [], ...existing, ...input,
       id: input.id ?? randomUUID(), tenantId,
     };
-    p.photoAt = existing?.photoAt;                                          // set only by setPhoto and removePhoto
+    p.photoAt = existing?.photoAt; p.cardPhoto = existing?.cardPhoto;       // set only by setPhoto and removePhoto, and by the ID card service
     // someone who starts to count towards the licence: new and active, re-activated, or a visitor turned into staff
     const counts = (x?: Person) => !!x && x.status === 'active' && x.kind !== 'visitor';
     if (counts(p) && !counts(existing)) this.limits?.person(tenantId);
@@ -549,8 +549,8 @@ export class AccessService {
     for (const p of this.store.listPeople(tenantId)) {
       if (p.status !== 'deleted' || p.bioPurgedAt || !p.bioUntil || Date.parse(p.bioUntil) > now) continue;
       const removed = this.store.dropCredentials(tenantId, p.id, BIOMETRIC);
-      this.store.deleteSetting(tenantId, 'photo.' + p.id);          // the photo on file is a picture of a face: it goes with the biometrics
-      this.store.savePerson({ ...p, bioPurgedAt: new Date(now).toISOString(), terminalFaces: undefined, keepTerminalPhotos: undefined, photoAt: undefined });
+      this.store.deleteSetting(tenantId, 'photo.' + p.id); this.dropCardPhotos(tenantId, p.id);   // the photo on file is a picture of a face: it goes with the biometrics, and so do copies made for the ID card
+      this.store.savePerson({ ...p, bioPurgedAt: new Date(now).toISOString(), terminalFaces: undefined, keepTerminalPhotos: undefined, photoAt: undefined, cardPhoto: undefined });
       this.store.audit(tenantId, 'system', 'person.biometrics_removed', { id: p.id, items: removed }); n++;
     }
     return n;
@@ -584,19 +584,22 @@ export class AccessService {
     if (img.length < 1000 || img[0] !== 0xff || img[1] !== 0xd8 || img[2] !== 0xff) throw new HttpError(400, 'the photo must be a JPEG picture');
     if (img.length > 700_000) throw new HttpError(413, 'the photo is too large (700 KB at most)');
     const photoAt = new Date().toISOString();
-    this.store.setSecretSetting(tenantId, 'photo.' + id, img.toString('base64')); this.store.savePerson({ ...p, photoAt });
+    this.dropCardPhotos(tenantId, id);                                        // a retouched copy of the old photo is not this photo
+    this.store.setSecretSetting(tenantId, 'photo.' + id, img.toString('base64')); this.store.savePerson({ ...p, photoAt, cardPhoto: p.cardPhoto?.consentAt ? { consentAt: p.cardPhoto.consentAt, consentBy: p.cardPhoto.consentBy } : undefined });
     this.store.audit(tenantId, actor, 'person.photo', { id, bytes: img.length }); return { photoAt };
   }
+  /** Copies of the photo retouched for the ID card: the one in use and one waiting for approval. */
+  dropCardPhotos(tenantId: string, id: string) { this.store.deleteSetting(tenantId, 'cardphoto.' + id); this.store.deleteSetting(tenantId, 'cardphoto.pending.' + id); }
   getPhoto(tenantId: string, id: string): string | undefined { return this.store.getPerson(tenantId, id)?.photoAt ? this.store.getSecretSetting(tenantId, 'photo.' + id) : undefined; }
   removePhoto(tenantId: string, id: string, actor = 'system') {
     const p = this.store.getPerson(tenantId, id); if (!p) throw new HttpError(404, 'person not found');
-    this.store.deleteSetting(tenantId, 'photo.' + id); this.store.savePerson({ ...p, photoAt: undefined }); this.store.audit(tenantId, actor, 'person.photo_removed', { id });
+    this.store.deleteSetting(tenantId, 'photo.' + id); this.dropCardPhotos(tenantId, id); this.store.savePerson({ ...p, photoAt: undefined, cardPhoto: undefined }); this.store.audit(tenantId, actor, 'person.photo_removed', { id });
   }
 
   deletePerson(tenantId: string, id: string, actor = 'system') {
     if (!this.store.getPerson(tenantId, id)) throw new HttpError(404, 'person not found');
     this.engine.personChanged(tenantId, id, true); // queue device deletes first
-    this.store.deleteSetting(tenantId, 'photo.' + id);
+    this.store.deleteSetting(tenantId, 'photo.' + id); this.dropCardPhotos(tenantId, id);
     this.store.deletePerson(tenantId, id);
     this.store.audit(tenantId, actor, 'person.delete', { id });
   }

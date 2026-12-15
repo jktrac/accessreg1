@@ -137,7 +137,7 @@ export class PrivacyService {
     this.unlead?.(tenant, personId);
     const words = [`${p.firstName} ${p.lastName}`.trim(), p.email, p.phone, p.employeeNo, p.idNumber, p.passportNumber].filter((w): w is string => typeof w === 'string' && w.length > 2);
     removed.auditEntriesCleaned = store.scrubAudit(tenant, personId, words);
-    store.deleteSetting(tenant, 'photo.' + personId); removed.photo = p.photoAt ? 1 : 0;
+    store.deleteSetting(tenant, 'photo.' + personId); this.svc.dropCardPhotos(tenant, personId); removed.photo = p.photoAt ? 1 : 0;
     store.deletePerson(tenant, personId);
     const requestNo = this.noteOn(tenant, input?.requestId, actor, 'The person\'s record was erased');
     const e: Erasure = { id: randomUUID(), at: new Date(now).toISOString(), by: actor, reason, requestNo, kind: p.kind, ref: createHash('sha256').update(personId).digest('hex').slice(0, 12), removed };

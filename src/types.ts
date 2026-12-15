@@ -91,6 +91,8 @@ export interface Person {
   hostGroupId?: string;
   /** When the photo on file was saved. The photo itself is kept apart from the record (sealed), so lists stay small. */
   photoAt?: string;
+  /** A lightly retouched copy of the photo for the printed ID card only (idcards.ts): the person's agreement, a copy waiting for approval, the approved one. */
+  cardPhoto?: { consentAt?: string; consentBy?: string; pendingAt?: string; approvedAt?: string; approvedBy?: string };
   /** Set when a person was imported from a terminal: their photos live only on that terminal, so syncing must not remove them until the app has its own photo. */
   keepTerminalPhotos?: boolean;
   /** Devices at which a face was enrolled directly (the photo exists on that terminal only). */
