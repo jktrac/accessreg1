@@ -42,7 +42,7 @@ export const LEAVE_TYPES: Record<string, string> = { annual: 'Annual leave', sic
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DOWN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** A rotation: the shift for each day of a repeating cycle; an empty entry is a day off. "Two days, two nights, four off" is a cycle of eight. */
 export interface Pattern { id: string; name: string; cycle: string[] }
-interface WeekDoc { assignments: Assignment[]; history: Publication[]; /** Approved overtime: a shift's access window runs to this time (HH:MM) instead of the shift's end. By assignment id. */ extend?: Record<string, string> }
+interface WeekDoc { assignments: Assignment[]; history: Publication[]; /** Approved overtime: a shift's access window runs to this time (HH:MM) instead of the shift's end. By assignment id. */ extend?: Record<string, string>; /** Who has said they have seen their roster: person id to the version they saw and when. */ acks?: Record<string, { version: number; at: string }> }
 export interface Issue { level: 'block' | 'warn'; personId: string | null; date: string; ids: string[]; text: string }
 
 const DAY = 86_400_000, DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -77,7 +77,7 @@ export class ShiftRegisterService {
   }
 
   private start(input: unknown) { const d = String(input ?? ''); if (!DATE.test(d) || Number.isNaN(Date.parse(d))) throw new HttpError(400, 'the week must be a date, YYYY-MM-DD'); return weekOf(d); }
-  private load(tenant: string, start: string): WeekDoc { try { const d = JSON.parse(this.store.getSetting(tenant, 'shiftreg.week.' + start) ?? '{}'); return { assignments: d.assignments ?? [], history: d.history ?? [], ...(d.extend ? { extend: d.extend } : {}) }; } catch { return { assignments: [], history: [] }; } }
+  private load(tenant: string, start: string): WeekDoc { try { const d = JSON.parse(this.store.getSetting(tenant, 'shiftreg.week.' + start) ?? '{}'); return { assignments: d.assignments ?? [], history: d.history ?? [], ...(d.extend ? { extend: d.extend } : {}), ...(d.acks ? { acks: d.acks } : {}) }; } catch { return { assignments: [], history: [] }; } }
   private save(tenant: string, start: string, doc: WeekDoc) { this.store.setSetting(tenant, 'shiftreg.week.' + start, JSON.stringify(doc)); }
   /** The people a roster is made for: those linked to time and attendance. */
   private people(tenant: string) { return this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'deleted' && p.status !== 'blacklist'); }
@@ -170,6 +170,7 @@ export class ShiftRegisterService {
           const mult = this.svc.holidays.is(tenant, a.date, 'tna') ? rules.holidayRate : new Date(a.date + 'T00:00:00Z').getUTCDay() === 0 ? rules.sundayRate : 1, c = paidMin(sh) / 60 * rate * mult; byDay[days.indexOf(a.date)] += c; byCat[cat] = (byCat[cat] ?? 0) + c; }
         const r2 = (n: number) => Math.round(n * 100) / 100, total = r2(byDay.reduce((t, n) => t + n, 0)); return { currency: pay.currency, total, budget: pay.budget, over: pay.budget ? r2(total - pay.budget) : null, byDay: byDay.map(r2), byCategory: Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, r2(v)])), unpriced: unpriced.size }; })() } : {}),
       access: (() => { const l = this.accessLink(tenant); return { enabled: l.enabled, mode: l.mode }; })(), extend: doc.extend ?? {},
+      acks: (() => { const on = new Set<string>(); for (const a of doc.assignments) { const l = this.live(a); if (l?.personId && seen.has(l.personId)) on.add(l.personId); } const done = [...on].filter(id => doc.acks?.[id]?.version === doc.history.length); return { rostered: on.size, acknowledged: done.length, people: done }; })(),
       categories, assignments, issues, totals, pending: assignments.filter(a => a.state !== 'published').length, version: doc.history.length, published: doc.history.length ? doc.history[doc.history.length - 1] : null, settings: set };
   }
   history(tenant: string, startIn: unknown) { return [...this.load(tenant, this.start(startIn)).history].reverse(); }
@@ -410,6 +411,31 @@ export class ShiftRegisterService {
     const access = this.syncAccess(tenant, start, now); if (access) { pub.access = access; this.save(tenant, start, doc); }
     return pub;
   }
+
+  // ---- what an employee sees and does for themselves (used by the self-service page; always one person, always the published roster)
+  /** One person's published shifts in a week, whether they have acknowledged this version, and the published open shifts they could ask for. */
+  mine(tenant: string, personId: string, startIn: unknown) {
+    const start = this.start(startIn), doc = this.load(tenant, start), shifts = new Map(this.tna.shifts(tenant).map(s => [s.id, s])), away = this.away(tenant), version = doc.history.length;
+    const say = <E extends object>(id: string, date: string, sid: string, extra: E) => { const s = shifts.get(sid); return { id, date, shift: s?.name ?? 'Shift', start: s?.start ?? '', end: s?.end ?? '', nextDay: !!s && hm(s.end) <= hm(s.start), breaks: (s?.breaks ?? []).map(b => `${b.name} ${b.minutes} min${b.paid ? ' (paid)' : ''}`), ...extra }; };
+    const live = doc.assignments.map(a => ({ a, l: this.live(a) })).filter(x => x.l) as { a: Assignment; l: Slot & { id: string; date: string } }[];
+    const shiftsMine = live.filter(x => x.l.personId === personId).map(x => say(x.a.id, x.l.date, x.l.shiftId, { note: x.l.note ?? '' })).sort((x, y) => (x.date + x.start) < (y.date + y.start) ? -1 : 1), busy = new Set(shiftsMine.map(x => x.date));
+    const open = live.filter(x => !x.l.personId && x.a.state === 'published' && !busy.has(x.l.date) && away(personId, x.l.date, shifts.get(x.l.shiftId))?.kind !== 'leave').map(x => say(x.a.id, x.l.date, x.l.shiftId, { places: x.l.places ?? 1, note: x.l.note ?? '' })).sort((x, y) => (x.date + x.start) < (y.date + y.start) ? -1 : 1);
+    return { start, days: Array.from({ length: 7 }, (_, i) => addDays(start, i)), version, published: version ? doc.history[version - 1].at : null, shifts: shiftsMine, acknowledged: !!version && doc.acks?.[personId]?.version === version, open };
+  }
+  /** The person says they have seen the roster as it is published now. */
+  ack(tenant: string, personId: string, startIn: unknown, now = Date.now()) { const start = this.start(startIn), doc = this.load(tenant, start); if (!doc.history.length) throw new HttpError(409, 'this week has not been published yet');
+    doc.acks = { ...(doc.acks ?? {}), [personId]: { version: doc.history.length, at: new Date(now).toISOString() } }; this.save(tenant, start, doc); return { version: doc.history.length }; }
+  /** Give one place of a published open shift to a person, as a pending change for the planner to publish. Refused when the person is on leave, already works that day, or it would overlap. */
+  claimOpen(tenant: string, startIn: unknown, openId: string, personId: string, actor: string) {
+    const start = this.start(startIn), doc = this.load(tenant, start), a = doc.assignments.find(x => x.id === openId), p = this.people(tenant).find(x => x.id === personId); if (!p) throw new HttpError(404, 'that person is not on file, or is not linked to time and attendance');
+    if (!a || a.personId || a.state === 'cancelled') throw new HttpError(409, 'that open shift has been taken or removed'); const sh = this.tna.shifts(tenant).find(s => s.id === a.shiftId); if (!sh) throw new HttpError(409, 'that shift no longer exists');
+    if (doc.assignments.some(x => x.date === a.date && x.personId === personId && x.state !== 'cancelled')) throw new HttpError(409, 'they already have a shift on that date'); if (this.away(tenant)(personId, a.date, sh)?.kind === 'leave') throw new HttpError(409, 'they are on leave on that date');
+    const had = a.places ?? 1, i = doc.assignments.indexOf(a), was = a.state === 'draft' ? undefined : a.was ?? { personId: null, shiftId: a.shiftId, places: had, ...(a.note ? { note: a.note } : {}) };
+    if (had <= 1) { if (!was) doc.assignments.splice(i, 1); else doc.assignments[i] = { id: a.id, date: a.date, state: 'cancelled', ...was }; } else doc.assignments[i] = { ...a, places: had - 1, state: was ? 'changed' : 'draft', ...(was ? { was } : {}) };
+    const mine: Assignment = { id: randomUUID(), date: a.date, state: 'draft', personId, shiftId: a.shiftId, ...(a.note ? { note: a.note } : {}) }; doc.assignments.push(mine); this.save(tenant, start, doc); this.store.audit(tenant, actor, 'shiftreg.claim', { date: a.date, personId, shift: sh.name }); return mine;
+  }
+  /** A published shift of a person, or nothing. */
+  liveShift(tenant: string, startIn: unknown, id: string) { const start = this.start(startIn), a = this.load(tenant, start).assignments.find(x => x.id === id), l = a && this.live(a); return a && l && a.state === 'published' ? { start, id: a.id, date: l.date, personId: l.personId, shiftId: l.shiftId, shift: this.tna.shifts(tenant).find(s => s.id === l.shiftId)?.name ?? 'Shift' } : undefined; }
 
   /** For Time Register: the published shifts of each person on each date in a period ("personId|date" to shift ids; more than one is a split shift), and the weeks the roster governs for a person ("personId|monday"). In a governed week, a day with no shift is a day off. */
   liveBetween(tenant: string, from: string, to: string) {

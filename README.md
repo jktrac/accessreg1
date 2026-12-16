@@ -1020,6 +1020,16 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
 - One step of approval by an administrator, for everyone in the period at once. Not yet: approval per department or by a line manager, the employee confirming their own time, or disputes.
 
+**Employee self-service (off until an administrator switches it on)**
+
+- **Signing in.** Employees open `/me?t=<company code>` on their phone, give their email address or employee number, and get a 6-digit code at the email address on their record, or by Telegram if they have linked it and there is no mail. No passwords. A code lasts 10 minutes, works once, ends after five wrong tries, and at most three are sent to a person in 15 minutes. The answer is the same whether or not the person is on file, so the page tells a stranger nothing. A session lasts 12 hours and ends at once if the person is suspended or self-service is switched off. Sessions are kept in memory, so restarting the server signs everyone out.
+- **Who can use it.** Employees and contractors who are active and linked to time and attendance, and who have an email address on their record (or linked Telegram). Two people sharing one email address cannot sign in by it; they use their employee numbers.
+- **What they see.** Only their own published shifts, week by week, with times, breaks and the planner's note; the published open shifts they could take; their own requests; and their own leave on file. Never a draft, and nothing about anyone else.
+- **What they can do.** Confirm they have seen the roster (the planner sees "12 of 30 have seen it" and a tick by each name; a new publication asks again). Ask for an open shift. Ask to give a shift back. Ask for leave. Withdraw a request not yet answered.
+- **Nothing changes until a planner answers.** Requests appear under Shift Register, "Employee self-service". Approving leave records it; approving a shift request puts the change on the roster as a pending change that still has to be published. Declining needs a reason. The employee is told the answer by the same channel.
+- **Not yet:** swapping a shift directly with a named colleague, WhatsApp codes (WhatsApp only allows approved templates, and an authentication template has not been set up or tested), SMS, clocking from the phone, and timesheets or pay on the employee's page.
+- In the demonstration (`ACCESSCTL_DEMO=1`) there is no mail server, so the code is shown on the screen. That never happens on a real system.
+
 **What Shift Register does now**
 
 - **A week at a time.** People linked to time and attendance down the side, Monday to Sunday across, public holidays marked. Step a week back or forward, or jump to a date. Search, filter by department, or show only the people on the roster.
@@ -1047,7 +1057,7 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 
 **How it drives Time Register.** Time Register uses the roster that was last published, never a draft. In a week where a person has at least one published shift, the roster decides their shift for each day of that week, and a day with no shift is a day off ("rostered off"), not an absence. In a week with no roster for them, the fixed shift on their record applies as before. Late, early, overtime and the night-shift rule all follow the rostered shift.
 
-**Not built yet** from the specification: employment profiles and pay rules by agreement, leave requests and balances, employee self-service, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
+**Not built yet** from the specification: employment profiles and pay rules by agreement, leave requests and balances, direct swaps between colleagues, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
 
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
 

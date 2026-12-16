@@ -41,6 +41,7 @@ import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
 import type { SelfEnrolService } from '../selfenrol.ts';
 import type { ShiftRegisterService } from '../shiftreg.ts';
+import type { SelfService } from '../me.ts';
 import { FIELDS as CARD_FIELDS, TEMPLATES as CARD_TEMPLATES, FONTS as CARD_FONTS, SIZES as CARD_SIZES, KINDS as CARD_KINDS, type IdCardService } from '../idcards.ts';
 import { qrSvg } from '../qr.ts';
 
@@ -59,6 +60,7 @@ export interface ApiOptions {
   reports?: ReportService;
   tna?: TnaService;
   shiftreg?: ShiftRegisterService;
+  /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
   alerts?: AlertService;
   schedules?: ReportScheduler;
@@ -168,6 +170,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           'permissions-policy': 'camera=(self), microphone=(), geolocation=()' });
         return res.end(page().replace(/<script>/g, `<script nonce="${nonce}">`));
       }
+      if (req.method === 'GET' && url.pathname === '/me' && opts.me) {       // the employee's own page: roster and requests, after a one-time code
+        const nonce = randomBytes(16).toString('base64');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS,
+          'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` });
+        return res.end(readFileSync(new URL('../../ui/me.html', import.meta.url), 'utf8').replace(/<script>/g, `<script nonce="${nonce}">`));
+      }
       if (req.method === 'GET' && url.pathname === '/enrol' && opts.selfenrol) {   // the page a phone opens from the QR code at reception: no sign-in, it works only with a current QR code and a person's own code
         const nonce = randomBytes(16).toString('base64');
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS,
@@ -223,6 +231,19 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'enrol' && m === 'POST' && opts.selfenrol && (b === 'check' || b === 'photo')) {   // from the phone page: no sign-in, so every call is counted per address
         limitOpen(req.socket.remoteAddress ?? '?');
         return send(200, b === 'check' ? opts.selfenrol.check(body.token, body.code) : opts.selfenrol.enrol(body.token, body.code, body.photo));
+      }
+      if (a === 'me' && opts.me) {                                           // employee self-service: no user sign-in; a one-time code, then the employee's own session and nothing but their own record
+        const meSvc = opts.me, ip = req.socket.remoteAddress ?? '?';
+        if (b === 'start' && m === 'POST') { limitOpen(ip); return send(200, await meSvc.start(body.tenant, body.id)); }
+        if (b === 'verify' && m === 'POST') { limitLogin(ip); return send(200, meSvc.verify(body.tenant, body.id, body.code)); }
+        const tok = (req.headers.authorization ?? '').startsWith('Bearer ') ? (req.headers.authorization as string).slice(7) : '', who = meSvc.who(tok);
+        if (opts.licence?.enabled && !opts.licence.isPlatform(who.tenant) && !opts.licence.has(who.tenant, 'shiftreg')) throw new HttpError(403, 'Self-service is not part of this licence.');
+        if (b === 'home' && m === 'GET') return send(200, meSvc.home(who.tenant, who.person, url.searchParams.get('start') ?? undefined));
+        if (b === 'ack' && m === 'POST') return send(200, meSvc.acknowledge(who.tenant, who.person, body.start));
+        if (b === 'ask' && m === 'POST') return send(200, meSvc.ask(who.tenant, who.person, body));
+        if (b === 'withdraw' && m === 'POST') return send(200, meSvc.withdraw(who.tenant, who.person, body.id));
+        if (b === 'signout' && m === 'POST') return send(200, meSvc.signOut(tok));
+        return send(404, { error: 'not found' });
       }
       if (a === 'login' && m === 'POST') {
         if (!opts.auth) throw new HttpError(404, 'not found');
@@ -625,6 +646,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'assign' && m === 'POST') return send(200, sr.assign(tenant, body, actor, keep));
         if (b === 'remove' && m === 'POST') return send(200, sr.remove(tenant, body, actor, keep));
         if (b === 'copy' && m === 'POST') return send(200, sr.copy(tenant, body?.start, actor, keep));
+        if (b === 'selfservice' && opts.me) { const ms = opts.me;
+          if (!c && m === 'GET') return send(200, { ...ms.settings(tenant), tenant, requests: ms.requests(tenant, keep) });
+          if (!c && m === 'POST') { need('admin'); return send(200, ms.setSettings(tenant, body, actor)); }
+          if (c === 'decide' && m === 'POST') return send(200, await ms.decide(tenant, body, actor, keep)); }
         if (b === 'person' && c && m === 'GET') return send(200, sr.person(tenant, c, keep));
         if (b === 'availability' && m === 'POST') return send(200, sr.setAvailability(tenant, body, actor, keep));
         if (b === 'timeoff' && !c && m === 'POST') return send(200, sr.addTimeOff(tenant, body, actor, keep));

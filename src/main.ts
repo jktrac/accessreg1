@@ -20,6 +20,7 @@ import { VisitService } from './visits.ts';
 import { ReportService } from './reports.ts';
 import { TnaService } from './tna.ts';
 import { ShiftRegisterService } from './shiftreg.ts';
+import { SelfService } from './me.ts';
 import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
@@ -114,6 +115,12 @@ const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM, { publ
 if (licence.keyMode) console.log(`licensed by signed keys; installation ID ${licence.installId()}`);
 const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance }, t => !!alerts.mailSettings(t));
 if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
+// Employee self-service. A code or an answer goes by email when the person has one and a mail server is set up, else by Telegram when they have linked it.
+const me = new SelfService(svc, shiftreg, async (t, p, subject, text) => {
+  if (p.email && alerts.mailSettings(t)) { await alerts.sendNow(t, p.email, subject, text); return 'email'; }
+  return telegram.sendText(t, p, `${subject}\n${text}`) ? 'Telegram' : undefined;
+});
+me.showCodes = demo;   // the demo has no mail server: it shows the code on screen. Never on a real system.
 lifecycle.mailReady = t => !!alerts.mailSettings(t); if (licence.enabled) lifecycle.licensed = (t, mod) => licence.has(t, mod); telegram.licensed = t => licence.isPlatform(t) || licence.has(t, 'telegram');
 if (licence.enabled) svc.limits = { person: t => licence.checkAdd(t, 'person'), device: t => licence.checkAdd(t, 'device') };
 // A copy of the database once a day, beside it, newest 14 kept. ACCESSCTL_BACKUP=off switches it off (when the host makes its own backups).
@@ -139,7 +146,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, shiftreg, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

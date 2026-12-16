@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>My roster</title>
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#132033; --mute:#5a6a82; --line:#d5dde9; --accent:#1c63d5; --ok:#1c8a4d; --bad:#c2362f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1422; --card:#142036; --ink:#e8eef8; --mute:#9aa9c2; --line:#293a58; --accent:#5a9bff; --ok:#4cc47f; --bad:#ff7d75; } }
+  * { box-sizing:border-box; } html, body { margin:0; }
+  body { background:var(--bg); color:var(--ink); font:17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:18px 16px 40px; }
+  main { max-width:460px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:14px; } header img { width:36px; height:36px; } header strong { font-size:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  h1 { font-size:22px; margin:0 0 8px; } p { margin:0 0 12px; } .mute { color:var(--mute); font-size:15px; }
+  .steps { display:flex; gap:6px; margin-bottom:14px; } .steps i { flex:1; height:5px; border-radius:3px; background:var(--line); } .steps i.on { background:var(--accent); }
+  input[type=text] { width:100%; font:600 26px/1.2 ui-monospace, Menlo, monospace; letter-spacing:.12em; text-align:center; text-transform:uppercase; padding:14px 8px; border:2px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); }
+  input[type=text]:focus { outline:none; border-color:var(--accent); }
+  button, .btn { display:block; width:100%; font:600 18px/1.2 inherit; padding:15px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin-top:12px; text-align:center; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--ink); border-color:var(--line); font-weight:500; } button:disabled { opacity:.5; }
+  .err { color:var(--bad); font-weight:600; min-height:1.4em; }
+  .cam { position:relative; border-radius:12px; overflow:hidden; background:#000; aspect-ratio:3/4; }
+  .cam video, .cam img { width:100%; height:100%; object-fit:cover; display:block; } .cam video { transform:scaleX(-1); }
+  .cam .oval { position:absolute; left:16%; right:16%; top:9%; bottom:19%; border:3px dashed rgba(255,255,255,.85); border-radius:50%; pointer-events:none; }
+  ul { margin:0 0 12px; padding-left:20px; } li { margin:3px 0; }
+  .big { font-size:54px; line-height:1; margin:6px 0 10px; color:var(--ok); }
+  [hidden] { display:none !important; }
+
+  input[type=email], input[type=date], input.plain, select, textarea { width:100%; font:inherit; padding:12px; border:2px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); margin-top:4px; }
+  input.plain { text-transform:none; letter-spacing:0; font-weight:400; font-size:17px; text-align:left; }
+  label { display:block; margin-top:10px; font-size:15px; color:var(--mute); } h2 { font-size:18px; margin:22px 0 8px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:8px; } .item b { display:block; } .item small { color:var(--mute); display:block; }
+  .item button { margin-top:8px; padding:10px; font-size:16px; } .day { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); font-weight:700; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:99px; font-size:13px; font-weight:600; border:1px solid var(--line); } .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .nav { display:flex; gap:8px; align-items:center; } .nav button { width:auto; margin:0; padding:10px 16px; } .nav strong { flex:1; text-align:center; }
+  .okmsg { color:var(--ok); font-weight:600; min-height:1.4em; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/brand/mark.png" alt=""><strong id="who">My roster</strong></header>
+  <section id="s-in" class="card">
+    <h1>Sign in</h1><p class="mute">We send a code to the email address on your record. There is no password.</p>
+    <label>Company code<input id="tenant" class="plain" autocomplete="organization" autocapitalize="none" spellcheck="false"></label>
+    <label>Your email address or employee number<input id="ident" class="plain" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <p class="err" id="in-err" role="alert"></p><button id="in-go">Send me a code</button>
+  </section>
+  <section id="s-code" class="card" hidden>
+    <h1>Enter your code</h1><p class="mute" id="code-say">If we have you on file, a 6-digit code is on its way. It works for 10 minutes.</p>
+    <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6-digit code">
+    <p class="err" id="code-err" role="alert"></p><button id="code-go">Sign in</button><button class="ghost" id="code-back">Start again</button>
+  </section>
+  <section id="s-home" hidden>
+    <div class="nav"><button class="ghost" id="wk-prev" aria-label="The week before">‹</button><strong id="wk-title"></strong><button class="ghost" id="wk-next" aria-label="The week after">›</button></div>
+    <p class="okmsg" id="msg" role="status"></p>
+    <h2>My shifts</h2><div id="shifts"></div><div id="ackbox"></div>
+    <h2>Open shifts I can ask for</h2><div id="open"></div>
+    <h2>Ask for leave</h2>
+    <div class="card"><label>Kind of leave<select id="lv-type"></select></label><label>First day<input type="date" id="lv-from"></label><label>Last day<input type="date" id="lv-to"></label><label>Note (optional)<input id="lv-note" class="plain" maxlength="200"></label><p class="err" id="lv-err" role="alert"></p><button id="lv-go">Ask for leave</button></div>
+    <h2>My requests</h2><div id="reqs"></div>
+    <h2>Time off on file</h2><div id="off"></div>
+    <button class="ghost" id="out" style="margin-top:24px">Sign out</button>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const KEY = 'accessreg.me', keep = { get: () => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { return null; } }, set: v => { try { v ? sessionStorage.setItem(KEY, JSON.stringify(v)) : sessionStorage.removeItem(KEY); } catch { /* stays in memory */ } } };
+let session = keep.get(), week = '', data = null;
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const nice = d => { const x = new Date(d + 'T00:00:00Z'); return `${DAYS[x.getUTCDay()]} ${x.getUTCDate()} ${MON[x.getUTCMonth()]}`; }, plus = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+async function api(method, path, body) {
+  const r = await fetch('/api/me/' + path, { method, headers: { 'content-type': 'application/json', ...(session ? { authorization: 'Bearer ' + session.token } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const j = await r.json().catch(() => ({})); if (r.status === 401 && session) { session = null; keep.set(null); show('in'); } if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j;
+}
+function show(which) { for (const s of ['in', 'code', 'home']) $('s-' + s).hidden = s !== which; if (which !== 'home') $('who').textContent = 'My roster'; }
+const busy = async (btn, f, errId) => { btn.disabled = true; if (errId) $(errId).textContent = ''; try { await f(); } catch (e) { if (errId) $(errId).textContent = e.message; else say(e.message, true); } finally { btn.disabled = false; } };
+const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'err' : 'okmsg'; };
+
+$('tenant').value = new URLSearchParams(location.search).get('t') || '';
+$('in-go').onclick = () => busy($('in-go'), async () => { if (!$('tenant').value.trim() || !$('ident').value.trim()) throw new Error('Fill in both boxes.'); const r = await api('POST', 'start', { tenant: $('tenant').value, id: $('ident').value });
+  $('code-say').textContent = r.demoCode ? `Demonstration only: no message can be sent here, so your code is ${r.demoCode}.` : 'If we have you on file, a 6-digit code is on its way. It works for 10 minutes.'; $('code').value = ''; show('code'); $('code').focus(); }, 'in-err');
+$('code-back').onclick = () => show('in');
+$('code-go').onclick = () => busy($('code-go'), async () => { const r = await api('POST', 'verify', { tenant: $('tenant').value, id: $('ident').value, code: $('code').value }); session = { token: r.token, name: r.name }; keep.set(session); await load(); }, 'code-err');
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('code-go').click(); }); $('ident').addEventListener('keydown', e => { if (e.key === 'Enter') $('in-go').click(); });
+$('out').onclick = async () => { try { await api('POST', 'signout'); } catch { /* signed out here anyway */ } session = null; keep.set(null); show('in'); };
+$('wk-prev').onclick = () => { week = plus(data.week.start, -7); load().catch(e => say(e.message, true)); }; $('wk-next').onclick = () => { week = plus(data.week.start, 7); load().catch(e => say(e.message, true)); };
+
+const ask = (btn, body, done) => busy(btn, async () => { await api('POST', 'ask', body); await load(); say(done); });
+async function load() {
+  data = await api('GET', 'home' + (week ? '?start=' + week : '')); const w = data.week; show('home'); $('who').textContent = data.name;
+  $('wk-title').textContent = `${nice(w.days[0]).split(' ').slice(1).join(' ')} to ${nice(w.days[6]).split(' ').slice(1).join(' ')}`;
+  const waiting = new Set(data.requests.filter(r => r.state === 'pending').map(r => r.kind + '|' + r.assignmentId));
+  const sh = $('shifts'); sh.replaceChildren();
+  if (!w.version) sh.append(el('p', 'mute', 'The roster for this week has not been published yet.'));
+  else if (!w.shifts.length) sh.append(el('p', 'mute', 'You have no shifts this week.'));
+  for (const s of w.shifts) { const it = el('div', 'item'); it.append(el('span', 'day', nice(s.date)), el('b', '', `${s.shift}: ${s.start} to ${s.end}${s.nextDay ? ' (next day)' : ''}`)); if (s.breaks.length) it.append(el('small', '', 'Breaks: ' + s.breaks.join(', '))); if (s.note) it.append(el('small', '', s.note));
+    if (waiting.has('giveback|' + s.id)) it.append(el('small', '', 'You have asked to give this shift back.')); else if (s.date >= data.today) { const b = el('button', 'ghost', 'Ask to give this shift back'); b.onclick = () => { if (confirm('Ask your planner to take you off this shift? You stay on it unless they approve.')) ask(b, { kind: 'giveback', start: w.start, assignmentId: s.id }, 'Asked. You stay on the shift unless it is approved.'); }; it.append(b); }
+    sh.append(it); }
+  const ab = $('ackbox'); ab.replaceChildren();
+  if (w.version && w.shifts.length) { if (w.acknowledged) ab.append(el('p', 'okmsg', '✓ You have confirmed you have seen this roster.')); else { const b = el('button', '', 'I have seen my roster'); b.onclick = () => busy(b, async () => { await api('POST', 'ack', { start: w.start }); await load(); say('Thank you. Your planner can see that you have seen it.'); }); ab.append(b); } }
+  const op = $('open'); op.replaceChildren(); if (!w.open.length) op.append(el('p', 'mute', 'None this week.'));
+  for (const o of w.open) { const it = el('div', 'item'); it.append(el('span', 'day', nice(o.date)), el('b', '', `${o.shift}: ${o.start} to ${o.end}${o.nextDay ? ' (next day)' : ''}`), el('small', '', `${o.places} ${o.places === 1 ? 'place' : 'places'}${o.note ? ' · ' + o.note : ''}`));
+    if (waiting.has('claim|' + o.id)) it.append(el('small', '', 'You have asked for this shift.')); else if (o.date >= data.today) { const b = el('button', '', 'Ask for this shift'); b.onclick = () => ask(b, { kind: 'claim', start: w.start, assignmentId: o.id }, 'Asked. It is yours only once your planner approves.'); it.append(b); } op.append(it); }
+  const ty = $('lv-type'); if (!ty.options.length) for (const [k, v] of Object.entries(data.leaveTypes)) { const o = el('option', '', v); o.value = k; ty.append(o); } if (!$('lv-from').value) { $('lv-from').value = data.today; $('lv-to').value = data.today; } $('lv-from').min = $('lv-to').min = data.today;
+  const rq = $('reqs'); rq.replaceChildren(); if (!data.requests.length) rq.append(el('p', 'mute', 'None yet.'));
+  const WORD = { pending: 'Waiting for an answer', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn' }, CLS = { approved: 'ok', declined: 'bad' };
+  for (const r of data.requests) { const it = el('div', 'item'); it.append(el('b', '', r.kind === 'leave' ? `${data.leaveTypes[r.type] || 'Leave'}: ${r.from} to ${r.to}` : `${r.kind === 'claim' ? 'Open shift' : 'Give back'}: ${nice(r.date)}, ${r.shift}`), el('span', 'pill ' + (CLS[r.state] || ''), WORD[r.state])); if (r.reason) it.append(el('small', '', 'Reason: ' + r.reason));
+    if (r.state === 'pending') { const b = el('button', 'ghost', 'Withdraw'); b.onclick = () => busy(b, async () => { await api('POST', 'withdraw', { id: r.id }); await load(); say('Withdrawn.'); }); it.append(b); } rq.append(it); }
+  const off = $('off'); off.replaceChildren(); if (!data.timeOff.length) off.append(el('p', 'mute', 'None coming up.')); for (const o of data.timeOff) { const it = el('div', 'item'); it.append(el('b', '', o.what), el('small', '', o.from === o.to ? o.from : `${o.from} to ${o.to}`)); off.append(it); }
+}
+$('lv-from').onchange = () => { if ($('lv-to').value < $('lv-from').value) $('lv-to').value = $('lv-from').value; };
+$('lv-go').onclick = () => busy($('lv-go'), async () => { await api('POST', 'ask', { kind: 'leave', type: $('lv-type').value, from: $('lv-from').value, to: $('lv-to').value, note: $('lv-note').value }); $('lv-note').value = ''; await load(); say('Asked. Leave is only booked once it is approved.'); }, 'lv-err');
+if (session) load().catch(() => show('in')); else show('in');
+</script>
+</body>
+</html>

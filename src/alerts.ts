@@ -48,6 +48,8 @@ export class AlertService {
     const raw = this.store.getSetting(tenant, 'email.settings'); if (!raw) return undefined;
     return { ...JSON.parse(raw), password: this.store.getSecretSetting(tenant, 'email.password') || undefined };
   }
+  /** Send one message straight away (a sign-in code cannot wait in a queue). Throws when it cannot be sent. */
+  async sendNow(tenant: string, to: string, subject: string, text: string) { const s = this.mailSettings(tenant); if (!s) throw new HttpError(409, 'no mail server is set up'); await sendMail(s, { to: [to], subject, text }, this.mailOpts); }
   publicMailSettings(tenant: string) { const s = this.mailSettings(tenant); if (!s) return { configured: false }; const { password, ...rest } = s; return { configured: true, ...rest, hasPassword: !!password }; }
   setMailSettings(tenant: string, input: any, actor = 'system') {
     const cur = this.mailSettings(tenant);

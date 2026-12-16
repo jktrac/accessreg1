@@ -116,6 +116,8 @@ export class TelegramService {
   /** The last 50 messages since the server started. */
   log(tenant: string) { return this.logs.get(tenant) ?? []; }
 
+  /** A plain message to a person who has linked Telegram. False when Telegram is not in use here or they have not linked it. */
+  sendText(tenant: string, person: Person, text: string, now = Date.now()): boolean { if (this.notReady(tenant) || !person.telegramChatId) return false; this.queue.push({ tenant, chatId: person.telegramChatId, text, tries: 0, at: now, to: `${person.firstName} ${person.lastName}`.trim() }); return true; }
   /** Called by the visitor module. Returns what happened, for the notice log, or undefined when Telegram is not in use. */
   hostNotice(tenant: string, host: Person, kind: Exclude<WaKind, 'test'>, params: string[], now = Date.now()): string | undefined {
     if (this.notReady(tenant)) return undefined;
