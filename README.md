@@ -460,7 +460,7 @@ Upgrading the software never takes a module away from a client. A level table or
 
 Two levels for a client who wants time and attendance and no access control.
 
-- **Time Register Business:** terminal management, people and enrolment (face, fingerprint, card, PIN), events, the dashboard, Time Register (shifts, breaks, pay rules, timesheets, approval, payroll export), public holidays, PDF reports and CSV import.
+- **Time Register Business:** terminal management, people and enrolment (face, fingerprint, card, PIN), events, the dashboard, Time Register (shifts, breaks, pay rules, timesheets, approval, payroll export), public holidays, PDF reports, CSV import, email alerts, reports emailed on a schedule, your company name and logo, and ID card printing.
 - **Time Register Business Plus:** the same, plus Shift Register (rostering) and the employee self-service page that comes with it.
 
 Neither has access control. In the product that means:

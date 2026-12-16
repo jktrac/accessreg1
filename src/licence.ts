@@ -26,7 +26,7 @@ export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Stand
 export const TIME_ONLY_LEVELS = ['tr_business', 'tr_plus'];
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
 export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['access', 'tna', 'pdf'], standard: ['access', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg'], enterprise: Object.keys(FEATURES),
-  tr_business: ['tna', 'pdf', 'import'], tr_plus: ['tna', 'pdf', 'import', 'shiftreg'] };
+  tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg'] };
 /** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
 const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
 /** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,
