@@ -143,7 +143,7 @@ const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthServi
 const rollcall = new RollCallService(svc, reports), webhooks = new WebhookService(svc, { allowPrivate: process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE ? process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients keeps their webhooks off its own network
 const apikeys = new ApiKeyService(store), privacy = new PrivacyService(svc);
 const invites = new StaffInviteService(svc); invites.standardGroup = t => visits.getVisitorGroup(t); invites.tell = (t, guest, subject, text) => { if (guest.email) alerts.sendNow(t, guest.email, subject, text).catch(() => undefined); };
-const meetings = new MeetingRoomService(svc); if (licence.enabled) meetings.licensed = t => licence.isPlatform(t) || licence.has(t, 'meetings');
+const meetings = new MeetingRoomService(svc); meetings.visitors = { invite: (t, input, actor, now) => visits.invite(t, input, actor, now), cancel: (t, id, actor) => visits.cancel(t, id, actor), get: (t, id) => store.getVisit(t, id) }; if (licence.enabled) meetings.licensed = t => licence.isPlatform(t) || licence.has(t, 'meetings');
 const inout = new InOutService(svc); inout.account = (t, u) => { const a = store.getAdmin(t, u); return a ? { email: a.email } : undefined; }; inout.mail = (t, to, subject, text) => alerts.sendNow(t, to, subject, text);
 if (licence.enabled) inout.licensed = t => licence.isPlatform(t) || licence.has(t, 'board');
 const selfenrol = new SelfEnrolService(svc); selfenrol.visits = visits; if (licence.enabled) selfenrol.licensed = t => licence.isPlatform(t) || licence.has(t, 'selfenrol');

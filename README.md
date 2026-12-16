@@ -904,7 +904,8 @@ A meeting room in Microsoft 365 is matched to the terminals at its door. When so
 
 - **Entry** opens a set number of minutes before the meeting starts (15 unless changed) and closes when the meeting ends.
 - **The way out** stays open after the end, so nobody is locked in when a meeting runs over. Once a person has swiped out after the end they are taken off the exit too, and they cannot come back in. For someone who never swipes out, the way out closes after a set number of hours (4 unless changed).
-- **Who:** the organiser and everyone invited, matched to people on file by email address. Anyone who declined is left out. People not on file (outside guests) are listed but get no access: book them as visitors.
+- **Who:** the organiser and everyone invited, matched to people on file by email address. Anyone who declined is left out. Outside guests are booked as visitors (below).
+- **Outside guests become visitors.** Each invitee from another organisation is booked as a visitor with the organiser as host, for the meeting's time, exactly as if the host had booked them on the Visitors screen: they appear on reception's expected list and the host is told when they check in. The organiser must be a host ("May host visitors" on their record); if not, the meeting list says so and nobody is booked. A guest who has checked in at reception is let in at the room's door like the other delegates. If the meeting moves, the visit moves; if it is cancelled or the guest is taken off, the visit is cancelled, unless the guest has already checked in. An invitee with the organiser's own email domain who is simply not on file is not treated as a visitor. This can be switched off under Settings.
 - **Changes:** a moved meeting moves its access; a cancelled one loses it at the next read. The calendars are read every minute.
 - **Rooms:** under Settings, Integration, each room is entered with its name, its email address in Microsoft 365, its entry terminals and its exit terminals. A room with no exit terminal is taken to have free exit. "Find rooms in Microsoft 365" lists the organisation's rooms to pick from, with building, floor and seats where the administrator has filled them in; it needs the extra permission `Place.Read.All`.
 - **The room must accept.** A booking counts only once the room has accepted it. A request the room has not answered yet (a room that needs approval) is shown as awaiting the room's answer and opens no door; one the room declined is not a booking.
@@ -917,7 +918,7 @@ What the client's Microsoft 365 administrator sets up: an app registration with 
 
 It is in the Enterprise level and needs access control. It has been tested against a stand-in for Microsoft Graph only, not yet against a real Microsoft 365 account or a real terminal.
 
-Not built yet from the Meeting Register proposal: turning outside invitees into visitor bookings with pre-registration and a QR pass; change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
+Not built yet from the Meeting Register proposal: asking the host which guests will attend in person, and a pre-registration link for the guest; change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
 
 ## Inviting a colleague (staff invitations)
 

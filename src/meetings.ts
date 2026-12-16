@@ -18,12 +18,14 @@ export interface Room { id: string; name: string; /** The room's mailbox in Micr
 export interface MeetingSettings {
   enabled: boolean; /** The Microsoft 365 directory (tenant) ID, and the app registration's ID. */ directoryId: string; clientId: string; hasSecret: boolean;
   /** Entry opens this many minutes before a meeting starts. */ leadMinutes: number; /** The way out stays open this many hours after the end at most. */ exitHours: number;
+  /** Book the outside guests of a meeting as visitors of its organiser, when the organiser is a host. */ inviteGuests: boolean;
   /** Show what a meeting is about on the room schedule. Off: every booking reads "Reserved". */ showSubjects: boolean;
   rooms: Room[];
 }
 export interface Meeting {
   key: string; roomId: string; subject: string; organizer: string; start: string; end: string;
   /** The email addresses invited (and the organiser), lower case, without anyone who declined. */ attendees: string[];
+  /** The names Microsoft gives for the people invited, by email address. */ names?: Record<string, string>;
   /** Whether the room has accepted the booking. A request the room has not answered yet opens no door. Absent (read before this was kept): confirmed. */ pending?: boolean;
 }
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
@@ -47,7 +49,7 @@ export class MeetingRoomService {
   settings(tenant: string): MeetingSettings {
     const v = this.read<Partial<MeetingSettings>>(tenant, 'meetings.settings', {}), known = new Set(this.svc.store.listDevices(tenant).map(d => d.id));
     const rooms = (Array.isArray(v.rooms) ? v.rooms : []).map(r => ({ ...r, entryDeviceIds: (r.entryDeviceIds ?? []).filter(x => known.has(x)), exitDeviceIds: (r.exitDeviceIds ?? []).filter(x => known.has(x)) }));
-    const s = { enabled: v.enabled === true, directoryId: v.directoryId ?? '', clientId: v.clientId ?? '', hasSecret: !!this.svc.store.getSecretSetting(tenant, 'meetings.secret'), leadMinutes: Number.isInteger(v.leadMinutes) ? v.leadMinutes! : 15, exitHours: Number.isInteger(v.exitHours) ? v.exitHours! : 4, showSubjects: v.showSubjects === true, rooms };
+    const s = { enabled: v.enabled === true, directoryId: v.directoryId ?? '', clientId: v.clientId ?? '', hasSecret: !!this.svc.store.getSecretSetting(tenant, 'meetings.secret'), leadMinutes: Number.isInteger(v.leadMinutes) ? v.leadMinutes! : 15, exitHours: Number.isInteger(v.exitHours) ? v.exitHours! : 4, showSubjects: v.showSubjects === true, inviteGuests: v.inviteGuests !== false, rooms };
     this.on.set(tenant, s.enabled); return s;
   }
   /** Save the connection and the rules. The secret is stored encrypted and never given back; leave it out to keep the one on file. */
@@ -62,7 +64,7 @@ export class MeetingRoomService {
     const enabled = input?.enabled === undefined ? cur.enabled : input.enabled === true;
     if (enabled && !(directoryId && clientId && this.svc.store.getSecretSetting(tenant, 'meetings.secret'))) throw new HttpError(400, 'give the directory ID, the application ID and the client secret before switching this on');
     if (directoryId !== cur.directoryId || clientId !== cur.clientId) this.tokens.delete(tenant);
-    this.write(tenant, 'meetings.settings', { enabled, directoryId, clientId, leadMinutes, exitHours, showSubjects: input?.showSubjects === undefined ? cur.showSubjects : input.showSubjects === true, rooms: cur.rooms });
+    this.write(tenant, 'meetings.settings', { enabled, directoryId, clientId, leadMinutes, exitHours, showSubjects: input?.showSubjects === undefined ? cur.showSubjects : input.showSubjects === true, inviteGuests: input?.inviteGuests === undefined ? cur.inviteGuests : input.inviteGuests === true, rooms: cur.rooms });
     this.svc.store.audit(tenant, actor, 'meetings.settings', { enabled, leadMinutes, exitHours, secretChanged: typeof input?.secret === 'string' && !!input.secret.trim() });
     if (!enabled) this.apply(tenant, [], Date.now());                    // switched off: every meeting grant goes
     return this.settings(tenant);
@@ -116,8 +118,9 @@ export class MeetingRoomService {
         const answer = String(e.responseStatus?.response ?? ''); if (answer === 'declined') continue;                // the room said no: it is not booked
         const pending = !(answer === 'accepted' || answer === 'organizer');                                           // asked for, and the room has not accepted yet
         const organizer = String(e.organizer?.emailAddress?.address ?? '').toLowerCase();
-        const people = (e.attendees ?? []).filter((a: any) => a?.type !== 'resource' && a?.status?.response !== 'declined').map((a: any) => String(a?.emailAddress?.address ?? '').toLowerCase()).filter((a: string) => a && a !== room.email);
-        out.push({ key: `${room.id}|${e.id}`, roomId: room.id, subject: e.sensitivity === 'private' || e.sensitivity === 'confidential' ? 'Private meeting' : tidy(e.subject, 120) || 'Meeting', organizer, start: utc(e.start.dateTime), end: utc(e.end.dateTime), attendees: [...new Set([organizer, ...people].filter(Boolean))], ...(pending ? { pending } : {}) });
+        const invited = (e.attendees ?? []).filter((a: any) => a?.type !== 'resource' && a?.status?.response !== 'declined'), people = invited.map((a: any) => String(a?.emailAddress?.address ?? '').toLowerCase()).filter((a: string) => a && a !== room.email);
+        const names: Record<string, string> = {}; for (const a of [...invited, e.organizer]) { const mail = String(a?.emailAddress?.address ?? '').toLowerCase(), nm = tidy(a?.emailAddress?.name, 80); if (mail && nm && nm.toLowerCase() !== mail) names[mail] = nm; }
+        out.push({ key: `${room.id}|${e.id}`, roomId: room.id, subject: e.sensitivity === 'private' || e.sensitivity === 'confidential' ? 'Private meeting' : tidy(e.subject, 120) || 'Meeting', organizer, start: utc(e.start.dateTime), end: utc(e.end.dateTime), attendees: [...new Set([organizer, ...people].filter(Boolean))], names, ...(pending ? { pending } : {}) });
       }
       url = j['@odata.nextLink'];
     }
@@ -132,7 +135,7 @@ export class MeetingRoomService {
     for (const room of s.rooms) { try { next.push(...await this.roomMeetings(tenant, room, now)); } catch (e: any) { errors.push(String(e?.message ?? e)); next.push(...before.filter(m => m.roomId === room.id)); } }
     this.write(tenant, 'meetings.list', next);
     const st = { at: new Date(now).toISOString(), ok: !errors.length, error: errors.length ? errors.slice(0, 3).join('; ') : undefined, meetings: next.length };
-    this.write(tenant, 'meetings.status', st); this.tick(tenant, now); return st;
+    this.write(tenant, 'meetings.status', st); try { this.guests(tenant, now); } catch (e) { console.error('meeting guest error', tenant, e); } this.tick(tenant, now); return st;
   }
   async syncAll(now = Date.now()) { for (const t of this.svc.store.tenants()) { try { if (this.on.get(t) !== false) await this.sync(t, now); } catch (e) { console.error('meeting room error', t, e); } } }
   /** Try the connection: sign in to Microsoft and read the first room's calendar. Says what went wrong in plain words. */
@@ -149,11 +152,11 @@ export class MeetingRoomService {
   /** The terminals each person should be on now because of a meeting. */
   private wanted(tenant: string, now: number): Map<string, Set<string>> {
     const s = this.settings(tenant), want = new Map<string, Set<string>>(); if (!s.enabled) return want;
-    const people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant);
+    const people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant), booked = this.booked(tenant);
     for (const m of this.meetings(tenant)) {
       const room = rooms.get(m.roomId), start = Date.parse(m.start), end = Date.parse(m.end); if (!room || m.pending || now < start - s.leadMinutes * MIN) continue;   // a request the room has not accepted opens nothing
       const mayEnter = now < end, mayLeave = now < end + s.exitHours * HOUR; if (!mayLeave && !mayEnter) continue;
-      for (const a of m.attendees) { const p = people.get(a); if (!p) continue;
+      for (const a of m.attendees) { const g = booked[`${m.key}|${a}`], gp = g ? this.svc.store.getPerson(tenant, g.personId) : undefined, p = people.get(a) ?? (gp?.status === 'active' ? gp : undefined); if (!p) continue;   // someone on file, or an outside guest who has checked in at reception
         const set = want.get(p.id) ?? new Set<string>(); want.set(p.id, set);
         if (mayEnter) room.entryDeviceIds.forEach(d => set.add(d));
         if (mayEnter || !left[`${m.key}|${p.id}`]) room.exitDeviceIds.forEach(d => set.add(d)); }
@@ -189,6 +192,36 @@ export class MeetingRoomService {
     for (const m of this.meetings(tenant)) if (m.roomId === room.id && m.attendees.includes(mail) && e.time >= m.end && Date.parse(e.time) < Date.parse(m.end) + s.exitHours * HOUR && !left[`${m.key}|${p!.id}`]) { left[`${m.key}|${p!.id}`] = e.time; any = true; }
     if (any) { this.write(tenant, 'meetings.left', left); this.tick(tenant, now); }
   }
+  // ---- outside guests become visitors of the organiser
+  /** The visitor module, as far as this needs it. Absent: guests are only listed. */
+  visitors?: { invite(tenant: string, input: any, actor: string, now: number): { visit: { id: string; personId?: string } }; cancel(tenant: string, visitId: string, actor: string): unknown; get(tenant: string, visitId: string): { status: string } | undefined };
+  /** The visits made for guests: meeting and email address to the visit, with the times it was made for. */
+  private booked(tenant: string): Record<string, { visitId: string; personId: string; start: string; end: string }> { return this.read(tenant, 'meetings.visits', {}); }
+  /** An address from another organisation than the organiser's. A colleague who is simply not on file is not a visitor. */
+  private outside(email: string, organizer: string) { return !!organizer && email.split('@')[1] !== organizer.split('@')[1]; }
+  private guestNote(tenant: string, m: Meeting, people: Map<string, Person>): string {
+    const s = this.settings(tenant), host = people.get(m.organizer); if (!m.attendees.some(a => !people.has(a) && this.outside(a, m.organizer))) return '';
+    return !s.inviteGuests ? 'Guests are not booked as visitors: that is switched off.' : !this.visitors ? '' : m.pending ? 'Guests are booked once the room accepts.' : !host ? 'The organiser is not on file here, so the guests have no host and are not booked.' : !host.canHost ? `${host.firstName} ${host.lastName} is not a host, so the guests are not booked. Tick "May host visitors" on their record.` : '';
+  }
+  /** Book each outside guest of a confirmed meeting as a visitor of its organiser, and take the booking back when the meeting is cancelled, moved or the guest is dropped. */
+  private guests(tenant: string, now: number) {
+    if (!this.visitors) return; const s = this.settings(tenant), people = this.byEmail(tenant), booked = this.booked(tenant), wantKeys = new Set<string>(); let changed = false;
+    const drop = (key: string) => { try { this.visitors!.cancel(tenant, booked[key].visitId, 'meeting-register'); } catch { /* already checked in, checked out or cancelled: left as it is */ } delete booked[key]; changed = true; };
+    if (s.enabled && s.inviteGuests) for (const m of this.meetings(tenant)) {
+      const host = people.get(m.organizer); if (m.pending || Date.parse(m.end) <= now || !host?.canHost) continue;
+      for (const a of m.attendees) { if (people.has(a) || !this.outside(a, m.organizer)) continue;
+        const key = `${m.key}|${a}`; wantKeys.add(key);
+        if (booked[key] && (booked[key].start !== m.start || booked[key].end !== m.end)) drop(key);                       // the meeting moved: the old visit goes and a new one is made
+        if (booked[key]) continue;
+        const full = (m.names?.[a] ?? a.split('@')[0].replace(/[._-]+/g, ' ')).trim(), parts = full.split(/\s+/), firstName = parts[0] || 'Guest', lastName = parts.slice(1).join(' ') || '(guest)';
+        try { const r = this.visitors.invite(tenant, { firstName, lastName, email: a, company: a.split('@')[1], hostPersonId: host.id, purpose: m.subject === 'Private meeting' ? 'Meeting' : m.subject,
+            expectedFrom: new Date(Date.parse(m.start) - s.leadMinutes * MIN).toISOString(), expectedTo: new Date(Date.parse(m.end) + Math.max(1, s.exitHours) * HOUR).toISOString() }, 'meeting-register', now);
+          booked[key] = { visitId: r.visit.id, personId: r.visit.personId ?? '', start: m.start, end: m.end }; changed = true;
+        } catch (e: any) { console.error('meeting guest not booked', tenant, a.split('@')[1], String(e?.message ?? e)); } }
+    }
+    for (const key of Object.keys(booked)) if (!wantKeys.has(key)) drop(key);                                              // cancelled, the guest was taken off, or it is over
+    if (changed) this.write(tenant, 'meetings.visits', booked);
+  }
   /** The meeting rooms the organisation has in Microsoft 365, to pick from. Needs the Place.Read.All permission. */
   async discover(tenant: string, now = Date.now()) {
     const tok = await this.token(tenant, now), have = new Set(this.settings(tenant).rooms.map(r => r.email)), out: { name: string; email: string; building: string; floor: string; capacity?: number; added: boolean }[] = [];
@@ -215,11 +248,13 @@ export class MeetingRoomService {
   }
   /** What the screen shows: each meeting, who is matched to a person on file and who is not, and where its access stands. */
   overview(tenant: string, now = Date.now()) {
-    const s = this.settings(tenant), people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant);
+    const s = this.settings(tenant), people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant), booked = this.booked(tenant);
     return this.meetings(tenant).filter(m => Date.parse(m.end) + s.exitHours * HOUR > now - 12 * HOUR).sort((a, b) => a.start.localeCompare(b.start)).map(m => {
       const start = Date.parse(m.start), end = Date.parse(m.end), state = m.pending ? 'pending' : now < start - s.leadMinutes * MIN ? 'planned' : now < end ? 'open' : now < end + s.exitHours * HOUR ? 'exit only' : 'over';
       return { key: m.key, room: rooms.get(m.roomId)?.name ?? '', subject: m.subject, organizer: m.organizer, start: m.start, end: m.end, opensAt: new Date(start - s.leadMinutes * MIN).toISOString(), state,
-        delegates: m.attendees.filter(a => people.has(a)).map(a => { const p = people.get(a)!; return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), left: left[`${m.key}|${p.id}`] }; }), notOnFile: m.attendees.filter(a => !people.has(a)) };
+        delegates: m.attendees.filter(a => people.has(a)).map(a => { const p = people.get(a)!; return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), left: left[`${m.key}|${p.id}`] }; }),
+        guests: m.attendees.filter(a => !people.has(a)).map(a => { const b = booked[`${m.key}|${a}`], v = b ? this.visitors?.get(tenant, b.visitId) : undefined; return { email: a, name: m.names?.[a] ?? '', visit: v?.status ?? (this.outside(a, m.organizer) ? '' : 'same company, not on file') }; }),
+        guestNote: this.guestNote(tenant, m, people), notOnFile: m.attendees.filter(a => !people.has(a)) };
     });
   }
 }

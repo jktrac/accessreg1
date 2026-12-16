@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../src/store.ts';
 import { AccessService, HttpError } from '../src/service.ts';
 import { MeetingRoomService } from '../src/meetings.ts';
+import { VisitService } from '../src/visits.ts';
 import { eligible } from '../src/sync/engine.ts';
 import { SimulatorDriver } from '../src/drivers/simulator.ts';
 
@@ -103,4 +104,47 @@ test('the room must accept: a request it has not answered opens nothing; the sch
   const found = await mr.discover(T, START); assert.deepEqual(found.map(r => [r.name, r.email, r.building, r.floor, r.capacity, r.added]), [['Cape Town Boardroom', 'boardroom@corp.example', 'Head Office', '1', 12, true], ['Training Room', 'training@corp.example', '', '', 20, false]]);
   assert.ok(calls.some(c => c.url === 'https://graph.microsoft.com/v1.0/places/microsoft.graph.room?$top=100'));
   const r = mr.saveRoom(T, { name: 'Training Room', email: 'training@corp.example', entryDeviceIds: ['other'], building: 'Head Office', floor: '2', capacity: 20 }); assert.deepEqual([r.building, r.floor, r.capacity], ['Head Office', '2', 20]);
+});
+
+test('outside guests of a meeting are booked as visitors of the organiser, and follow the meeting', async () => {
+  const { store, svc, mr, hana, amir, event, on, connect, setEvents } = setup();
+  const visits = new VisitService(svc, 'test-secret-key-0123456789'), lobby = svc.saveGroup(T, { name: 'Visitors', areaIds: ['Lobby'] }); visits.setVisitorGroup(T, lobby.id);
+  mr.visitors = { invite: (t, input, actor, now) => visits.invite(t, input, actor, now), cancel: (t, id, actor) => visits.cancel(t, id, actor), get: (t, id) => store.getVisit(t, id) };
+  connect(); const guests = [{ type: 'required', status: { response: 'none' }, emailAddress: { address: 'Peter.Jones@other.example', name: 'Peter Jones' } }, { type: 'optional', status: { response: 'none' }, emailAddress: { address: 'mary@other.example', name: 'mary@other.example' } },
+    { type: 'required', status: { response: 'accepted' }, emailAddress: { address: 'amir@corp.example', name: 'Amir T' } }, { type: 'required', status: { response: 'none' }, emailAddress: { address: 'newhire@corp.example', name: 'New Hire' } }];
+  setEvents([event({ attendees: guests })]);
+  const list = () => (visits.list(T) as any[]).map(v => [v.visitorName, v.hostName, v.status, v.expectedFrom, v.expectedTo]).sort();
+  // the organiser is not a host yet: nothing is booked, and the screen says why
+  await mr.sync(T, START - 3 * H); assert.deepEqual(list(), []); assert.match(mr.overview(T, START - 3 * H)[0].guestNote, /Hana T is not a host, so the guests are not booked/);
+  // once she is, each outside guest gets a visit with her as host, for the meeting's time (from the lead time before it, to an hour or more after). A colleague who is only missing from the people list is not a visitor
+  svc.savePerson(T, { ...store.getPerson(T, hana.id)!, canHost: true });
+  await mr.sync(T, START - 3 * H);
+  assert.deepEqual(list(), [['Peter Jones', 'Hana T', 'invited', new Date(START - 15 * MIN).toISOString(), new Date(END + 4 * H).toISOString()], ['mary (guest)', 'Hana T', 'invited', new Date(START - 15 * MIN).toISOString(), new Date(END + 4 * H).toISOString()]].sort());
+  assert.deepEqual(mr.overview(T, START - 3 * H)[0].guests.map(g => [g.email, g.name, g.visit]), [['peter.jones@other.example', 'Peter Jones', 'invited'], ['mary@other.example', '', 'invited'], ['newhire@corp.example', 'New Hire', 'same company, not on file']]);
+  await mr.sync(T, START - 2 * H); assert.equal(list().length, 2, 'reading again books nobody twice');
+  // a guest who has checked in at reception is let in at the room like the other delegates; one who has not is not
+  const peter = (visits.list(T) as any[]).find(v => v.visitorName === 'Peter Jones'); visits.checkIn(T, peter.id, {}, 'reception', START - 10 * MIN); mr.tick(T, START - 5 * MIN);
+  assert.deepEqual([on({ id: peter.personId }), on(amir)], [['board-in', 'board-out'], ['board-in', 'board-out']]);
+  const mary = (visits.list(T) as any[]).find(v => v.visitorName === 'mary (guest)'); assert.deepEqual(on({ id: mary.personId }), []);
+  // Mary is taken off the meeting: her visit is cancelled. Peter, already inside, is left alone
+  setEvents([event({ attendees: guests.filter(g => !/mary/.test(g.emailAddress.address)) })]); await mr.sync(T, START + 5 * MIN);
+  assert.deepEqual((visits.list(T) as any[]).map(v => [v.visitorName, v.status]).sort(), [['Peter Jones', 'checked_in'], ['mary (guest)', 'cancelled']]);
+});
+
+test('a moved or cancelled meeting moves or cancels its guests\' visits; it can be switched off', async () => {
+  const { store, svc, mr, hana, event, connect, setEvents } = setup();
+  const visits = new VisitService(svc, 'test-secret-key-0123456789'), lobby = svc.saveGroup(T, { name: 'Visitors', areaIds: ['Lobby'] }); visits.setVisitorGroup(T, lobby.id);
+  mr.visitors = { invite: (t, input, actor, now) => visits.invite(t, input, actor, now), cancel: (t, id, actor) => visits.cancel(t, id, actor), get: (t, id) => store.getVisit(t, id) };
+  connect(); svc.savePerson(T, { ...store.getPerson(T, hana.id)!, canHost: true });
+  const guest = [{ type: 'required', status: { response: 'none' }, emailAddress: { address: 'peter@other.example', name: 'Peter Jones' } }], states = () => (visits.list(T) as any[]).map(v => [v.status, v.expectedFrom]).sort();
+  // a request the room has not accepted books nobody
+  setEvents([event({ attendees: guest, responseStatus: { response: 'notResponded' } })]); await mr.sync(T, START - 5 * H); assert.deepEqual(states(), []);
+  setEvents([event({ attendees: guest })]); await mr.sync(T, START - 5 * H); assert.deepEqual(states(), [['invited', new Date(START - 15 * MIN).toISOString()]]);
+  // moved an hour later: the first visit is cancelled and a new one made for the new time
+  setEvents([event({ attendees: guest, start: { dateTime: new Date(START + H).toISOString() }, end: { dateTime: new Date(END + H).toISOString() } })]); await mr.sync(T, START - 4 * H);
+  assert.deepEqual(states(), [['cancelled', new Date(START - 15 * MIN).toISOString()], ['invited', new Date(START + H - 15 * MIN).toISOString()]]);
+  // cancelled: the visit goes too
+  setEvents([]); await mr.sync(T, START - 3 * H); assert.deepEqual(states().map(s => s[0]), ['cancelled', 'cancelled']);
+  // switched off: guests are listed but not booked
+  mr.setSettings(T, { inviteGuests: false }); setEvents([event({ attendees: guest })]); await mr.sync(T, START - 2 * H); assert.equal(states().length, 2); assert.match(mr.overview(T, START - 2 * H)[0].guestNote, /switched off/);
 });
