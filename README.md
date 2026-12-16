@@ -1000,6 +1000,23 @@ The retouched copy is for the printed card only. The terminals and the person's 
 
 Standard and Enterprise levels (`idcards`).
 
+## Settings in categories
+
+Settings (under the user icon) is divided into categories, shown as a row of buttons; a category appears only when it has something for the signed-in user.
+
+| Category | What is there |
+|---|---|
+| General | People settings and numbering, your licence and licence key, company name and logo, file names, database backup |
+| Access | Automatic suspension and the automatic notices |
+| Time Register | Shifts with their paid and unpaid breaks; pay rules, the night shift allowance and the approval rule for payroll |
+| Shift Register | Roster checks, employment categories (weekly hours and order), demand, rotating patterns, roster cost, access from the roster, and the employee self-service switch |
+| AI | The AI connection, assistants and keys |
+| Communication | Email server, email alerts and log, WhatsApp, Telegram |
+| Integration | Single sign-on, webhooks, API keys |
+| Privacy and compliance | Privacy requests, certificates and permits, what happens when a person is deleted |
+
+The Time Register and Shift Register screens under WFM now hold only the day-to-day work (timesheets, corrections, approval, the roster, requests, rolling out a pattern, filling open shifts), with a link to their settings. Time Register and Shift Register settings are for administrators. Self-enrolment and ID card design keep their settings on their own screens under People.
+
 ## WFM: Time Register and Shift Register
 
 Workforce management sits under one **WFM** button in the top menu, with two parts in the row beneath it:
