@@ -49,6 +49,14 @@ test('emergency roll call: a snapshot of who is on site, ticked off by several p
   let cur = (await call(boss, 'GET', 'rollcall')).json; const st = (p: any) => cur.current.entries.find((e: any) => e.personId === p.id);
   assert.deepEqual([st(ann).state, st(bob).state, st(bob).note, st(cat).state, st(cat).note, st(dan).state], ['safe', 'away', 'Swiped out at Exit', 'safe', 'Swiped at assembly point Assembly A', 'missing']);
   assert.deepEqual([cur.summary.total, cur.summary.safe, cur.summary.away, cur.summary.missing], [4, 2, 1, 1]);
+  // at an assembly point being seen is what counts: a refused swipe by a known person marks them safe, a person not on the list is added, and a terminal clock a few seconds slow does not lose the swipe
+  swipe('muster', dan, 'access_denied'); swipe('gate', ann, 'access_denied');
+  cur = (await call(boss, 'GET', 'rollcall')).json; assert.deepEqual([st(dan).state, st(dan).note, st(ann).state], ['safe', 'Swiped at assembly point Assembly A', 'safe']);
+  await call(oper, 'POST', 'rollcall/mark/' + dan.id, { state: 'missing' });
+  const gil = await mk('Gil', 'Office'); swipe('muster', gil, 'access_granted', Date.now() - 10_000);
+  cur = (await call(boss, 'GET', 'rollcall')).json; assert.deepEqual([st(gil).state, st(gil).added], ['safe', true]);
+  swipe('muster', bob, 'access_granted'); cur = (await call(boss, 'GET', 'rollcall')).json; assert.equal(st(bob).state, 'safe', 'marked not on site by a swipe out, then seen at the assembly point');
+  await call(oper, 'POST', 'rollcall/mark/' + bob.id, { state: 'away' });
   // someone the system did not know was on site is found and added by hand; a mistake is put back
   assert.equal((await call(oper, 'POST', 'rollcall/mark/' + fay.id, { state: 'safe', note: 'was in the canteen' })).json.added, true);
   assert.equal((await call(oper, 'POST', 'rollcall/mark/' + ann.id, { state: 'missing' })).json.by, undefined);
@@ -60,7 +68,7 @@ test('emergency roll call: a snapshot of who is on site, ticked off by several p
   // closing files it, with who was never found
   assert.equal((await call(look, 'POST', 'rollcall/close', {})).status, 403);
   const closed = (await call(boss, 'POST', 'rollcall/close', { note: 'All clear given by the fire marshal' })).json;
-  assert.deepEqual([closed.total, closed.safe, closed.away, closed.missing, closed.closedBy], [5, 2, 1, 2, 'boss']);
+  assert.deepEqual([closed.total, closed.safe, closed.away, closed.missing, closed.closedBy], [6, 3, 1, 2, 'boss']);
   const after = (await call(boss, 'GET', 'rollcall')).json; assert.equal(after.current, undefined); assert.equal(after.history.length, 1); assert.equal(after.history[0].reason, 'Fire drill');
   const filed = (await call(boss, 'GET', 'rollcall/history/' + closed.id)).json; assert.deepEqual(filed.entries.filter((e: any) => e.state === 'missing').map((e: any) => e.name), ['Ann Test', 'Dan Test']);
   swipe('exit', dan); assert.equal((await call(boss, 'GET', 'rollcall/history/' + closed.id)).json.entries.find((e: any) => e.personId === dan.id).state, 'missing');   // a closed roll call is not rewritten

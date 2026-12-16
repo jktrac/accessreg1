@@ -921,7 +921,14 @@ same list, which refreshes every five seconds.
 
 - A swipe out during the roll call marks the person *Not on site*; a swipe at a terminal ticked as an **assembly
   point** marks them *Safe*.
-- Someone at the assembly point who is not on the list (they came in behind somebody else) is added by hand.
+- At an assembly point, being seen is what counts: a swipe the terminal refuses still marks a known person *Safe*.
+  A refused swipe anywhere else changes nothing.
+- Someone marked *Not on site* who then swipes at an assembly point becomes *Safe*. Once a person is *Safe*, a later
+  swipe does not change it.
+- Someone who swipes at an assembly point but is not on the list (they came in behind somebody else) is added as
+  *Safe*, shown as "(not shown as on site)". They can also be added by hand.
+- A swipe stamped up to 30 seconds before the roll call started is accepted, because a terminal's clock may run a
+  little behind the server's.
 - Starting and closing a roll call needs a user who can make changes; marking people needs only a sign-in.
 - Closing files the roll call with who was never accounted for. The last 12 are kept in full.
 

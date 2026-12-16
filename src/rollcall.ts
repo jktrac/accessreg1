@@ -92,12 +92,21 @@ export class RollCallService {
   }
 
   private onEvent(tenant: string, e: AccessEvent) {
-    if (e.type !== 'access_granted' || !e.userId) return;
+    if (!e.userId || (e.type !== 'access_granted' && e.type !== 'access_denied')) return;
     if (this.running.get(tenant) === false) return;
-    const r = this.current(tenant); if (!r || e.time < r.startedAt) return;
-    const entry = r.entries.find(x => x.personId === e.userId); if (!entry || entry.state !== 'missing') return;
+    const r = this.current(tenant); if (!r) return;
+    if (Date.parse(e.time) < Date.parse(r.startedAt) - 30_000) return;  // a terminal's clock may be some seconds behind the server's
+    const atPoint = this.points(tenant).includes(e.deviceId);
+    // At an assembly point what counts is that the person was seen there, so a refused swipe by a known person counts too.
+    if (e.type === 'access_denied' && !atPoint) return;
     const dev = this.svc.store.listDevices(tenant).find(d => d.id === e.deviceId), at = dev?.name ?? e.deviceId;
-    if (this.points(tenant).includes(e.deviceId)) { entry.state = 'safe'; entry.note = `Swiped at assembly point ${at}`; }
+    let entry = r.entries.find(x => x.personId === e.userId);
+    if (!entry) {                                                       // not on the snapshot, but standing at the assembly point: they are on site and safe
+      if (!atPoint) return;
+      const made = this.entry(tenant, e.userId, '', e.time, false, new Map()); if (!made) return;
+      made.added = true; made.area = '(not shown as on site)'; r.entries.push(made); r.entries.sort((a, b) => a.name.localeCompare(b.name)); entry = made;
+    } else if (entry.state === 'safe' || (entry.state === 'away' && !atPoint)) return;   // a marshal's tick stands; someone marked "not on site" who turns up at the assembly point is safe after all
+    if (atPoint) { entry.state = 'safe'; entry.note = `Swiped at assembly point ${at}`; }
     else if (e.direction === 'out') { entry.state = 'away'; entry.note = `Swiped out at ${at}`; }
     else return;
     entry.by = 'terminal'; entry.at = e.time; this.save(tenant, r);
