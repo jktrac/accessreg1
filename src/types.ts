@@ -57,6 +57,8 @@ export interface Person {
   department?: string;
   costCentre?: string;
   /** Telephone extension at work, shown on the IN/OUT Board. */ extension?: string;
+  /** Terminals this person is on for now because of a meeting room booking, whatever their access groups say. Kept by the meeting room service alone. */
+  meetingDevices?: string[];
   position?: string;
   occupation?: string;
   /** Employment category for rostering: permanent, permanent_pt, part_time, casual or seasonal. */ empCategory?: string;

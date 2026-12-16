@@ -47,7 +47,7 @@ export function buildDeviceUser(
  */
 export function eligible(person: Person, device: Device, groups: AccessGroup[], everyone = false): boolean {
   if (person.status === 'deleted') return false;                     // kept on record, but on no terminal
-  if (everyone || !device.areaId) return true;                       // `everyone`: a client with no access control (a Time Register level), where terminals are clocking points
+  if (everyone || !device.areaId || person.meetingDevices?.includes(device.id)) return true;   // a meeting room booking puts a delegate on that room's terminals for its time                       // `everyone`: a client with no access control (a Time Register level), where terminals are clocking points
   return groups.some(g => person.accessGroupIds.includes(g.id) && g.areaIds.includes(device.areaId!));
 }
 
@@ -172,7 +172,7 @@ export class SyncEngine {
                 if (device.enforceSchedules && caps.dailyWindows && !everyone) {          // a terminal that knows only "these times, every day" is told today's times
                   const all = this.store.listSchedules(row.tenantId), mine = groupsFor(device, groups).filter(g => person.accessGroupIds.includes(g.id));
                   const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId), (set => (d: string) => set.has(d))(new Set(this.calendar?.(row.tenantId) ?? [])));
-                  if (today === null || !mine.length) user.dayBands = null;
+                  if (today === null || !mine.length || person.meetingDevices?.includes(device.id)) user.dayBands = null;   // a meeting is its own time: no schedule narrows it
                   else { const fit = fitBands(today, caps.dailyWindows); user.dayBands = fit.bands; if (fit.widened) warnings.push(`today's schedule has more time bands than this terminal holds (${caps.dailyWindows}); the closest ones were joined, so access is slightly wider than the schedule`); }
                 }
                 warnings.forEach(message => this.warn({ deviceId: device.id, personId: person.id, message }));

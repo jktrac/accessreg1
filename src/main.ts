@@ -4,6 +4,7 @@ import { SelfEnrolService } from './selfenrol.ts';
 import { RollCallService } from './rollcall.ts';
 import { InOutService } from './inout.ts';
 import { StaffInviteService } from './invites.ts';
+import { MeetingRoomService } from './meetings.ts';
 import { WebhookService } from './webhooks.ts';
 import { ApiKeyService } from './apikeys.ts';
 import { PrivacyService } from './privacy.ts';
@@ -142,6 +143,7 @@ const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthServi
 const rollcall = new RollCallService(svc, reports), webhooks = new WebhookService(svc, { allowPrivate: process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE ? process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients keeps their webhooks off its own network
 const apikeys = new ApiKeyService(store), privacy = new PrivacyService(svc);
 const invites = new StaffInviteService(svc); invites.standardGroup = t => visits.getVisitorGroup(t); invites.tell = (t, guest, subject, text) => { if (guest.email) alerts.sendNow(t, guest.email, subject, text).catch(() => undefined); };
+const meetings = new MeetingRoomService(svc); if (licence.enabled) meetings.licensed = t => licence.isPlatform(t) || licence.has(t, 'meetings');
 const inout = new InOutService(svc); inout.account = (t, u) => { const a = store.getAdmin(t, u); return a ? { email: a.email } : undefined; }; inout.mail = (t, to, subject, text) => alerts.sendNow(t, to, subject, text);
 if (licence.enabled) inout.licensed = t => licence.isPlatform(t) || licence.has(t, 'board');
 const selfenrol = new SelfEnrolService(svc); selfenrol.visits = visits; if (licence.enabled) selfenrol.licensed = t => licence.isPlatform(t) || licence.has(t, 'selfenrol');
@@ -151,7 +153,7 @@ svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ?
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
 const server = createApi(svc, {
-  rollcall, inout, invites, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
+  rollcall, inout, invites, meetings, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
   tokens, auth, hub, visits, reports, tna, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
@@ -203,7 +205,7 @@ setInterval(() => { telegram.poll().catch(e => console.error('telegram error', e
 setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
-setInterval(() => { profiles.applyAll(); shiftreg.accessTickAll(); invites.tickAll(); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
+setInterval(() => { profiles.applyAll(); shiftreg.accessTickAll(); invites.tickAll(); meetings.syncAll().then(() => meetings.tickAll()).catch(e => console.error('meeting room error', e)); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come
 // certificates and permits: once a day, tell terminals and people what has come due or run out. Managers and supervisors hear about their own people.
 svc.compliance.mail = (t, subject, text, extraTo, now) => { lifecycle.notify(t, 'compliance', subject, text, extraTo, now); };
 if (licence.enabled) svc.compliance.licensed = t => licence.isPlatform(t) || licence.has(t, 'compliance');

@@ -39,6 +39,7 @@ import { showTimes, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
 import { INVITE_STATES, type StaffInviteService } from '../invites.ts';
+import type { MeetingRoomService } from '../meetings.ts';
 import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
@@ -82,6 +83,7 @@ export interface ApiOptions {
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
   /** IN/OUT Board. */ inout?: InOutService;
   /** A host's invitations to employees and contractors. */ invites?: StaffInviteService;
+  /** Meeting rooms from Microsoft 365. */ meetings?: MeetingRoomService;
   /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService; /** ID card printing. */ idcards?: IdCardService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
@@ -325,7 +327,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
-          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'board' ? 'board' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : a === 'idcards' || (a === 'people' && c === 'card-photo') ? 'idcards' : undefined;
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'board' ? 'board' : a === 'meetings' ? 'meetings' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : a === 'idcards' || (a === 'people' && c === 'card-photo') ? 'idcards' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
           if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
@@ -830,6 +832,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
         if (m === 'POST') return send(201, opts.selfenrol.issue(tenant, b, actor));
         if (m === 'DELETE') { opts.selfenrol.withdraw(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'meetings' && opts.meetings) {                           // meeting rooms from Microsoft 365: a room, its terminals, and the access its bookings give
+        const mr = opts.meetings;
+        if (!b && m === 'GET') return send(200, { settings: mr.settings(tenant), status: mr.status(tenant), meetings: mr.overview(tenant), devices: svc.store.listDevices(tenant).map(d => ({ id: d.id, name: d.name, direction: d.direction, areaId: d.areaId })), canSetUp: me.role === 'admin' && !me.access });
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, mr.setSettings(tenant, body, actor)); }
+        if (b === 'rooms' && !c && m === 'POST') { need('admin'); return send(200, mr.saveRoom(tenant, body, actor)); }
+        if (b === 'rooms' && c && m === 'DELETE') { need('admin'); return send(200, mr.removeRoom(tenant, c, actor)); }
+        if (b === 'test' && m === 'POST') { need('admin'); return send(200, await mr.test(tenant)); }
+        if (b === 'sync' && m === 'POST') return send(200, await mr.sync(tenant));
       }
       if (a === 'invites' && opts.invites) {                             // a host invites an employee or contractor into the host's own visitor areas
         const iv = opts.invites, keep = scope ? (id: string) => scope.hasPerson(id) : undefined;

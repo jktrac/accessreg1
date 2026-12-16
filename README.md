@@ -898,6 +898,23 @@ A host can be told on WhatsApp, beside the email, when their visitor checks in, 
 - Not built: SMS or WhatsApp to the mobile number, the host approving or refusing a visit, a sign-in for hosts to book their own visitors, host fields in the CSV import, notices for refused doors.
 
 
+## Meeting rooms from Microsoft Teams
+
+A meeting room in Microsoft 365 is matched to the terminals at its door. When someone books a meeting in Teams or Outlook and adds the room, the people invited are let in for that meeting.
+
+- **Entry** opens a set number of minutes before the meeting starts (15 unless changed) and closes when the meeting ends.
+- **The way out** stays open after the end, so nobody is locked in when a meeting runs over. Once a person has swiped out after the end they are taken off the exit too, and they cannot come back in. For someone who never swipes out, the way out closes after a set number of hours (4 unless changed).
+- **Who:** the organiser and everyone invited, matched to people on file by email address. Anyone who declined is left out. People not on file (outside guests) are listed but get no access: book them as visitors.
+- **Changes:** a moved meeting moves its access; a cancelled one loses it at the next read. The calendars are read every minute.
+- **Rooms:** under Settings, Integration, each room is entered with its name, its email address in Microsoft 365, its entry terminals and its exit terminals. A room with no exit terminal is taken to have free exit.
+- **Meeting access is on top of normal access.** It puts the delegate on the room's terminals for the meeting whatever their access groups say, at any hour, and takes nothing away from what they already have. A person who is suspended or on the block list is still refused.
+- **If Microsoft cannot be reached**, the meetings last read stay in force and the fault is shown under Settings.
+- **Private meetings** are shown as "Private meeting": the subject is not kept.
+
+What the client's Microsoft 365 administrator sets up: an app registration with the Microsoft Graph application permission `Calendars.Read` (admin consent given; it can be limited to the room mailboxes with an application access policy) and a client secret. The directory (tenant) ID, application (client) ID and secret are entered under Settings, Integration; the secret is stored encrypted and never shown again. "Test the connection" signs in and reads the first room's calendar. Access Register only reads calendars; it writes nothing to Microsoft.
+
+It is in the Enterprise level and needs access control. It has been tested against a stand-in for Microsoft Graph only, not yet against a real Microsoft 365 account or a real terminal.
+
 ## Inviting a colleague (staff invitations)
 
 A host can invite an employee or contractor into the host's own visitor areas for a set time. Example: Employee A has access to Building A and Employee B to Building B. A has a meeting in Building B, so B, who is a host for Building B, invites A.

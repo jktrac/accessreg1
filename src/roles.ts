@@ -64,6 +64,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'groups': return { areas: ['access'], need, lookup: get && !b };
     case 'schedules': case 'holidays': case 'areas': case 'profiles': case 'places': return { areas: ['access'], need };
     case 'reports': return { areas: b?.startsWith('tna.') ? ['reports', 'tna'] : ['reports'], need };
+    case 'meetings': return { areas: ['access'], need };                         // meeting rooms open doors: they belong with access; the connection itself is for administrators, checked where it is set
     case 'invites': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };   // inviting a colleague is an add, like a visit
     case 'visits': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };  // a new visit is an add; check-in, check-out and cancel are edits
     case 'blacklist': case 'notifications': case 'permits': return { areas: ['visitors'], need };

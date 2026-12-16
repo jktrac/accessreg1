@@ -308,6 +308,50 @@ let showSecretLater;
 let rcStop, rcF = { show: 'missing', q: '' }; // the roll call's own refresh, stopped whenever the screen changes; and which people it is showing
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
+/* Meeting rooms from Microsoft 365 (Teams and Outlook): the connection, each room and its terminals, and the meetings read. A card for Settings, Integration. */
+async function meetingCard() {
+  const card = h('div', { class: 'card', id: 'mr-card' });
+  const draw = async note => {
+    let d; try { d = await api('GET', 'meetings'); } catch (e) { card.replaceChildren(h('h3', {}, 'Microsoft Teams meeting rooms'), h('p', { class: 'bad' }, e.message)); return; }
+    const s = d.settings, name = new Map(d.devices.map(x => [x.id, x.name]));
+    const on = h('input', { type: 'checkbox', id: 'mr-on' }); on.checked = s.enabled;
+    const dir = h('input', { id: 'mr-dir', value: s.directoryId, placeholder: '11111111-2222-3333-4444-555555555555', style: 'min-width:320px' }), app = h('input', { id: 'mr-app', value: s.clientId, placeholder: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', style: 'min-width:320px' });
+    const sec = h('input', { id: 'mr-secret', type: 'password', autocomplete: 'new-password', placeholder: s.hasSecret ? 'On file. Type a new one to replace it' : 'Client secret value', style: 'min-width:320px' });
+    const lead = h('input', { id: 'mr-lead', type: 'number', min: '0', max: '120', value: String(s.leadMinutes), style: 'width:80px' }), exitH = h('input', { id: 'mr-exit', type: 'number', min: '0', max: '24', value: String(s.exitHours), style: 'width:80px' });
+    const msg = h('span', { id: 'mr-msg', 'aria-live': 'polite', class: note && note.bad ? 'bad' : 'ok' }, note ? note.text : '');
+    const say = (text, bad) => draw({ text, bad });
+    const save = async extra => api('POST', 'meetings/settings', { directoryId: dir.value.trim(), clientId: app.value.trim(), secret: sec.value || undefined, leadMinutes: lead.value, exitHours: exitH.value, enabled: on.checked, ...extra });
+    /* a room and its terminals */
+    const rn = h('input', { id: 'mr-rname', placeholder: 'Boardroom', maxlength: '80' }), re = h('input', { id: 'mr-remail', placeholder: 'boardroom@yourcompany.com', style: 'min-width:260px' }); let editing = null;
+    const pick = id => h('select', { id, multiple: '', size: '6', style: 'min-width:240px' }, d.devices.map(x => h('option', { value: x.id }, `${x.name}${x.direction ? ' (' + x.direction + ')' : ''}${x.areaId ? ' · ' + x.areaId : ''}`)));
+    const ein = pick('mr-entry'), eout = pick('mr-exits'), chosen = sel => [...sel.selectedOptions].map(o => o.value), setSel = (sel, ids) => { for (const o of sel.options) o.selected = ids.includes(o.value); };
+    const addBtn = h('button', { class: 'primary', id: 'mr-radd', onclick: async () => { try { await api('POST', 'meetings/rooms', { id: editing || undefined, name: rn.value, email: re.value, entryDeviceIds: chosen(ein), exitDeviceIds: chosen(eout) }); say('Room saved.'); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Add room');
+    const STATE = { planned: 'Planned', open: 'Open now', 'exit only': 'Ended: way out only', over: 'Over' };
+    card.replaceChildren(h('h3', {}, 'Microsoft Teams meeting rooms'),
+      h('p', { class: 'mute' }, 'Match a meeting room in Microsoft 365 to the terminals at its door. When a meeting is booked in Teams or Outlook with that room, everyone invited who is on file here (matched by email address) can enter from a few minutes before the start until the end. After the end they can still leave by the exit terminals, but cannot come back in. Anyone who declined is left out, and a cancelled or moved meeting takes its access with it.'),
+      h('details', { id: 'mr-how' }, h('summary', {}, 'What your Microsoft 365 administrator sets up first'), h('ol', { style: 'font-size:13.5px;line-height:1.5' },
+        h('li', {}, 'In the Microsoft Entra admin centre, under App registrations, register a new application (single tenant). Copy its Application (client) ID and Directory (tenant) ID into the boxes below.'),
+        h('li', {}, 'Under API permissions, add the Microsoft Graph application permission Calendars.Read and grant admin consent. To keep it to the meeting rooms only, limit the application to the room mailboxes with an application access policy.'),
+        h('li', {}, 'Under Certificates & secrets, create a client secret and paste its value below. Note when it expires: meetings stop being read on that day until a new one is entered.'),
+        h('li', {}, 'Each meeting room must be a room mailbox, added to a meeting as its location. Enter the room\'s email address here.'))),
+      h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Directory (tenant) ID ', dir), h('label', {}, 'Application (client) ID ', app)),
+      h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Client secret ', sec), h('label', {}, 'Open entry this many minutes before the start ', lead), h('label', {}, 'Keep the way out open after the end, hours ', exitH)),
+      h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, on, ' Read the room calendars and give access'),
+        h('button', { class: 'primary', id: 'mr-save', onclick: async () => { try { await save(); say('Saved.'); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'),
+        h('button', { id: 'mr-test', onclick: async () => { try { await save({ enabled: s.enabled && on.checked }); const r = await api('POST', 'meetings/test'); say(r.message); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Test the connection'),
+        h('button', { id: 'mr-sync', ...(s.enabled ? {} : { disabled: '' }), onclick: async () => { try { const r = await api('POST', 'meetings/sync'); say(r.ok ? `Read ${r.meetings} meeting(s).` : r.error || 'Could not read the calendars.', !r.ok); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Read the calendars now'), msg),
+      d.status.at ? h('p', { class: d.status.ok ? 'mute' : 'bad', id: 'mr-status', style: 'font-size:13px' }, `Last read ${fmt(d.status.at)}: ${d.status.ok ? d.status.meetings + ' meeting(s)' : d.status.error}`) : '',
+      h('h4', {}, 'Rooms and their terminals'),
+      s.rooms.length ? table(['Room', 'Email in Microsoft 365', 'Entry terminals', 'Exit terminals', ''], s.rooms.map(r => [r.name, r.email, r.entryDeviceIds.map(i => name.get(i)).join(', '), r.exitDeviceIds.map(i => name.get(i)).join(', ') || h('span', { class: 'mute' }, 'None: leaving is free'),
+        h('span', {}, h('button', { onclick: () => { editing = r.id; rn.value = r.name; re.value = r.email; setSel(ein, r.entryDeviceIds); setSel(eout, r.exitDeviceIds); addBtn.textContent = 'Save room'; rn.focus(); } }, 'Edit'), ' ', h('button', { class: 'danger', onclick: async () => { if (!confirm(`Remove ${r.name}? Access from its meetings ends now.`)) return; try { await api('DELETE', 'meetings/rooms/' + r.id); say('Room removed.'); } catch (e) { warn(e); } } }, 'Remove'))])) : h('p', { class: 'mute', id: 'mr-norooms' }, 'No rooms yet.'),
+      h('div', { class: 'row', style: 'align-items:flex-start' }, h('label', {}, 'Room name ', rn), h('label', {}, 'Room email ', re)),
+      h('div', { class: 'row', style: 'align-items:flex-start' }, h('label', {}, h('div', {}, 'Entry terminals'), ein), h('label', {}, h('div', {}, 'Exit terminals'), eout), h('div', { class: 'mute', style: 'font-size:13px;max-width:300px' }, 'Hold Ctrl (Cmd on a Mac) to choose more than one. The entry terminals let delegates in; the exit terminals let them out, also after the meeting has ended.'), addBtn),
+      h('h4', {}, 'Meetings read'),
+      d.meetings.length ? table(['Room', 'Meeting', 'Starts', 'Ends', 'Entry opens', 'Status', 'Delegates on file', 'Not on file'], d.meetings.map(m => [m.room, m.subject, fmt(m.start), fmt(m.end), fmt(m.opensAt), STATE[m.state] || m.state, h('span', { style: 'white-space:normal' }, m.delegates.map(x => x.name + (x.left ? ' (left)' : '')).join(', ') || 'None'), h('span', { style: 'white-space:normal', class: 'mute' }, m.notOnFile.join(', '))]))
+        : h('p', { class: 'mute', id: 'mr-nomeet' }, 'No meetings read yet. They are read every minute once this is switched on.'));
+  };
+  await draw(); return card;
+}
 /* A host's invitations to employees and contractors: a card for the Visitors screen and for a host's own screen. */
 async function inviteCard() {
   const card = h('div', { class: 'card', id: 'iv-card' });
@@ -2463,6 +2507,7 @@ const views = {
               h('button', { class: 'wh-del', onclick: async () => { if (!confirm(`Delete the endpoint "${k.name}"? Messages waiting for it are dropped.`)) return; try { await api('DELETE', 'webhooks/' + k.id); render(); } catch (e) { warn(e); } } }, 'Delete'))])) : h('p', { class: 'mute' }, 'No endpoints yet.'),
           W.log.length ? h('details', {}, h('summary', {}, 'Recent deliveries'), table(['Time', 'Endpoint', 'Event', 'Try', 'Result'], W.log.map(l => [fmt(l.at), l.hook, l.event, String(l.attempt), h('span', { class: l.ok ? 'ok' : 'bad' }, l.ok ? `accepted (${l.status}, ${l.ms} ms)` : l.error)]))) : '')); }
     }
+    if (admin && licensed('meetings') && licensed('access')) cards.push(await meetingCard());   /* Microsoft Teams meeting rooms */
     if (admin && licensed('api')) {                                     // keys for other systems
       const K = await api('GET', 'apikeys').catch(() => null);
       if (K) { const nm = h('input', { id: 'ak-name', placeholder: 'The system that will use it, e.g. Payroll', style: 'min-width:260px' }), rk = h('select', { id: 'ak-rank' }, Object.entries(K.ranks).map(([k, t]) => h('option', { value: k }, t))), ex = h('input', { id: 'ak-exp', type: 'date' }), msg = h('div', { id: 'ak-msg' }), refBox = h('div', { id: 'ak-ref' });
@@ -2544,7 +2589,7 @@ const views = {
       }
     }
     // The settings in categories. Each card goes by what it is; Time Register and Shift Register bring their own configuration.
-    const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : ['wh-card', 'ak-card', 'sso-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
+    const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : ['wh-card', 'ak-card', 'sso-card', 'mr-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
     const by = {}; for (const c of cards) (by[catOf(c)] = by[catOf(c)] || []).push(c);
     const cardsOn = admin && allowedTab('idcards');
     const CATS = [['general', 'General'], ['access', 'Access'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
