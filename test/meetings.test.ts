@@ -20,7 +20,7 @@ function setup() {
   for (const [id, direction] of [['board-in', 'in'], ['board-out', 'out'], ['other', 'in']] as const) svc.addDevice(T, { id, name: id, vendor: 'simulator', host: 'h-' + id, areaId: id === 'other' ? 'Lab' : 'Boardroom', direction } as any);
   const mk = (firstName: string, email?: string, extra: any = {}) => svc.savePerson(T, { firstName, lastName: 'T', email, accessGroupIds: [], ...extra });
   const hana = mk('Hana', 'hana@corp.example'), amir = mk('Amir', 'Amir@Corp.example'), dina = mk('Dina', 'dina@corp.example'), noMail = mk('Nomail');
-  const event = (o: any = {}) => ({ id: 'ev1', subject: 'Quarterly review', isCancelled: false, sensitivity: 'normal', start: { dateTime: graphTime(START), timeZone: 'UTC' }, end: { dateTime: graphTime(END), timeZone: 'UTC' }, organizer: { emailAddress: { address: 'Hana@corp.example' } },
+  const event = (o: any = {}) => ({ id: 'ev1', subject: 'Quarterly review', isCancelled: false, sensitivity: 'normal', responseStatus: { response: 'accepted' }, start: { dateTime: graphTime(START), timeZone: 'UTC' }, end: { dateTime: graphTime(END), timeZone: 'UTC' }, organizer: { emailAddress: { address: 'Hana@corp.example' } },
     attendees: [{ type: 'required', status: { response: 'accepted' }, emailAddress: { address: 'amir@corp.example' } }, { type: 'optional', status: { response: 'declined' }, emailAddress: { address: 'dina@corp.example' } }, { type: 'required', status: { response: 'none' }, emailAddress: { address: 'guest@other.example' } }, { type: 'resource', status: { response: 'accepted' }, emailAddress: { address: 'boardroom@corp.example' } }], ...o });
   const on = (p: any) => [...(store.getPerson(T, p.id)!.meetingDevices ?? [])].sort();
   let n = 0; const swipe = (deviceId: string, p: any, at: number) => svc.ingestEvent(T, { deviceId, deviceEventId: 'e' + ++n, time: new Date(at).toISOString(), type: 'access_granted', userId: p.id } as any);
@@ -84,4 +84,23 @@ test('the connection: the secret is never given back, and a wrong one is reporte
   mr.setSettings(T, { secret: 'right-secret' }); assert.match((await mr.test(T)).message, /Signed in to Microsoft\. Add a room/);
   const cut = new MeetingRoomService(new AccessService(new Store('', 'k'.repeat(32)), {} as any, [1]), (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); }) as any);
   cut.setSettings(T, { directoryId: DIR, clientId: APP, secret: 'x' }); await assert.rejects(() => cut.test(T), (e: any) => e instanceof HttpError && e.status === 502 && /Could not reach Microsoft \(login\.microsoftonline\.com\).*ENOTFOUND/.test(e.message));
+});
+
+test('the room must accept: a request it has not answered opens nothing; the schedule says Reserved; rooms can be listed from Microsoft', async () => {
+  const { mr, amir, event, on, connect, setEvents, calls } = setup();
+  connect();
+  // asked for, not yet accepted (a room that needs approval): shown as pending, no access; declined by the room: not a booking at all
+  setEvents([event({ responseStatus: { response: 'tentativelyAccepted' } }), event({ id: 'ev2', responseStatus: { response: 'declined' } })]);
+  await mr.sync(T, START); assert.deepEqual([mr.meetings(T).length, mr.overview(T, START)[0].state, on(amir)], [1, 'pending', []]);
+  let sch = mr.schedule(T, START); assert.deepEqual([sch.rooms[0].state, sch.rooms[0].bookings.map(b => [b.title, b.pending])], ['available', [['Awaiting the room\'s answer', true]]]);
+  // the room accepts: now it is a booking, and it opens
+  setEvents([event()]); await mr.sync(T, START); assert.deepEqual([mr.overview(T, START)[0].state, on(amir)], ['open', ['board-in', 'board-out']]);
+  // the schedule is for everyone to see, so by default it says only "Reserved", and never who is invited
+  sch = mr.schedule(T, START + 10 * MIN); assert.deepEqual([sch.rooms[0].state, sch.rooms[0].until, sch.rooms[0].bookings[0].title, sch.rooms[0].bookings[0].organizer, JSON.stringify(sch).includes('amir@')], ['reserved', new Date(END).toISOString(), 'Reserved', '', false]);
+  mr.setSettings(T, { showSubjects: true }); assert.deepEqual([mr.schedule(T, START).rooms[0].bookings[0].title, mr.schedule(T, END + MIN).rooms[0].state], ['Quarterly review', 'available']);
+  // rooms listed from Microsoft 365, with the ones already added marked
+  setEvents([{ displayName: 'Cape Town Boardroom', emailAddress: 'Boardroom@corp.example', building: 'Head Office', floorNumber: 1, capacity: 12 }, { displayName: 'Training Room', emailAddress: 'training@corp.example', capacity: 20 }, { displayName: 'No mailbox' }]);
+  const found = await mr.discover(T, START); assert.deepEqual(found.map(r => [r.name, r.email, r.building, r.floor, r.capacity, r.added]), [['Cape Town Boardroom', 'boardroom@corp.example', 'Head Office', '1', 12, true], ['Training Room', 'training@corp.example', '', '', 20, false]]);
+  assert.ok(calls.some(c => c.url === 'https://graph.microsoft.com/v1.0/places/microsoft.graph.room?$top=100'));
+  const r = mr.saveRoom(T, { name: 'Training Room', email: 'training@corp.example', entryDeviceIds: ['other'], building: 'Head Office', floor: '2', capacity: 20 }); assert.deepEqual([r.building, r.floor, r.capacity], ['Head Office', '2', 20]);
 });

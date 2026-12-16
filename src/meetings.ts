@@ -14,15 +14,17 @@ import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 import type { AccessEvent, Person } from './types.ts';
 
-export interface Room { id: string; name: string; /** The room's mailbox in Microsoft 365. */ email: string; entryDeviceIds: string[]; exitDeviceIds: string[] }
+export interface Room { id: string; name: string; /** The room's mailbox in Microsoft 365. */ email: string; entryDeviceIds: string[]; exitDeviceIds: string[]; /** From the room list in Microsoft 365, where the administrator filled them in. */ building?: string; floor?: string; capacity?: number }
 export interface MeetingSettings {
   enabled: boolean; /** The Microsoft 365 directory (tenant) ID, and the app registration's ID. */ directoryId: string; clientId: string; hasSecret: boolean;
   /** Entry opens this many minutes before a meeting starts. */ leadMinutes: number; /** The way out stays open this many hours after the end at most. */ exitHours: number;
+  /** Show what a meeting is about on the room schedule. Off: every booking reads "Reserved". */ showSubjects: boolean;
   rooms: Room[];
 }
 export interface Meeting {
   key: string; roomId: string; subject: string; organizer: string; start: string; end: string;
   /** The email addresses invited (and the organiser), lower case, without anyone who declined. */ attendees: string[];
+  /** Whether the room has accepted the booking. A request the room has not answered yet opens no door. Absent (read before this was kept): confirmed. */ pending?: boolean;
 }
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, HOUR = 3_600_000, MIN = 60_000;
@@ -45,7 +47,7 @@ export class MeetingRoomService {
   settings(tenant: string): MeetingSettings {
     const v = this.read<Partial<MeetingSettings>>(tenant, 'meetings.settings', {}), known = new Set(this.svc.store.listDevices(tenant).map(d => d.id));
     const rooms = (Array.isArray(v.rooms) ? v.rooms : []).map(r => ({ ...r, entryDeviceIds: (r.entryDeviceIds ?? []).filter(x => known.has(x)), exitDeviceIds: (r.exitDeviceIds ?? []).filter(x => known.has(x)) }));
-    const s = { enabled: v.enabled === true, directoryId: v.directoryId ?? '', clientId: v.clientId ?? '', hasSecret: !!this.svc.store.getSecretSetting(tenant, 'meetings.secret'), leadMinutes: Number.isInteger(v.leadMinutes) ? v.leadMinutes! : 15, exitHours: Number.isInteger(v.exitHours) ? v.exitHours! : 4, rooms };
+    const s = { enabled: v.enabled === true, directoryId: v.directoryId ?? '', clientId: v.clientId ?? '', hasSecret: !!this.svc.store.getSecretSetting(tenant, 'meetings.secret'), leadMinutes: Number.isInteger(v.leadMinutes) ? v.leadMinutes! : 15, exitHours: Number.isInteger(v.exitHours) ? v.exitHours! : 4, showSubjects: v.showSubjects === true, rooms };
     this.on.set(tenant, s.enabled); return s;
   }
   /** Save the connection and the rules. The secret is stored encrypted and never given back; leave it out to keep the one on file. */
@@ -60,7 +62,7 @@ export class MeetingRoomService {
     const enabled = input?.enabled === undefined ? cur.enabled : input.enabled === true;
     if (enabled && !(directoryId && clientId && this.svc.store.getSecretSetting(tenant, 'meetings.secret'))) throw new HttpError(400, 'give the directory ID, the application ID and the client secret before switching this on');
     if (directoryId !== cur.directoryId || clientId !== cur.clientId) this.tokens.delete(tenant);
-    this.write(tenant, 'meetings.settings', { enabled, directoryId, clientId, leadMinutes, exitHours, rooms: cur.rooms });
+    this.write(tenant, 'meetings.settings', { enabled, directoryId, clientId, leadMinutes, exitHours, showSubjects: input?.showSubjects === undefined ? cur.showSubjects : input.showSubjects === true, rooms: cur.rooms });
     this.svc.store.audit(tenant, actor, 'meetings.settings', { enabled, leadMinutes, exitHours, secretChanged: typeof input?.secret === 'string' && !!input.secret.trim() });
     if (!enabled) this.apply(tenant, [], Date.now());                    // switched off: every meeting grant goes
     return this.settings(tenant);
@@ -77,7 +79,7 @@ export class MeetingRoomService {
     if (!entryDeviceIds.length) throw new HttpError(400, 'choose at least one entry terminal for the room');
     if (entryDeviceIds.some(x => exitDeviceIds.includes(x))) throw new HttpError(400, 'a terminal is either an entry or an exit for a room, not both');
     if (!old && cur.rooms.length >= 200) throw new HttpError(409, 'up to 200 rooms');
-    const room: Room = { id: old?.id ?? randomUUID(), name, email, entryDeviceIds, exitDeviceIds };
+    const cap = Number(input?.capacity ?? old?.capacity), room: Room = { id: old?.id ?? randomUUID(), name, email, entryDeviceIds, exitDeviceIds, building: tidy(input?.building ?? old?.building, 80) || undefined, floor: tidy(input?.floor ?? old?.floor, 40) || undefined, capacity: Number.isInteger(cap) && cap > 0 && cap < 10000 ? cap : undefined };
     this.write(tenant, 'meetings.settings', { ...this.read(tenant, 'meetings.settings', {}), rooms: old ? cur.rooms.map(r => (r.id === old.id ? room : r)) : [...cur.rooms, room] });
     this.svc.store.audit(tenant, actor, 'meetings.room', { id: room.id, email, entry: entryDeviceIds.length, exit: exitDeviceIds.length }); return room;
   }
@@ -104,16 +106,18 @@ export class MeetingRoomService {
   /** The meetings in one room's calendar from yesterday to the day after tomorrow. */
   private async roomMeetings(tenant: string, room: Room, now: number): Promise<Meeting[]> {
     const tok = await this.token(tenant, now), out: Meeting[] = [];
-    let url: string | undefined = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(room.email)}/calendarView?startDateTime=${new Date(now - 24 * HOUR).toISOString()}&endDateTime=${new Date(now + 48 * HOUR).toISOString()}&$select=id,subject,start,end,attendees,organizer,isCancelled,sensitivity&$top=100`;
+    let url: string | undefined = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(room.email)}/calendarView?startDateTime=${new Date(now - 24 * HOUR).toISOString()}&endDateTime=${new Date(now + 48 * HOUR).toISOString()}&$select=id,subject,start,end,attendees,organizer,isCancelled,sensitivity,responseStatus&$top=100`;
     for (let page = 0; url && page < 10; page++) {
       if (!url.startsWith('https://graph.microsoft.com/')) break;        // follow Microsoft's own next page only
       const r = await this.ask(url, { headers: { authorization: 'Bearer ' + tok, prefer: 'outlook.timezone="UTC"' } }), j = await r.json().catch(() => ({}));
       if (!r.ok) throw new HttpError(502, `${room.name}: Microsoft answered ${r.status}${j?.error?.message ? ` (${tidy(j.error.message, 160)})` : ''}`);
       for (const e of j.value ?? []) {
         if (e.isCancelled || !e.start?.dateTime || !e.end?.dateTime) continue;
+        const answer = String(e.responseStatus?.response ?? ''); if (answer === 'declined') continue;                // the room said no: it is not booked
+        const pending = !(answer === 'accepted' || answer === 'organizer');                                           // asked for, and the room has not accepted yet
         const organizer = String(e.organizer?.emailAddress?.address ?? '').toLowerCase();
         const people = (e.attendees ?? []).filter((a: any) => a?.type !== 'resource' && a?.status?.response !== 'declined').map((a: any) => String(a?.emailAddress?.address ?? '').toLowerCase()).filter((a: string) => a && a !== room.email);
-        out.push({ key: `${room.id}|${e.id}`, roomId: room.id, subject: e.sensitivity === 'private' || e.sensitivity === 'confidential' ? 'Private meeting' : tidy(e.subject, 120) || 'Meeting', organizer, start: utc(e.start.dateTime), end: utc(e.end.dateTime), attendees: [...new Set([organizer, ...people].filter(Boolean))] });
+        out.push({ key: `${room.id}|${e.id}`, roomId: room.id, subject: e.sensitivity === 'private' || e.sensitivity === 'confidential' ? 'Private meeting' : tidy(e.subject, 120) || 'Meeting', organizer, start: utc(e.start.dateTime), end: utc(e.end.dateTime), attendees: [...new Set([organizer, ...people].filter(Boolean))], ...(pending ? { pending } : {}) });
       }
       url = j['@odata.nextLink'];
     }
@@ -147,7 +151,7 @@ export class MeetingRoomService {
     const s = this.settings(tenant), want = new Map<string, Set<string>>(); if (!s.enabled) return want;
     const people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant);
     for (const m of this.meetings(tenant)) {
-      const room = rooms.get(m.roomId), start = Date.parse(m.start), end = Date.parse(m.end); if (!room || now < start - s.leadMinutes * MIN) continue;
+      const room = rooms.get(m.roomId), start = Date.parse(m.start), end = Date.parse(m.end); if (!room || m.pending || now < start - s.leadMinutes * MIN) continue;   // a request the room has not accepted opens nothing
       const mayEnter = now < end, mayLeave = now < end + s.exitHours * HOUR; if (!mayLeave && !mayEnter) continue;
       for (const a of m.attendees) { const p = people.get(a); if (!p) continue;
         const set = want.get(p.id) ?? new Set<string>(); want.set(p.id, set);
@@ -185,11 +189,35 @@ export class MeetingRoomService {
     for (const m of this.meetings(tenant)) if (m.roomId === room.id && m.attendees.includes(mail) && e.time >= m.end && Date.parse(e.time) < Date.parse(m.end) + s.exitHours * HOUR && !left[`${m.key}|${p!.id}`]) { left[`${m.key}|${p!.id}`] = e.time; any = true; }
     if (any) { this.write(tenant, 'meetings.left', left); this.tick(tenant, now); }
   }
+  /** The meeting rooms the organisation has in Microsoft 365, to pick from. Needs the Place.Read.All permission. */
+  async discover(tenant: string, now = Date.now()) {
+    const tok = await this.token(tenant, now), have = new Set(this.settings(tenant).rooms.map(r => r.email)), out: { name: string; email: string; building: string; floor: string; capacity?: number; added: boolean }[] = [];
+    let url: string | undefined = 'https://graph.microsoft.com/v1.0/places/microsoft.graph.room?$top=100';
+    for (let page = 0; url && page < 10; page++) {
+      if (!url.startsWith('https://graph.microsoft.com/')) break;
+      const r = await this.ask(url, { headers: { authorization: 'Bearer ' + tok } }), j = await r.json().catch(() => ({}));
+      if (r.status === 403) throw new HttpError(502, 'Microsoft will not list the rooms: the application needs the Place.Read.All permission, with admin consent. You can still type a room\'s email address in.');
+      if (!r.ok) throw new HttpError(502, `Microsoft answered ${r.status} when asked for the rooms${j?.error?.message ? ` (${tidy(j.error.message, 160)})` : ''}`);
+      for (const p of j.value ?? []) { const email = String(p.emailAddress ?? '').toLowerCase(); if (!EMAIL.test(email)) continue;
+        out.push({ name: tidy(p.displayName, 80) || email, email, building: tidy(p.building, 80), floor: tidy(p.floorLabel ?? p.floorNumber ?? '', 40), capacity: Number.isInteger(p.capacity) && p.capacity > 0 ? p.capacity : undefined, added: have.has(email) }); }
+      url = j['@odata.nextLink'];
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  /** The room schedule: each room, whether it is free now, and its bookings from the start of yesterday on. Says "Reserved" unless subjects are allowed, and never lists who is invited. */
+  schedule(tenant: string, now = Date.now()) {
+    const s = this.settings(tenant), all = this.meetings(tenant).filter(m => Date.parse(m.end) > now - 12 * HOUR).sort((a, b) => a.start.localeCompare(b.start));
+    return { showSubjects: s.showSubjects, status: this.status(tenant), enabled: s.enabled, rooms: s.rooms.map(r => {
+      const list = all.filter(m => m.roomId === r.id), cur = list.find(m => !m.pending && Date.parse(m.start) <= now && now < Date.parse(m.end)), next = list.find(m => !m.pending && Date.parse(m.start) > now);
+      return { id: r.id, name: r.name, building: r.building ?? '', floor: r.floor ?? '', capacity: r.capacity, state: cur ? 'reserved' : 'available', until: cur ? cur.end : next?.start,
+        bookings: list.map(m => ({ start: m.start, end: m.end, pending: !!m.pending, title: m.pending ? 'Awaiting the room\'s answer' : s.showSubjects ? m.subject : 'Reserved', organizer: s.showSubjects ? m.organizer : '', now: m === cur })) };
+    }) };
+  }
   /** What the screen shows: each meeting, who is matched to a person on file and who is not, and where its access stands. */
   overview(tenant: string, now = Date.now()) {
     const s = this.settings(tenant), people = this.byEmail(tenant), rooms = new Map(s.rooms.map(r => [r.id, r])), left = this.left(tenant);
     return this.meetings(tenant).filter(m => Date.parse(m.end) + s.exitHours * HOUR > now - 12 * HOUR).sort((a, b) => a.start.localeCompare(b.start)).map(m => {
-      const start = Date.parse(m.start), end = Date.parse(m.end), state = now < start - s.leadMinutes * MIN ? 'planned' : now < end ? 'open' : now < end + s.exitHours * HOUR ? 'exit only' : 'over';
+      const start = Date.parse(m.start), end = Date.parse(m.end), state = m.pending ? 'pending' : now < start - s.leadMinutes * MIN ? 'planned' : now < end ? 'open' : now < end + s.exitHours * HOUR ? 'exit only' : 'over';
       return { key: m.key, room: rooms.get(m.roomId)?.name ?? '', subject: m.subject, organizer: m.organizer, start: m.start, end: m.end, opensAt: new Date(start - s.leadMinutes * MIN).toISOString(), state,
         delegates: m.attendees.filter(a => people.has(a)).map(a => { const p = people.get(a)!; return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), left: left[`${m.key}|${p.id}`] }; }), notOnFile: m.attendees.filter(a => !people.has(a)) };
     });

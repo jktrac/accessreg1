@@ -840,6 +840,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'rooms' && !c && m === 'POST') { need('admin'); return send(200, mr.saveRoom(tenant, body, actor)); }
         if (b === 'rooms' && c && m === 'DELETE') { need('admin'); return send(200, mr.removeRoom(tenant, c, actor)); }
         if (b === 'test' && m === 'POST') { need('admin'); return send(200, await mr.test(tenant)); }
+        if (b === 'discover' && m === 'GET') { need('admin'); return send(200, await mr.discover(tenant)); }
+        if (b === 'schedule' && m === 'GET') return send(200, mr.schedule(tenant));
         if (b === 'sync' && m === 'POST') return send(200, await mr.sync(tenant));
       }
       if (a === 'invites' && opts.invites) {                             // a host invites an employee or contractor into the host's own visitor areas
