@@ -2393,7 +2393,8 @@ const views = {
 const TOURS = {
   start: { label: 'Finding your way around', steps: [
     { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
-    { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings, Users, Devices and Sync here.' },
+    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Events holds Events, Alarms and Audit. WFM holds Time Register and Shift Register.' },
+    { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings here, with Users, Devices, Sites and Sync beside it.' },
     { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
   dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
     { sel: '.db-grid', title: 'The site at a glance', text: 'Each panel answers one question: who is on site, what is moving, which alarms are open. The dashboard refreshes by itself.' },
@@ -2406,25 +2407,41 @@ const TOURS = {
     { sel: '#people-group', title: 'Group the list', text: 'Group by department or branch. Each group gets a heading with its manager and supervisors.' },
     { sel: 'tr.dbl', title: 'Open a person', text: 'Double-click a row, or press Edit at the end of it, to open the record: details, certificates, access groups, card, PIN and face.' },
     { sel: '#new-full', title: 'Add a person', text: 'Opens an empty record. Only the name is always required. When you save, the person is sent to the terminals by itself.' },
-    { sel: '#imp-open', title: 'Add many at once', text: 'Import people from a CSV file. A template shows the columns; the result lists every line that was not accepted and why.' }] },
+    { sel: '#imp-open', title: 'Add many at once', text: 'Import people from a CSV file. A template shows the columns; the result lists every line that was not accepted and why.' },
+    { sel: '#subnav', title: 'ID cards and Self-enrol', text: 'Printing ID cards and letting people enrol their own face from their phone are on the screens next to People in this row.' }] },
+  idcards: { tab: 'idcards', label: 'ID cards', steps: [
+    { sel: '#ic-prev-card', title: 'Preview', text: 'A sample card until you tick people; then their own cards, as they will print. A warning appears if something does not fit on the card.' },
+    { sel: '#ic-cfglink', title: 'Where the design is', text: 'The design of the card (the ten designs, colours, sizes, what shows, and a format for each type of person) is under Settings, ID Cards. The AI photo retouch is switched on under Settings, AI.' },
+    { sel: '#ic-print', title: 'Choose who', text: 'Search or filter, then tick the people whose cards you want. A person needs a photo on their record for it to show.' },
+    { sel: '#ic-go-print', title: 'Print', text: 'Opens the print window with one card per page at the size of the card. Choose your card printer there. Print one card first and check the edges.' }] },
+  selfenrol: { tab: 'selfenrol', label: 'Self-enrol from a phone', steps: [
+    { sel: '#se-view', title: 'What this is for', text: 'People enrol their own face. They scan the QR code at reception with their phone, type their personal code and take a selfie; it goes to the terminals.' },
+    { sel: '#se-screen', title: 'The QR screen', text: 'Open this on a screen at reception. The QR code changes every few minutes, so a person has to be on site to use it.' },
+    { sel: '#se-codes', title: 'Personal codes', text: 'Each person needs their own code, given here or from their record. A code works once and runs out by itself.' },
+    { sel: '#se-set', title: 'Settings', text: 'How often the QR code changes, how long a code lasts, and how early a visitor may check in before their meeting.' }] },
   events: { tab: 'events', label: 'Events', steps: [
     { sel: '#view .card', title: 'Every transaction', text: 'Each swipe at each terminal is listed, newest first: who, where, when, how, and whether it was granted or refused. Use the filters at the top to narrow by time, terminal, area, result or person.' },
     { sel: '.ev-drill', title: 'Click to narrow', text: 'Click a value in a row, such as a name or a terminal, to see only the events with that value.' },
-    { sel: '#ev-count', title: 'Pages', text: 'This shows how many events match. Older events are on the next pages.' }] },
+    { sel: '#ev-count', title: 'Pages', text: 'This shows how many events match. Older events are on the next pages.' },
+    { sel: '#subnav', title: 'Alarms and Audit', text: 'Alarms (doors forced or held, tamper, and so on) and the audit log of what users changed are next to Events in this row. The number on Events is the alarms still open.' }] },
+  alarms: { tab: 'alarms', label: 'Alarms', steps: [
+    { sel: '#al-counts', title: 'What is open', text: 'How many alarms are new, being handled and closed. An open alarm stays on the count in the menu until someone deals with it.' },
+    { sel: '#al-card', title: 'Deal with an alarm', text: 'Each alarm shows where and when. Acknowledge it to show you are handling it, add a note of what you found, and close it when it is resolved.' },
+    { sel: '#al-issues', title: 'Issues', text: 'Longer-running problems, such as a faulty reader, are tracked here until they are fixed.' }] },
   access: { tab: 'access', label: 'Access: who may go where, and when', steps: [
     { sel: '#pl-card', title: 'Locations', text: 'Where things are: campuses, buildings, floors and areas. Terminals sit in areas.' },
     { sel: '#ho-card', title: 'Public holidays', text: 'Holidays can close a schedule or give it special times, and they are used by Time Register. Load the standard ones, then add your own.' },
     { sel: '#gr-card', title: 'Access groups', text: 'An access group is a set of areas with a schedule: where, and when. Clone copies one under a new name.' },
     { sel: '#pr-card', title: 'Access profiles', text: 'A profile combines several access groups, so a person can be given one thing instead of many.' },
     { sel: '#ac-card', title: 'Access chart', text: 'Pick a group or profile to see, per area and per day of the week, exactly when it gives access. Check a set-up here before handing it out.' },
-    { sel: '#ro-card', title: 'Profile roster', text: 'For shift work: from a chosen date, the people you tick change to another profile.' }] },
+    { sel: '#ro-card', title: 'Profile roster', text: 'For shift work: from a chosen date, the people you tick change to another profile. If access from the roster is switched on, Shift Register fills this in by itself when a week is published.' }] },
   visitors: { tab: 'visitors', label: 'Visitors', steps: [
     { sel: '#vi-first', title: 'Book a visit', text: 'Start with the visitor\'s name, company and email. An ID number is only used to check the blacklist; just its last four characters are kept.' },
     { sel: '#vi-host', title: 'Every visit has a host', text: 'Choose the person being visited, or type their four-digit host ID. The host is told when their visitor arrives and leaves.' },
     { sel: '#vi-invite', title: 'Invite', text: 'Books the visit. The visitor has no access until they are checked in, and loses it when they are checked out.' },
     { sel: '#view table', title: 'Check in and out', text: 'Find the visit in this list and press Check in when the visitor arrives, and Check out when they leave.' }] },
   reports: { tab: 'reports', label: 'Reports', steps: [
-    { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and time and attendance reports are in one list. The filters next to it change to suit the report you pick.' },
+    { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and Time Register reports are in one list. The filters next to it change to suit the report you pick.' },
     { sel: '#rp-run', title: 'Run it', text: 'Shows the result on screen. The screen remembers your last report and filters.' },
     { sel: '#rp-pdf', title: 'Download', text: 'Every report downloads as PDF, Excel or CSV.' },
     { sel: '#rp-sched', title: 'By email, on a schedule', text: 'Administrators can have this report emailed daily, weekly or monthly.' }] },
@@ -2433,6 +2450,39 @@ const TOURS = {
     { sel: '#rc-start', title: 'Start', text: 'Enter the reason and press here. Do not press it now unless you mean to: run a drill when everyone knows about it.' },
     { sel: '#rc-points-card', title: 'Assembly points', text: 'Tick the terminals that stand at assembly points. A swipe there during a roll call marks the person safe.' },
     { sel: '#rc-history', title: 'Afterwards', text: 'Closed roll calls are kept here, with how long each took and who was never accounted for.' }] },
+  tna: { tab: 'tna', label: 'Time Register: hours and timesheets', steps: [
+    { sel: '#view .card', title: 'The timesheet', text: 'Choose what to see and the dates, then Show. Hours are worked out from the first clock-in and last clock-out of each day against the person\u2019s shift: unpaid breaks come off, paid breaks stay in.' },
+    { sel: '#tna-approve', title: 'Approve the period', text: 'Approves every day that has passed for everyone in the period. An approved day is kept exactly as it is. Anyone with a missing clock-in or clock-out is left out and named, to correct first.' },
+    { sel: '#tna-unapprove', title: 'Take approval off', text: 'An approved day cannot be corrected. Take the approval off first; the day is then worked out afresh.' },
+    { sel: '#tna-cfglink', title: 'Shifts and pay rules', text: 'Shifts with their paid and unpaid breaks, overtime and Sunday rates, the night shift allowance and the approval rule for payroll are under Settings, Time Register.' },
+    { sel: '#subnav', title: 'Shift Register', text: 'The roster is next door. Where someone is on a published roster, Time Register uses that shift for the day instead of the fixed shift on their record.' }] },
+  shiftreg: { tab: 'shiftreg', label: 'Shift Register: the roster', steps: [
+    { sel: '#sr-title', title: 'One week at a time', text: 'The roster runs Monday to Sunday. Step a week back or forward with the arrows, or pick a date to jump to its week.' },
+    { sel: '#sr-grid', title: 'The roster', text: 'People down the side, days across. Click an empty day to give someone a shift; click a shift to change or remove it. The small + under a shift adds a second shift that day.' },
+    { sel: '.sr-bar', title: 'Draft or published', text: 'A dashed edge is a draft or a change that is waiting. Nothing a planner does is in force, or changes anyone\u2019s hours, until the week is published.' },
+    { sel: '.sr-person', title: 'Availability and leave', text: 'Click a name to set when the person can work in a normal week, and to record leave. A shift on a day of leave stops the week being published.' },
+    { sel: '#sr-grid tr.open', title: 'Open shifts', text: 'Shifts that nobody has yet, with a number of places. Fill them by hand, let the system give them out by employment category, or let employees ask for them.' },
+    { sel: '#sr-chips', title: 'How the week stands', text: 'People and hours rostered, open places, changes not yet published, problems and warnings, how many people have seen the roster, and, for administrators, the forecast cost against the budget.' },
+    { sel: '#sr-fill', title: 'Fill by category', text: 'Gives the open shifts out as drafts: the first employment category until each person has their weekly hours, then the next. It skips anyone who is away, already working that day or short of rest.' },
+    { sel: '#sr-copy', title: 'Copy the week before', text: 'Brings last week\u2019s shifts into this week as drafts. What is already here is left alone.' },
+    { sel: '#sr-publish', title: 'Publish', text: 'Makes the week the roster in force, as a numbered version. Time Register follows it from then on, and employees can see it. It is refused while one person is on two shifts at once or rostered on leave.' },
+    { sel: '#sr-issues', title: 'To check', text: 'Everything the checks found: clashes and leave stop publishing; rest, weekly hours, days in a row and availability are warnings for you to judge.' },
+    { sel: '#sr-me', title: 'Requests from employees', text: 'Employees ask here for an open shift, to give a shift back, or for leave. Nothing changes until you approve; a shift change you approve still needs the week to be published.' },
+    { sel: '#sr-patterns', title: 'Rotating patterns', text: 'Roll a repeating pattern, such as two days, two nights and four off, out over several weeks for the people listed above. It adds drafts only.' },
+    { sel: '#sr-fair', title: 'How the work is shared', text: 'Hours, night shifts and weekend days for each person over recent weeks, against the average of their category.' },
+    { sel: '#sr-history', title: 'What was published', text: 'Every published version is kept, with what was added, changed and removed, by whom and when.' },
+    { sel: '#sr-cfglink', title: 'The settings', text: 'Roster checks, category hours and order, demand numbers, patterns, pay rates, access from the roster and the employee self-service switch are under Settings, Shift Register.' }] },
+  settings: { tab: 'settings', label: 'Settings', steps: [
+    { sel: '#set-tabs', title: 'Settings by category', text: 'Settings are grouped. Press a category to see its settings; you only see the categories you may change.' },
+    { sel: '#set-tabs button[data-cat="general"]', title: 'General', text: 'How people are numbered and what a new person starts with, your company name and logo, file names, your licence and the database backup.' },
+    { sel: '#set-tabs button[data-cat="access"]', title: 'Access', text: 'Automatic suspension, for example when a certificate expires, and who receives each automatic notice.' },
+    { sel: '#set-tabs button[data-cat="idcards"]', title: 'ID Cards', text: 'The design of the ID card, with a live preview: the design, colours, sizes, what shows, and a format for each type of person.' },
+    { sel: '#set-tabs button[data-cat="tna"]', title: 'Time Register', text: 'Shifts with their paid and unpaid breaks, and the pay rules: overtime, Sundays and holidays, the night shift allowance, and whether payroll must wait for approval.' },
+    { sel: '#set-tabs button[data-cat="shifts"]', title: 'Shift Register', text: 'The roster checks, employment categories, demand, rotating patterns, roster cost, access from the roster, and whether employees may sign in to see their roster.' },
+    { sel: '#set-tabs button[data-cat="ai"]', title: 'AI', text: 'The connection for AI assistants, and the optional AI photo retouch for ID cards.' },
+    { sel: '#set-tabs button[data-cat="comms"]', title: 'Communication', text: 'The email server, email alerts and their log, WhatsApp and Telegram.' },
+    { sel: '#set-tabs button[data-cat="integration"]', title: 'Integration', text: 'Single sign-on, webhooks and API keys for other systems.' },
+    { sel: '#set-tabs button[data-cat="privacy"]', title: 'Privacy and compliance', text: 'Privacy requests, certificates and permits, and what is kept when a person is deleted.' }] },
 };
 let tourOn = null, tourTick;
 function tourStop() { $('tour-ring')?.remove(); $('tour-card')?.remove(); clearInterval(tourTick); if (tourOn) holdRefresh = false; tourOn = null; }
