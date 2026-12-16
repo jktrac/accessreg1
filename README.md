@@ -1008,14 +1008,15 @@ Settings (under the user icon) is divided into categories, shown as a row of but
 |---|---|
 | General | People settings and numbering, your licence and licence key, company name and logo, file names, database backup |
 | Access | Automatic suspension and the automatic notices |
+| ID Cards | The card design: the ten designs, colour, heading, font and sizes, what shows on the card, and a format for each type of person, with a live preview |
 | Time Register | Shifts with their paid and unpaid breaks; pay rules, the night shift allowance and the approval rule for payroll |
 | Shift Register | Roster checks, employment categories (weekly hours and order), demand, rotating patterns, roster cost, access from the roster, and the employee self-service switch |
-| AI | The AI connection, assistants and keys |
+| AI | The AI connection, assistants and keys; the AI photo retouch for ID cards (the switch, the image service and its key) |
 | Communication | Email server, email alerts and log, WhatsApp, Telegram |
 | Integration | Single sign-on, webhooks, API keys |
 | Privacy and compliance | Privacy requests, certificates and permits, what happens when a person is deleted |
 
-The Time Register and Shift Register screens under WFM now hold only the day-to-day work (timesheets, corrections, approval, the roster, requests, rolling out a pattern, filling open shifts), with a link to their settings. Time Register and Shift Register settings are for administrators. Self-enrolment and ID card design keep their settings on their own screens under People.
+The Time Register and Shift Register screens under WFM now hold only the day-to-day work (timesheets, corrections, approval, the roster, requests, rolling out a pattern, filling open shifts), with a link to their settings. Time Register and Shift Register settings are for administrators. The ID cards screen under People is for printing: the preview, choosing people, retouching a person's photo with their agreement, and Print. Self-enrolment keeps its settings on its own screen under People.
 
 ## WFM: Time Register and Shift Register
 

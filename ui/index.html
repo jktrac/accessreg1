@@ -1345,7 +1345,7 @@ const views = {
         h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status.replace('_', ' ') + (v.overstay ? ' (did not check out)' : '')),
         v.status === 'invited' ? h('button', { onclick: async () => { if (!confirm(`Cancel the visit of ${v.visitorName}?`)) return; try { await api('POST', `visits/${v.id}/cancel`); render(); } catch (e) { warn(e); } } }, 'Cancel') : ''])) : h('p', { class: 'mute' }, 'No visitors yet.'))];
   },
-  async idcards() {
+  async idcards(mode) {   // no mode: printing. 'design': the card design, shown under Settings, ID Cards. 'retouch': the AI photo retouch settings, shown under Settings, AI.
     const [d, people, brand, org] = await Promise.all([api('GET', 'idcards'), api('GET', 'people'), api('GET', 'branding').catch(() => null), api('GET', 'org').catch(() => ({ departments: [] }))]);
     let S = d.settings; const list = (people.people || people).filter(p => p.status !== 'deleted'), picked = new Set();
     const esc = v => String(v ?? '');
@@ -1489,7 +1489,10 @@ const views = {
       await Promise.all([...box.querySelectorAll('img')].map(i => i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })));
       const done = () => { document.body.classList.remove('printing-cards'); box.replaceChildren(); page.textContent = ''; window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done); document.body.classList.add('printing-cards'); msg.textContent = `${cards.length} card${cards.length === 1 ? '' : 's'} sent to the print window.`; window.print(); };
-    root.replaceChildren(h('h2', {}, 'ID cards'), h('div', { class: 'card', id: 'ic-prev-card' }, h('h3', {}, 'Preview'), prev, fit), design, retouchCard,
+    if (mode === 'retouch') return retouchCard ? [retouchCard] : [];
+    if (mode === 'design') { root.replaceChildren(h('div', { class: 'card', id: 'ic-prev-card' }, h('h3', {}, 'Preview'), prev, fit), design); paintPicks(); await repaint(); return [root]; }
+    const toSet = cat => h('a', { href: '#', onclick: e => { e.preventDefault(); setCat = cat; tab = 'settings'; render(); } }, cat === 'ai' ? 'Settings, AI' : 'Settings, ID Cards');
+    root.replaceChildren(h('h2', {}, 'ID cards'), h('div', { class: 'card', id: 'ic-prev-card' }, h('h3', {}, 'Preview'), prev, fit, canSet ? h('p', { class: 'mute', id: 'ic-cfglink', style: 'font-size:13px;margin:10px 0 0' }, 'The card design is under ', toSet('idcards'), '. The AI photo retouch is switched on under ', toSet('ai'), '.') : ''),
       h('div', { class: 'card', id: 'ic-print' }, h('h3', {}, 'Print'), h('div', { class: 'row', style: 'align-items:center' }, q, dep, kindSel, h('span', { style: 'flex:1' }), h('span', {}, count, ' ticked'), h('button', { class: 'primary', id: 'ic-go-print', onclick: print }, 'Print cards'), msg), tbox,
         h('details', { style: 'margin-top:10px' }, h('summary', {}, 'Printing on a Zebra ZC100'), h('ol', { class: 'mute', style: 'font-size:13px' }, h('li', {}, 'Install the Zebra ZC100 driver on this computer and load CR80 cards (85.6 x 54 mm).'), h('li', {}, 'Press Print cards. In the print window choose the ZC100 as the printer.'), h('li', {}, 'Set margins to None and scale to 100%. Switch off headers and footers. The page size is already the card size, one card per page.'), h('li', {}, 'For the Portrait design, set the printer to portrait. The ZC100 prints one side of the card.'), h('li', {}, 'Print one card first and check the edges before a batch.')))));
     paintPicks(); paintPeople(); await repaint(); return [root];
@@ -2304,10 +2307,11 @@ const views = {
     // The settings in categories. Each card goes by what it is; Time Register and Shift Register bring their own configuration.
     const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : ['wh-card', 'ak-card', 'sso-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
     const by = {}; for (const c of cards) (by[catOf(c)] = by[catOf(c)] || []).push(c);
-    const CATS = [['general', 'General'], ['access', 'Access'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
-      .filter(([k]) => k === 'tna' ? admin && allowedTab('tna') : k === 'shifts' ? admin && allowedTab('shiftreg') : (by[k] || []).length);
+    const cardsOn = admin && allowedTab('idcards');
+    const CATS = [['general', 'General'], ['access', 'Access'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
+      .filter(([k]) => k === 'tna' ? admin && allowedTab('tna') : k === 'shifts' ? admin && allowedTab('shiftreg') : k === 'idcards' ? cardsOn : k === 'ai' ? (by.ai || []).length || cardsOn : (by[k] || []).length);
     if (!CATS.some(([k]) => k === setCat)) setCat = CATS[0][0];
-    const shown = setCat === 'tna' ? await views.tna('config') : setCat === 'shifts' ? await views.shiftreg('config') : by[setCat] || [];
+    const shown = setCat === 'tna' ? await views.tna('config') : setCat === 'shifts' ? await views.shiftreg('config') : setCat === 'idcards' ? await views.idcards('design') : setCat === 'ai' ? [...(by.ai || []), ...(cardsOn ? await views.idcards('retouch') : [])] : by[setCat] || [];
     return [h('div', { class: 'settabs', id: 'set-tabs', role: 'tablist', 'aria-label': 'Settings categories' }, ...CATS.map(([k, label]) => h('button', { role: 'tab', 'data-cat': k, 'aria-selected': String(k === setCat), class: k === setCat ? 'on' : '', onclick: () => { setCat = k; render(); } }, label))), ...shown];
   },
   async platform() {
