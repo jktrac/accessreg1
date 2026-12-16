@@ -145,6 +145,33 @@
   @media print { #sr-head .row, #sr-settings, .sr-add { display:none !important; } #sr-gridbox { max-height:none !important; overflow:visible !important; } .sr-bar { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
   #printcards { display:none; }
   @media print { body.printing-cards > *:not(#printcards) { display:none !important; } body.printing-cards { background:#fff !important; margin:0 !important; padding:0 !important; } body.printing-cards #printcards { display:block; } #printcards .idc { page-break-after:always; break-after:page; } }
+  /* IN/OUT Board */
+  .io { --io-in:#0f8a5f; --io-in-bg:#dff5ea; --io-out:#d0392e; --io-out-bg:#fde6e3; --io-un:#5b6b82; --io-un-bg:#e9edf3; }
+  @media (prefers-color-scheme: dark) { .io { --io-in:#5fd6a4; --io-in-bg:#12382b; --io-out:#ff8f85; --io-out-bg:#40201d; --io-un:#a9b6c9; --io-un-bg:#22304a; } }
+  .io:fullscreen { background:var(--bg); padding:20px; overflow:auto; }
+  .io-top { display:flex; justify-content:space-between; align-items:flex-end; gap:12px 24px; flex-wrap:wrap; margin-bottom:10px; } .io-title { font-size:34px; letter-spacing:-0.02em; margin:0 0 6px; }
+  .io-sub, .io-right { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .io-clock { display:flex; gap:12px; align-items:center; color:var(--mute); } .io-clock strong { color:var(--ink); font-size:17px; }
+  .io-modes { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:14px; } .io-mode { border:none; background:none; border-bottom:3px solid transparent; border-radius:0; padding:8px 14px; font-weight:600; color:var(--mute); } .io .io-mode.on { color:var(--ink); background:none; border-color:transparent; border-bottom-color:#2bc4a6; }
+  .io-tools { display:flex; justify-content:space-between; gap:10px 16px; flex-wrap:wrap; position:sticky; top:0; z-index:5; background:var(--bg); padding:6px 0 12px; }
+  .io-seg { display:inline-flex; gap:4px; padding:5px; background:var(--card); border:1px solid var(--line); border-radius:12px; } .io-tab { border:none; background:none; border-radius:8px; padding:8px 12px; min-height:44px; font-weight:600; display:inline-flex; gap:8px; align-items:center; }
+  .io-tab b { background:var(--io-un-bg); border-radius:6px; padding:1px 8px; font-weight:600; } .io-tab.on { background:var(--navy); color:#fff; } .io-tab.on b { background:rgba(255,255,255,.18); color:#fff; }
+  .io-dot { width:9px; height:9px; border-radius:50%; display:inline-block; } .io-dot.io-in { background:#1fb37a; } .io-dot.io-out { background:#ef5b50; } .io-dot.io-unknown { background:#9aa7b8; }
+  .io-right input[type=search] { min-width:230px; min-height:44px; border-radius:10px; } .io-right select, .io-right button { min-height:44px; border-radius:10px; }
+  #io-grid.io-lay-columns { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:18px; align-items:start; }
+  .io-card { padding:0; border-radius:14px; overflow:hidden; margin-bottom:0; } .io-head { display:flex; align-items:center; gap:12px; padding:14px 18px; background:none; color:var(--ink); border-bottom:1px solid var(--line); } .io-head h3 { margin:0 auto 0 0; font-size:17px; }
+  .io-ico { width:34px; height:34px; border-radius:9px; display:inline-flex; align-items:center; justify-content:center; font-weight:700; }
+  .io-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); min-height:44px; } .io-row:last-child { border-bottom:none; } .io-row.io-new { background:rgba(43,196,166,.08); }
+  .io-name { border:none; background:none; padding:0; font:inherit; font-weight:650; font-size:16px; color:var(--ink); text-align:left; cursor:pointer; min-height:24px; } .io-name:hover { text-decoration:underline; } .io-name:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
+  .io-since { font-size:13.5px; } .io-tag { font-size:11px; font-weight:600; color:var(--mute); border:1px solid var(--line); border-radius:5px; padding:0 5px; margin-left:6px; }
+  .io-pill { font-weight:700; font-size:13px; letter-spacing:.03em; border-radius:9px; padding:6px 12px; white-space:nowrap; border:1px solid transparent; } .io-pill.io-in { background:var(--io-in-bg); color:var(--io-in); border-color:color-mix(in srgb, var(--io-in) 35%, transparent); } .io-pill.io-out { background:var(--io-out-bg); color:var(--io-out); border-color:color-mix(in srgb, var(--io-out) 35%, transparent); } .io-pill.io-unknown { background:var(--io-un-bg); color:var(--io-un); }
+  .io-compact .io-row { padding:7px 14px; } .io-compact .io-name { font-size:15px; } .io-card table { margin:0; width:100%; } .io-card td, .io-card th { padding:9px 18px; }
+  .io-foot { margin-top:12px; } #io-pane .io-card { margin-bottom:16px; }
+  .io-back { position:fixed; inset:0; background:rgba(4,10,20,.55); z-index:400; display:flex; align-items:flex-start; justify-content:center; padding:16px; overflow:auto; } .io-sheet { max-width:560px; width:100%; }
+  .io-places { border:1px solid var(--line); border-radius:10px; margin:12px 0; } .io-form { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin:8px 0; } .io-day { display:inline-flex; gap:5px; align-items:center; margin-right:8px; }
+  .io-chip { display:inline-flex; align-items:center; gap:6px; background:var(--io-un-bg); border-radius:999px; padding:3px 10px; font-size:13.5px; } .io-chip button { border:none; background:none; padding:0 2px; min-height:0; cursor:pointer; color:inherit; }
+  .io-preview { max-height:200px; overflow:auto; border:1px solid var(--line); border-radius:10px; margin:6px 0; } .io-prow { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:center; padding:5px 10px; border-bottom:1px solid var(--line); } .io-prow button { padding:2px 8px; font-size:12.5px; }
+  .io-hit { display:block; width:100%; text-align:left; border:none; border-bottom:1px solid var(--line); background:none; border-radius:0; }
+  @media (max-width:720px) { .io-title { font-size:26px; } .io-right { width:100%; } .io-right input[type=search] { flex:1 1 100%; min-width:0; } .io-seg { width:100%; flex-wrap:wrap; } .io-tab { flex:1 1 40%; justify-content:center; padding:8px 6px; } #io-grid.io-lay-columns { grid-template-columns:1fr; } .io-row { padding:10px 12px; } .io-card td, .io-card th { padding:8px 10px; } .io-clock span { display:none; } }
 </style>
 </head>
 <body>
@@ -266,6 +293,7 @@ async function alarmBadge() {
   try { alCounts = await api('GET', 'alarms/count'); alarmPaint(); } catch { /* not now */ }
 }
 let setCat = 'general';                                                   // Settings: the category shown
+let ioState = { view: undefined, q: '', dept: '', status: undefined, mode: 'board' }, ioStop = null;   /* IN/OUT Board: the view open, the temporary filters, and the refresh timer */
 let srWeek = '', srFilter = {};                                           // Shift Register: the week shown, and the list filters
 let acPick = '', roFilter = '', gEdit = null, prEdit = null;              // Access: the group or profile charted; the roster search; the group and the profile being edited
 let peopleDeleted = false;                                             // People: also list people who were deleted but kept on record
@@ -1534,6 +1562,172 @@ const views = {
     }
     root.replaceChildren(...parts); return [root];
   },
+  async board() {
+    /* IN/OUT Board: each user's own views of who is in and out, and "notify me when" for one person. */
+    const S = ioState, box = h('div', { id: 'io-box', class: 'io' }), alive = () => document.body.contains(box), phone = () => window.innerWidth <= 720;
+    const q$ = id => box.querySelector('#' + id);   /* the board paints before it is on the page, so look inside the box */
+    const qs = () => { const p = new URLSearchParams(); if (S.view) p.set('view', S.view); if (S.q) p.set('q', S.q); if (S.dept) p.set('department', S.dept); if (S.status) p.set('status', S.status); return p.toString(); };
+    let d = await api('GET', 'board?' + qs()), others = [], closeTop = null;
+    const tzFmt = (iso, o) => new Intl.DateTimeFormat('en-GB', { timeZone: d.tz, ...o }).format(new Date(iso));
+    const dayOf = iso => tzFmt(iso, { year: 'numeric', month: '2-digit', day: '2-digit' });
+    const since = r => !r.since ? 'No record yet' : 'Since ' + (dayOf(r.since) === dayOf(d.now) ? tzFmt(r.since, { hour: '2-digit', minute: '2-digit' }) : tzFmt(r.since, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+    const nameOf = r => (d.view?.nameFmt === 'last' ? `${r.last}, ${r.first}` : `${r.first} ${r.last}`);
+    const pill = st => h('span', { class: 'io-pill io-' + st }, st === 'in' ? 'IN' : st === 'out' ? 'OUT' : 'UNKNOWN');
+    const HUES = [212, 262, 168, 32, 340, 190, 96, 14];
+    const icon = name => { let n = 0; for (const c of name) n = (n * 31 + c.charCodeAt(0)) % 997; const hue = HUES[n % HUES.length]; return h('span', { class: 'io-ico', style: `background:hsl(${hue} 80% 94%);color:hsl(${hue} 55% 38%)`, 'aria-hidden': 'true' }, name[0] ?? '?'); };
+    const load = async () => { d = await api('GET', 'board?' + qs()); others = S.q && d.view ? (await api('GET', 'board/directory?q=' + encodeURIComponent(S.q))).filter(o => !d.rows.some(r => r.id === o.id)) : []; };
+    const reload = async () => { try { await load(); if (alive()) paint(); } catch (e) { warn(e); } };
+
+    /* ---- the person panel: where they are, and "Notify me when" ---- */
+    const openPerson = async (id, back) => {
+      let p; try { p = await api('GET', 'board/person/' + id); } catch (e) { return warn(e); }
+      const shut = () => { dlg.remove(); closeTop = null; (document.body.contains(back) ? back : box.querySelector(`[data-id="${id}"] .io-name`))?.focus(); }, body = h('div', {}); closeTop = shut;   /* the board may have been redrawn meanwhile: go back to the same person's name */
+      const dlg = h('div', { id: 'io-person', class: 'io-back', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, onclick: e => { if (e.target === dlg) shut(); } }, h('div', { class: 'card io-sheet' }, body));
+      const draw = () => {
+        const offer = p.places.filter(l => l.kinds.length), loc = h('select', { id: 'io-a-loc' }, offer.map(l => h('option', { value: l.id }, l.name)));
+        const kind = h('select', { id: 'io-a-kind' }), freq = h('select', { id: 'io-a-freq' }, h('option', { value: 'next' }, 'Next entry'), h('option', { value: 'every' }, 'Every entry'));
+        const until = h('input', { type: 'date', id: 'io-a-until' }), from = h('input', { type: 'time', id: 'io-a-from' }), to = h('input', { type: 'time', id: 'io-a-to' }), mail = h('input', { type: 'checkbox', id: 'io-a-mail' });
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n, i) => { const c = h('input', { type: 'checkbox', value: String(i) }); c.checked = true; return h('label', { class: 'io-day' }, c, n); });
+        const kinds = () => { const l = offer.find(x => x.id === loc.value); kind.replaceChildren(...(l?.kinds ?? []).map(k => h('option', { value: k }, k === 'entry' ? (l.id === 'site' ? 'Enters site' : 'Enters area') : 'Is granted access (passage not confirmed)'))); };
+        const more = h('div', { id: 'io-a-more', hidden: '' }, h('div', { class: 'row' }, h('label', {}, 'Only from ', from), h('label', {}, ' to ', to)), h('div', { class: 'row' }, days));
+        loc.onchange = kinds; kinds(); freq.onchange = () => { more.hidden = freq.value !== 'every'; };
+        const msg = h('p', { id: 'io-a-msg', class: 'mute', 'aria-live': 'polite' }, 'With no end date, a next-entry alert ends at the end of today.');
+        const save = h('button', { class: 'primary', id: 'io-a-save', onclick: async () => { try {
+          const body2 = { personId: p.id, loc: loc.value, kind: kind.value, freq: freq.value, until: until.value || undefined, email: mail.checked };
+          if (freq.value === 'every') { if (from.value || to.value) { body2.from = from.value; body2.to = to.value; } const on = days.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value); if (on.length < 7) body2.days = on; }
+          const r = await api('POST', 'board/alerts', body2); p = await api('GET', 'board/person/' + id); draw();
+          $('io-a-msg').textContent = (r.duplicate ? 'You already have this alert: ' : 'Saved. ') + r.summary + (r.alreadyInside ? ' They are inside now, so it waits for their next arrival.' : ''); reload();
+        } catch (e) { warn(e); } } }, 'Notify me');
+        const pinned = d.view?.pins.includes(p.id);
+        body.replaceChildren(
+          h('div', { class: 'row', style: 'justify-content:space-between;align-items:flex-start' }, h('div', {}, h('h3', { style: 'margin:0' }, p.name), h('div', { class: 'mute' }, [p.department, p.position, p.branch].filter(Boolean).join(' · ')), p.phone ? h('div', {}, 'Phone ', h('a', { href: 'tel:' + p.phone }, p.phone)) : ''), h('button', { id: 'io-p-close', onclick: shut, 'aria-label': 'Close' }, 'Close')),
+          h('div', { class: 'io-places' }, p.places.map(l => h('div', { class: 'io-row' }, h('div', {}, h('strong', {}, l.name), h('div', { class: 'mute' }, since(l))), pill(l.state)))),
+          d.view ? h('div', { class: 'row' }, h('button', { id: 'io-p-pin', onclick: async () => { try { const pins = pinned ? d.view.pins.filter(x => x !== p.id) : [...d.view.pins, p.id]; await api('POST', 'board/views', { ...d.view, pins }); await load(); paint(); draw(); } catch (e) { warn(e); } } }, pinned ? 'Unpin from the top of this view' : 'Pin to the top of this view')) : '',
+          h('h4', {}, 'Notify me when'),
+          p.alerts.length ? h('div', {}, p.alerts.map(a => h('div', { class: 'io-row' }, h('div', {}, h('strong', {}, '\u{1F514} ' + (a.state === 'paused' ? 'Paused' : 'Running')), h('div', { class: 'mute' }, `${a.kind === 'entry' ? 'Enters' : 'Is granted access at'} ${p.places.find(l => l.id === a.loc)?.name ?? ''} · ${a.freq === 'next' ? 'next entry' : 'every entry'}`)),
+            h('button', { onclick: async () => { try { await api('POST', 'board/alerts/' + a.id, { action: 'cancel' }); p = await api('GET', 'board/person/' + id); draw(); reload(); } catch (e) { warn(e); } } }, 'Cancel alert')))) : '',
+          offer.length ? h('div', { class: 'io-form' }, h('label', {}, 'When ', kind), h('label', {}, 'Where ', loc), h('label', {}, 'How often ', freq), h('label', {}, 'Until (end of day) ', until), more, p.canEmail ? h('label', {}, mail, ' Also send me an email (it says only that there is a notification)') : '', h('div', { class: 'row' }, save), msg)
+            : h('p', { class: 'mute', id: 'io-a-none' }, p.places[0]?.why || 'No alert can be offered for this person.'));
+      };
+      draw(); document.body.append(dlg); $('io-p-close').focus();
+    };
+
+    /* ---- the view editor ---- */
+    const editView = async (v, copy) => {
+      const o = await api('GET', 'board/options'), isNew = !v || copy;
+      const w = { name: v ? (copy ? v.name + ' (copy)' : v.name) : '', loc: v?.loc ?? 'site', all: v?.all ?? false, departments: [...(v?.departments ?? [])], people: [...(v?.people ?? [])], exclude: [...(v?.exclude ?? [])], layout: v?.layout ?? 'columns', phoneLayout: v?.phoneLayout ?? 'list', group: v?.group ?? true, nameFmt: v?.nameFmt ?? 'first',
+        columns: [...(v?.columns ?? ['department', 'since'])], sort: v?.sort ?? 'surname', desc: v?.desc ?? false, status: v?.status ?? 'all', density: v?.density ?? 'standard', pins: copy ? [] : [...(v?.pins ?? [])] };
+      const names = new Map(), body = h('div', {}), shut = () => { dlg.remove(); closeTop = null; }; closeTop = shut;
+      const dlg = h('div', { id: 'io-view', class: 'io-back', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === dlg) shut(); } }, h('div', { class: 'card io-sheet', style: 'max-width:760px' }, body));
+      const sel = (id, val, opts, on) => { const s = h('select', { id }, opts.map(([k, l]) => h('option', { value: k }, l))); s.value = val; s.onchange = () => on(s.value); return s; };
+      const prev = h('div', { id: 'io-v-preview', class: 'io-preview' }), count = h('strong', { id: 'io-v-count' }, '');
+      const preview = async () => { try { const r = await api('POST', 'board/preview', { all: w.all, departments: w.departments, people: w.people, exclude: w.exclude }); r.forEach(x => names.set(x.id, x.name));
+        count.textContent = r.length === 1 ? '1 person' : r.length + ' people'; prev.replaceChildren(...(r.length ? r.slice(0, 200).map(x => h('div', { class: 'io-prow' }, h('span', {}, x.name), h('span', { class: 'mute' }, x.why.join(' + ')), h('button', { title: 'Leave this person out of the view', onclick: () => { w.exclude.push(x.id); draw(); } }, 'Leave out'))) : [h('p', { class: 'mute' }, 'Nobody matches yet. An empty view can still be saved.')])); } catch (e) { prev.replaceChildren(h('p', { class: 'bad' }, e.message)); } };
+      const chip = (label, off) => h('span', { class: 'io-chip' }, label, h('button', { 'aria-label': 'Remove ' + label, onclick: off }, '×'));
+      const draw = () => {
+        const name = h('input', { id: 'io-v-name', value: w.name, maxlength: '60', placeholder: 'Sales and support' }); name.oninput = () => { w.name = name.value; };
+        const allBox = h('input', { type: 'checkbox', id: 'io-v-all' }); allBox.checked = w.all; allBox.onchange = () => { w.all = allBox.checked; draw(); };
+        const deps = o.departments.map(dn => { const c = h('input', { type: 'checkbox', 'data-dep': dn }); c.checked = w.departments.includes(dn); c.onchange = () => { w.departments = c.checked ? [...w.departments, dn] : w.departments.filter(x => x !== dn); preview(); }; return h('label', { class: 'io-day' }, c, dn); });
+        const find = h('input', { id: 'io-v-find', placeholder: 'Add a person by name', autocomplete: 'off' }), hits = h('div', { id: 'io-v-hits' });
+        find.oninput = async () => { try { const r = find.value.trim().length < 2 ? [] : await api('GET', 'board/directory?q=' + encodeURIComponent(find.value)); hits.replaceChildren(...r.slice(0, 8).map(x => h('button', { class: 'io-hit', onclick: () => { names.set(x.id, `${x.first} ${x.last}`); if (!w.people.includes(x.id)) w.people.push(x.id); w.exclude = w.exclude.filter(i => i !== x.id); draw(); } }, `${x.first} ${x.last} · ${x.department}`))); } catch { hits.replaceChildren(); } };
+        const cols = [['department', 'Department'], ['position', 'Job title'], ['phone', 'Phone'], ['branch', 'Branch'], ['since', 'Time of last change']].map(([k, l]) => { const c = h('input', { type: 'checkbox' }); c.checked = w.columns.includes(k); c.onchange = () => { w.columns = c.checked ? [...w.columns, k] : w.columns.filter(x => x !== k); }; return h('label', { class: 'io-day' }, c, l); });
+        const LAY = [['columns', 'Department columns'], ['table', 'Directory table'], ['list', 'Compact list']], dflt = h('input', { type: 'checkbox', id: 'io-v-default' }); dflt.checked = !!v && !copy && d.defaultId === v.id;
+        const desc = h('input', { type: 'checkbox' }); desc.checked = w.desc; desc.onchange = () => { w.desc = desc.checked; };
+        const save = asNew => async () => { try { const r = await api('POST', 'board/views', { ...w, ...(asNew || isNew ? {} : { id: v.id, rev: v.rev }), makeDefault: dflt.checked }); if (!dflt.checked && !asNew && !isNew && d.defaultId === v.id) await api('POST', 'board/views/default', { id: null }); S.view = r.id; S.status = undefined; shut(); await reload(); }
+          catch (e) { if (/another device/.test(e.message) && confirm(e.message + '\n\nOK: reload the latest and lose your changes here. Cancel: keep editing, then use "Save as new".')) { shut(); await reload(); } else if (!/another device/.test(e.message)) warn(e); } };
+        body.replaceChildren(h('h3', { style: 'margin-top:0' }, isNew ? 'New view' : 'Edit view'),
+          h('div', { class: 'io-form' }, h('label', {}, 'Name ', name), h('label', {}, 'Location shown ', sel('io-v-loc', w.loc, o.locations.map(l => [l.id, l.name]), x => { w.loc = x; }))),
+          h('h4', {}, 'Who appears'), h('label', { class: 'io-day' }, allBox, 'All staff I may see'), w.all ? '' : h('div', { class: 'row', id: 'io-v-deps' }, deps),
+          h('div', { class: 'row' }, find), hits,
+          w.people.length ? h('div', { class: 'row' }, h('span', { class: 'mute' }, 'Added individually:'), w.people.map(i => chip(names.get(i) ?? 'Person', () => { w.people = w.people.filter(x => x !== i); draw(); }))) : '',
+          w.exclude.length ? h('div', { class: 'row', id: 'io-v-excl' }, h('span', { class: 'mute' }, 'Left out:'), w.exclude.map(i => h('span', { class: 'io-chip' }, names.get(i) ?? 'Person', h('button', { onclick: () => { w.exclude = w.exclude.filter(x => x !== i); draw(); } }, 'Restore')))) : '',
+          h('div', { class: 'row', style: 'justify-content:space-between' }, h('span', {}, 'This view shows ', count), ''), prev,
+          h('h4', {}, 'How it looks'),
+          h('div', { class: 'io-form' }, h('label', {}, 'On a laptop ', sel('io-v-layout', w.layout, LAY, x => { w.layout = x; })), h('label', {}, 'On a phone ', sel('io-v-phone', w.phoneLayout, LAY, x => { w.phoneLayout = x; })),
+            h('label', {}, 'Names ', sel('io-v-names', w.nameFmt, [['first', 'Karen Jacobs'], ['last', 'Jacobs, Karen']], x => { w.nameFmt = x; })),
+            h('label', {}, 'Order ', sel('io-v-sort', w.sort, [['surname', 'Surname'], ['first', 'First name'], ['department', 'Department'], ['status', 'Status'], ['since', 'Last change']], x => { w.sort = x; })), h('label', { class: 'io-day' }, desc, 'Reverse order'),
+            h('label', {}, 'Show ', sel('io-v-status', w.status, [['all', 'Everyone'], ['in', 'Only IN'], ['out', 'Only OUT'], ['unknown', 'Only unknown']], x => { w.status = x; })),
+            h('label', {}, 'Spacing ', sel('io-v-density', w.density, [['standard', 'Standard'], ['compact', 'Compact']], x => { w.density = x; }))),
+          h('div', { class: 'row' }, h('span', { class: 'mute' }, 'Columns in the table:'), cols),
+          h('label', { class: 'io-day' }, dflt, 'Open this view when I sign in'),
+          h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'primary', id: 'io-v-save', onclick: save(false) }, 'Save'), isNew ? '' : h('button', { id: 'io-v-saveas', onclick: () => { const n = prompt('Name for the new view', w.name + ' 2'); if (!n) return; w.name = n; save(true)(); } }, 'Save as new'),
+            isNew ? '' : h('button', { class: 'danger', id: 'io-v-delete', onclick: async () => { if (!confirm(`Delete the view "${v.name}"? Your alerts are kept: they are not part of a view.` + (d.defaultId === v.id ? ' This is the view that opens when you sign in; afterwards the full directory opens until you choose another.' : ''))) return; try { await api('DELETE', 'board/views/' + v.id); S.view = undefined; shut(); await reload(); } catch (e) { warn(e); } } }, 'Delete'), h('button', { onclick: shut }, 'Cancel')));
+        preview();
+      };
+      try { (await api('POST', 'board/preview', { people: [...w.people, ...w.exclude] })).forEach(x => names.set(x.id, x.name)); } catch { /* names fill in from the preview */ }
+      draw(); document.body.append(dlg); $('io-v-name').focus();
+    };
+
+    /* ---- painting ---- */
+    const rowEl = r => h('div', { class: 'io-row', 'data-id': r.id }, h('div', { class: 'io-who' }, h('button', { class: 'io-name', onclick: e => openPerson(r.id, e.currentTarget) }, nameOf(r), r.pinned ? h('span', { class: 'io-tag', title: 'Pinned' }, 'Pinned') : '', r.bell ? h('span', { title: 'You have an alert on this person', 'aria-label': 'alert set' }, ' \u{1F514}') : ''), h('div', { class: 'mute io-since' }, since(r))), pill(r.state));
+    const grid = h('div', { id: 'io-grid' }), tabs = h('div', { class: 'io-seg', id: 'io-tabs', role: 'tablist' }), foot = h('div', { class: 'mute io-foot', id: 'io-foot', 'aria-live': 'polite' }), clock = h('div', { class: 'io-clock', id: 'io-clock' });
+    const paintGrid = () => {
+      const lay = phone() ? d.view?.phoneLayout ?? 'list' : d.view?.layout ?? 'columns', COL = { department: 'Department', position: 'Job title', phone: 'Phone', branch: 'Branch', since: 'Last change' };
+      grid.className = 'io-lay-' + lay + (d.view?.density === 'compact' || (phone() && lay === 'list') ? ' io-compact' : '');
+      if (!d.rows.length) grid.replaceChildren(h('p', { class: 'mute', id: 'io-empty' }, S.q || S.dept || (S.status && S.status !== 'all') ? 'Nobody matches. Clear the filters to see the whole view.' : 'Nobody is in this view yet.'));
+      else if (lay === 'table') { const cols = (d.view?.columns ?? ['department', 'since']).filter(c => COL[c]);
+        grid.replaceChildren(h('div', { class: 'card io-card' }, h('table', { id: 'io-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Name'), cols.map(c => h('th', {}, COL[c])), h('th', {}, 'Status'))), h('tbody', {}, d.rows.map(r => h('tr', { 'data-id': r.id }, h('td', {}, h('button', { class: 'io-name', onclick: e => openPerson(r.id, e.currentTarget) }, nameOf(r), r.bell ? ' \u{1F514}' : '')), cols.map(c => h('td', {}, c === 'since' ? since(r) : r[c] || h('span', { class: 'mute' }, 'Unavailable'))), h('td', {}, pill(r.state)))))))); }
+      else if (lay === 'list' || d.view?.group === false) grid.replaceChildren(h('div', { class: 'card io-card' }, d.rows.map(rowEl)));
+      else { const groups = new Map(); for (const r of d.rows) groups.set(r.department, [...(groups.get(r.department) ?? []), r]);
+        const pinned = d.rows.filter(r => r.pinned), shut = new Set(d.view?.collapsed ?? []);
+        grid.replaceChildren(...[...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([dep, rows]) => h('section', { class: 'card io-card', 'data-dep': dep }, h('header', { class: 'io-head' }, icon(dep), h('h3', {}, dep), h('span', { class: 'mute' }, `${rows.filter(r => r.state === 'in').length} / ${rows.length} in`)), shut.has(dep) ? '' : rows.map(rowEl))));
+        if (pinned.length) grid.prepend(h('section', { class: 'card io-card', id: 'io-pinned' }, h('header', { class: 'io-head' }, icon('Pinned'), h('h3', {}, 'Pinned'), h('span', { class: 'mute' }, `${pinned.filter(r => r.state === 'in').length} / ${pinned.length} in`)), pinned.map(rowEl))); }
+      if (others.length) grid.append(h('section', { class: 'card io-card', id: 'io-others', style: 'grid-column:1/-1' }, h('header', { class: 'io-head' }, h('h3', {}, 'Other people, not in this view'), h('span', { class: 'mute' }, d.siteName)), others.map(rowEl)));
+    };
+    const paint = () => {
+      const st = S.status ?? d.status, seg = (k, label, n, dot) => h('button', { class: 'io-tab' + (st === k ? ' on' : ''), role: 'tab', 'aria-selected': String(st === k), 'data-st': k, onclick: () => { S.status = k; reload(); } }, dot ? h('i', { class: 'io-dot io-' + k }) : '', label, h('b', {}, String(n)));
+      tabs.replaceChildren(seg('all', 'All staff', d.counts.all), seg('in', 'In', d.counts.in, true), seg('out', 'Out', d.counts.out, true), ...(d.counts.unknown ? [seg('unknown', 'Unknown', d.counts.unknown, true)] : []));
+      clock.replaceChildren(h('span', {}, tzFmt(d.now, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })), h('strong', {}, tzFmt(d.now, { hour: '2-digit', minute: '2-digit' })));
+      const vs = q$('io-views'); if (vs) { vs.replaceChildren(h('option', { value: 'directory' }, 'Everyone (directory)'), ...d.views.map(v => h('option', { value: v.id }, v.name + (v.id === d.defaultId ? ' (default)' : '')))); vs.value = d.viewId; }
+      const lc = q$('io-loc'); if (lc) lc.textContent = d.location; const ed = q$('io-edit'); if (ed) ed.hidden = !d.view; const dp = q$('io-dup'); if (dp) dp.hidden = !d.view;
+      const ds = q$('io-dept'); if (ds && document.activeElement !== ds) { ds.replaceChildren(h('option', { value: '' }, 'All departments'), ...d.departments.map(x => h('option', { value: x }, x))); ds.value = S.dept; }
+      const al = q$('io-m-alerts'); if (al) al.textContent = 'My alerts' + (d.unread ? ` (${d.unread} new)` : '');
+      if (S.mode === 'board') { paintGrid(); foot.textContent = `${d.rows.length} of ${d.total} shown · updated ${tzFmt(d.now, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` + (S.q || S.dept || S.status ? ' · filters on' : ''); }
+    };
+    const showMode = async () => {
+      for (const b of box.querySelectorAll('.io-mode')) b.classList.toggle('on', b.dataset.mode === S.mode);
+      q$('io-tools').hidden = S.mode !== 'board'; grid.hidden = S.mode !== 'board'; foot.hidden = S.mode !== 'board'; const pane = q$('io-pane'); pane.hidden = S.mode === 'board'; if (S.mode === 'board') return paint();
+      try {
+        if (S.mode === 'activity') { const a = await api('GET', 'board/activity' + (S.view ? '?view=' + S.view : ''));
+          pane.replaceChildren(h('div', { class: 'card io-card' }, h('header', { class: 'io-head' }, h('h3', {}, 'Activity in the last 24 hours'), h('span', { class: 'mute' }, d.location)), a.length ? h('table', { id: 'io-activity' }, h('thead', {}, h('tr', {}, ['Time', 'Name', 'Department', 'What', 'Where'].map(x => h('th', {}, x)))), h('tbody', {}, a.map(x => h('tr', {}, h('td', {}, tzFmt(x.time, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), h('td', {}, x.name), h('td', {}, x.department), h('td', {}, x.what), h('td', {}, [x.where, x.area].filter(Boolean).join(' · ')))))) : h('p', { class: 'mute', style: 'padding:14px 18px' }, 'Nothing recorded in the last 24 hours.'))); }
+        else if (S.mode === 'alerts') { const a = await api('GET', 'board/alerts'), act = (r, action, label) => h('button', { onclick: async () => { try { await api('POST', 'board/alerts/' + r.id, { action }); showMode(); reload(); } catch (e) { warn(e); } } }, label);
+          const LBL = { active: 'Running', paused: 'Paused', completed: 'Completed', expired: 'Expired', cancelled: 'Cancelled' };
+          pane.replaceChildren(
+            h('div', { class: 'card io-card', id: 'io-inbox' }, h('header', { class: 'io-head' }, h('h3', {}, 'Notifications'), a.inbox.some(n => !n.readAt) ? h('button', { id: 'io-readall', onclick: async () => { try { await api('POST', 'board/inbox/all'); await load(); showMode(); } catch (e) { warn(e); } } }, 'Mark all as read') : h('span', {})),
+              a.inbox.length ? a.inbox.map(n => h('div', { class: 'io-row' + (n.readAt ? '' : ' io-new') }, h('div', {}, h('strong', {}, `${n.name} ${n.kind === 'entry' ? 'entered' : 'was granted access at'} ${n.where.join(' and ')}`), h('div', { class: 'mute' }, `at ${tzFmt(n.at, { hour: '2-digit', minute: '2-digit' })} on ${tzFmt(n.at, { day: 'numeric', month: 'long', year: 'numeric' })}` + (n.email ? ` · email ${n.email}` : ''))), n.readAt ? h('span', { class: 'mute' }, 'Read') : h('span', { class: 'io-pill io-in' }, 'NEW'))) : h('p', { class: 'mute', style: 'padding:14px 18px' }, 'No notifications yet.')),
+            h('div', { class: 'card io-card', id: 'io-rules' }, h('header', { class: 'io-head' }, h('h3', {}, 'My alerts'), h('span', { class: 'mute' }, 'Set one by selecting a name on the board')),
+              a.rules.length ? a.rules.map(r => h('div', { class: 'io-row' }, h('div', {}, h('strong', {}, `${LBL[r.state]} · ${r.name}`), h('div', { class: 'mute' }, r.summary + (r.missed ? ` Missed: ${r.missed} (the event arrived too late).` : ''))), h('div', { class: 'row' }, r.state === 'active' ? act(r, 'pause', 'Pause') : '', r.state === 'paused' ? act(r, 'resume', 'Resume') : '', r.state === 'active' || r.state === 'paused' ? act(r, 'cancel', 'Cancel') : ''))) : h('p', { class: 'mute', style: 'padding:14px 18px' }, 'You have no alerts.')));
+          if (d.unread) { /* opening the list is not reading: items are marked when "Mark all as read" is pressed */ } }
+        else if (S.mode === 'setup') { const s = await api('GET', 'board/settings'), c = s.settings, tick = (list, id) => { const x = h('input', { type: 'checkbox', value: id }); x.checked = list.includes(id); return x; };
+          const site = h('input', { id: 'io-s-site', value: c.siteName, maxlength: '60' }), tz = h('input', { id: 'io-s-tz', value: c.tz }), grant = h('input', { type: 'checkbox', id: 'io-s-grant' }); grant.checked = c.grantAlerts;
+          const role = (id, v) => { const x = h('select', { id }, h('option', { value: 'all' }, 'Everyone who signs in'), h('option', { value: 'operator' }, 'Operators and administrators'), h('option', { value: 'admin' }, 'Administrators only')); x.value = v; return x; };
+          const ar = role('io-s-role', c.alertRole), aar = role('io-s-arole', c.areaAlertRole), md = h('input', { type: 'number', min: '1', max: '366', value: String(c.maxDays), style: 'width:80px' }), dl = h('input', { type: 'number', min: '1', max: '120', value: String(c.delayMinutes), style: 'width:80px' });
+          const rows = s.devices.map(x => { const pe = tick(c.perimeter, x.id), pa = tick(c.passage, x.id); pe.dataset.k = 'perimeter'; pa.dataset.k = 'passage'; return [x.name, x.direction ?? '', x.areaId ?? '', pe, pa]; });
+          pane.replaceChildren(h('div', { class: 'card', id: 'io-setup' }, h('h3', {}, 'Board set-up'),
+            h('p', { class: 'mute' }, 'A person is IN on site after a granted swipe at an "in" terminal on the edge of the site, and OUT after one at an "out" terminal. With no site entrance ticked, every terminal counts. A terminal with an area also sets IN and OUT for that area. Tick "confirms passage" only for a terminal that reports that the person went through (a turnstile that reports the turn): entry alerts are offered only there. Everywhere else the board says "Granted", and an alert can only be an "access granted" alert, if you allow those.'),
+            h('div', { class: 'io-form' }, h('label', {}, 'Site name ', site), h('label', {}, 'Time zone ', tz)), table(['Terminal', 'Direction', 'Area', 'Site entrance or exit', 'Confirms passage'], rows),
+            h('div', { class: 'io-form', style: 'margin-top:10px' }, h('label', { class: 'io-day' }, grant, 'Allow "access granted" alerts where passage is not confirmed'), h('label', {}, 'Site alerts may be asked for by ', ar), h('label', {}, 'Area alerts may be asked for by ', aar), h('label', {}, 'Longest repeating alert, days ', md), h('label', {}, 'Ignore an arrival reported later than, minutes ', dl)),
+            h('div', { class: 'row' }, h('button', { class: 'primary', id: 'io-s-save', onclick: async () => { try { const pick = k => [...pane.querySelectorAll(`input[data-k="${k}"]`)].filter(x => x.checked).map(x => x.value);
+              await api('POST', 'board/settings', { siteName: site.value, tz: tz.value, perimeter: pick('perimeter'), passage: pick('passage'), grantAlerts: grant.checked, alertRole: ar.value, areaAlertRole: aar.value, maxDays: +md.value, delayMinutes: +dl.value }); await load(); showMode(); } catch (e) { warn(e); } } }, 'Save')))); }
+      } catch (e) { pane.replaceChildren(h('p', { class: 'bad' }, e.message)); }
+    };
+    const search = h('input', { id: 'io-search', type: 'search', placeholder: 'Search staff…  ( / )', autocomplete: 'off', 'aria-label': 'Search staff', value: S.q }); let typing;
+    search.oninput = () => { clearTimeout(typing); typing = setTimeout(() => { S.q = search.value.trim(); reload(); }, 180); };
+    const dept = h('select', { id: 'io-dept', 'aria-label': 'Department', onchange: e => { S.dept = e.target.value; reload(); } });
+    const viewSel = h('select', { id: 'io-views', 'aria-label': 'My views', onchange: e => { S.view = e.target.value; S.status = undefined; S.dept = ''; reload().then(() => { if (S.mode !== 'board') showMode(); }); } });
+    const mode = (k, label, id) => h('button', { class: 'io-mode', 'data-mode': k, ...(id ? { id } : {}), onclick: () => { S.mode = k; showMode(); } }, label);
+    box.append(
+      h('div', { class: 'io-top' }, h('div', {}, h('h2', { class: 'io-title' }, 'IN/OUT Board'), h('div', { class: 'io-sub' }, h('span', { class: 'io-chip', id: 'io-loc' }, ''), viewSel, h('button', { id: 'io-new', onclick: () => editView() }, 'New view'), h('button', { id: 'io-edit', onclick: () => editView(d.view) }, 'Edit'), h('button', { id: 'io-dup', onclick: () => editView(d.view, true) }, 'Duplicate'))), clock),
+      h('div', { class: 'io-modes' }, mode('board', 'Board'), mode('activity', 'Activity'), mode('alerts', 'My alerts', 'io-m-alerts'), d.canSetUp ? mode('setup', 'Set-up') : ''),
+      h('div', { class: 'io-tools', id: 'io-tools' }, tabs, h('div', { class: 'io-right' }, search, dept, h('button', { id: 'io-clear', title: 'Clear the search and filters; the saved view is untouched', onclick: () => { S.q = ''; S.dept = ''; S.status = undefined; search.value = ''; reload(); } }, 'Clear filters'), h('button', { id: 'io-full', title: 'Full screen', 'aria-label': 'Full screen', onclick: () => { document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen?.(); } }, '⛶'))),
+      grid, h('div', { id: 'io-pane', hidden: '' }), foot);
+    const key = e => { if (e.key === 'Escape' && closeTop && alive()) return closeTop(); if (e.key === '/' && alive() && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName ?? '') && !document.querySelector('.io-back')) { e.preventDefault(); search.focus(); } };
+    document.addEventListener('keydown', key);
+    const iv = setInterval(async () => { if (!alive()) return ioStop?.(); if (document.querySelector('.io-back') || S.mode !== 'board') return; try { const y = window.scrollY; await load(); if (alive()) { paint(); window.scrollTo(0, y); } } catch { /* the next round will try again */ } }, 5000);
+    ioStop = () => { clearInterval(iv); document.removeEventListener('keydown', key); ioStop = null; };
+    showMode();
+    return [box];
+  },
   async rollcall() {
     let d = await api('GET', 'rollcall'); const box = h('div', { id: 'rc-box' }), alive = () => document.body.contains(box);
     const mark = async (e, state, note) => { try { await api('POST', 'rollcall/mark/' + e.personId, { state, note }); d = await api('GET', 'rollcall'); paint(); } catch (x) { warn(x); } };
@@ -2531,13 +2725,13 @@ async function enrolCode(personId) {
   document.body.append(back);
 }
 async function render() {
-  camStop?.(); scanStop?.(); rcStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  camStop?.(); scanStop?.(); rcStop?.(); ioStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
+  const allowed = k => k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
-  const label = k => k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const label = k => k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'IN/OUT Board' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
   const GROUPS = { people: ['people', 'idcards', 'selfenrol'], events: ['events', 'alarms', 'audit'], wfm: ['tna', 'shiftreg'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));

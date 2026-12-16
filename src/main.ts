@@ -2,6 +2,7 @@ import { IdCardService } from './idcards.ts';
 import { VirdiDriver, virdiHub } from './drivers/virdi.ts';
 import { SelfEnrolService } from './selfenrol.ts';
 import { RollCallService } from './rollcall.ts';
+import { InOutService } from './inout.ts';
 import { WebhookService } from './webhooks.ts';
 import { ApiKeyService } from './apikeys.ts';
 import { PrivacyService } from './privacy.ts';
@@ -139,6 +140,8 @@ const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthServi
 // Emergency roll call, webhooks, API keys and privacy requests.
 const rollcall = new RollCallService(svc, reports), webhooks = new WebhookService(svc, { allowPrivate: process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE ? process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients keeps their webhooks off its own network
 const apikeys = new ApiKeyService(store), privacy = new PrivacyService(svc);
+const inout = new InOutService(svc); inout.account = (t, u) => { const a = store.getAdmin(t, u); return a ? { email: a.email } : undefined; }; inout.mail = (t, to, subject, text) => alerts.sendNow(t, to, subject, text);
+if (licence.enabled) inout.licensed = t => licence.isPlatform(t) || licence.has(t, 'board');
 const selfenrol = new SelfEnrolService(svc); selfenrol.visits = visits; if (licence.enabled) selfenrol.licensed = t => licence.isPlatform(t) || licence.has(t, 'selfenrol');
 privacy.accountsOf = (t, id) => (store.listAdmins(t) as any[]).filter(a => a.personId === id || a.selfId === id).map(a => a.username); privacy.unlead = (t, id) => svc.org.forget(t, id);
 rollcall.onChange = (t, what, r) => { webhooks.emit(t, 'rollcall.' + what, r); };
@@ -146,7 +149,7 @@ svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ?
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
 const server = createApi(svc, {
-  rollcall, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
+  rollcall, inout, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
   tokens, auth, hub, visits, reports, tna, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}

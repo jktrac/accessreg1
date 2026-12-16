@@ -36,6 +36,7 @@ import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
+import type { InOutService } from '../inout.ts';
 import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
@@ -77,6 +78,7 @@ export interface ApiOptions {
   /** Lets an assistant sign in (OAuth) instead of holding a key. Needs `auth` and `ai`. */
   oauth?: OAuthService;
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
+  /** IN/OUT Board. */ inout?: InOutService;
   /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService; /** ID card printing. */ idcards?: IdCardService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
@@ -272,7 +274,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
       if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
-      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark')) need('operator');   // in an emergency anyone who can sign in may tick people off
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
       if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
@@ -318,7 +320,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
-          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : a === 'idcards' || (a === 'people' && c === 'card-photo') ? 'idcards' : undefined;
+          : a === 'apb' || (a === 'people' && c === 'apb' && m !== 'GET') ? 'apb' : a === 'rollcall' ? 'rollcall' : a === 'board' ? 'board' : a === 'webhooks' ? 'webhooks' : a === 'apikeys' ? 'api' : a === 'selfenrol' || (a === 'people' && c === 'enrol-code') ? 'selfenrol' : a === 'idcards' || (a === 'people' && c === 'card-photo') ? 'idcards' : undefined;
         if (feature) lic.require(tenant, feature);
         if (a === 'areas' && m !== 'GET') {                             // an area's two rules are two modules: each is needed only to switch its own rule on
           if (!lic.has(tenant, 'apb') && !lic.has(tenant, 'occupancy')) lic.require(tenant, 'apb');
@@ -821,6 +823,26 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
         if (m === 'POST') return send(201, opts.selfenrol.issue(tenant, b, actor));
         if (m === 'DELETE') { opts.selfenrol.withdraw(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'board' && opts.inout) {                                 // IN/OUT Board: each user's own views and alerts
+        if (me.supplier && m !== 'GET') throw new HttpError(403, 'not available while looking into a client account');
+        const io = opts.inout, mine = (id: string) => !scope || scope.hasPerson(id), q = (k: string) => url.searchParams.get(k) || undefined;
+        if (!b && m === 'GET') return send(200, { ...io.board(tenant, actor, { viewId: q('view'), search: q('q'), department: q('department'), status: q('status') }, mine), canSetUp: me.role === 'admin' && !me.access });
+        if (b === 'directory' && m === 'GET') return send(200, io.directory(tenant, q('q') ?? '', mine));
+        if (b === 'activity' && m === 'GET') return send(200, io.activity(tenant, actor, q('view'), mine));
+        if (b === 'options' && m === 'GET') return send(200, { departments: io.departments(tenant, mine), locations: io.locations(tenant), views: io.views(tenant, actor) });
+        if (b === 'preview' && m === 'POST') return send(200, io.members(tenant, body ?? {}, mine).map(x => ({ id: x.person.id, name: `${x.person.firstName} ${x.person.lastName}`.trim(), department: x.person.department || 'Other', why: x.why })));
+        if (b === 'views' && !c && m === 'POST') return send(200, io.saveView(tenant, actor, body));
+        if (b === 'views' && c === 'default' && m === 'POST') return send(200, io.setDefault(tenant, actor, body?.id ?? null));
+        if (b === 'views' && c === 'order' && m === 'POST') return send(200, io.orderViews(tenant, actor, body?.ids));
+        if (b === 'views' && c && m === 'DELETE') return send(200, io.removeView(tenant, actor, c));
+        if (b === 'person' && c && m === 'GET') return send(200, io.person(tenant, actor, me.role, c, mine));
+        if (b === 'alerts' && !c && m === 'GET') return send(200, io.myAlerts(tenant, actor, mine));
+        if (b === 'alerts' && !c && m === 'POST') return send(201, io.addAlert(tenant, actor, me.role, body, mine));
+        if (b === 'alerts' && c && m === 'POST') return send(200, io.changeAlert(tenant, actor, c, String(body?.action ?? '')));
+        if (b === 'inbox' && c && m === 'POST') return send(200, io.readNotice(tenant, actor, c));
+        if (b === 'settings' && m === 'GET') { need('admin'); return send(200, { settings: io.settings(tenant), devices: svc.store.listDevices(tenant).map(d => ({ id: d.id, name: d.name, direction: d.direction, areaId: d.areaId })) }); }
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, io.setSettings(tenant, body, actor)); }
       }
       if (a === 'rollcall' && opts.rollcall) {                           // emergency roll call, made for a phone
         const rc = opts.rollcall, mine = (id: string) => !scope || scope.hasPerson(id);

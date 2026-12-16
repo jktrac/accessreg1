@@ -69,6 +69,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'emaps': return { areas: ['emap'], need: 'v' };                         // looking at maps; drawing them is for admins, checked where it is done
     case 'alarms': return { areas: ['alarms'], need: get ? 'v' : 'e' };          // acknowledging and closing an alarm is the edit right
     case 'rollcall': return { areas: [], need: 'v', lookup: true };               // an emergency: anyone who can sign in sees the roll call and may tick people off
+    case 'board': return { areas: [], need: 'v', lookup: true };                  // the IN/OUT Board is each user's own: who they may see is narrowed where the rows are made
     case 'shiftreg': return { areas: ['tna'], need: 'v' };                       // seeing WFM lets you see the roster; drafting it needs an operator and publishing an administrator, checked where it is done
     case 'tna': return { areas: ['tna'], need, lookup: get && (b === 'shifts' || b === 'rules') && !c };
     default: return { areas: [], need };                                       // account, admin-only areas: the base role decides
