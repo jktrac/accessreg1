@@ -78,7 +78,7 @@ export class ReportService {
     return this.store.listPeople(tenant).filter(p => !keep || keep(p)).map(p => ({
       userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
       idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
-      phone: p.phone ?? '', email: p.email ?? '', messaging: messagingText(p.messaging), address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '',
+      phone: p.phone ?? '', email: p.email ?? '', messaging: messagingText(p.messaging), address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '', extension: p.extension ?? '',
       apbExempt: p.apbExempt ? 'yes' : '', canHost: p.canHost ? 'yes' : '', hostPin: p.canHost ? p.hostPin ?? '' : '', position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
       expiresAt: p.expiresAt ?? '', tna: p.tna ? 'yes' : '', credentials: [...new Set(this.store.credentialsOf(tenant, p.id).filter(c => !c.revokedAt).map(c => c.type))].join(', '),
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
@@ -145,7 +145,7 @@ export const COLUMNS = {
   inactivity: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['employeeNo', 'Employee no.']],
   masterfile: [['userNo', 'User no.'], ['employeeNo', 'Employee no.'], ['title', 'Title'], ['firstName', 'First name'], ['lastName', 'Last name'], ['knownAs', 'Known as'], ['kind', 'Type'], ['status', 'Status'],
     ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Mobile number'], ['email', 'Email'], ['messaging', 'Messaging and social media'], ['address', 'Address'],
-    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
+    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['extension', 'Extension'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
 } as const;

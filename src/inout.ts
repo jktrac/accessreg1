@@ -40,7 +40,7 @@ export interface AlertRule {
 }
 export interface Notice { id: string; key: string; ruleIds: string[]; personId: string; name: string; where: string[]; kind: 'entry' | 'granted'; at: string; createdAt: string; readAt?: string; email?: 'sent' | 'failed' | 'pending'; emailError?: string }
 
-const DAY = 86_400_000, COLUMNS = ['department', 'position', 'phone', 'branch', 'since'], MAX_VIEWS = 30, LOOKBACK = 30;
+const DAY = 86_400_000, COLUMNS = ['department', 'position', 'extension', 'phone', 'branch', 'since'], MAX_VIEWS = 30, LOOKBACK = 30;
 const tidy = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 /** Lower case, accents taken off: "Zoë" matches "zoe". */
 export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -181,12 +181,12 @@ export class InOutService {
 
   private matches(p: Person, q: string): boolean {
     const words = fold(q).split(/[\s,]+/).filter(Boolean); if (!words.length) return true;
-    const hay = [fold(p.firstName), fold(p.lastName), fold(p.knownAs ?? '')], digits = (p.phone ?? '').replace(/\D/g, '');
-    return words.every(w => hay.some(x => x.includes(w)) || (/^\d{2,}$/.test(w) && digits.includes(w)));
+    const hay = [fold(p.firstName), fold(p.lastName), fold(p.knownAs ?? '')], digits = (p.phone ?? '').replace(/\D/g, ''), ext = (p.extension ?? '').replace(/\D/g, '');
+    return words.every(w => hay.some(x => x.includes(w)) || (/^\d{2,}$/.test(w) && (digits.includes(w) || ext.includes(w))));
   }
   private row(tenant: string, p: Person, loc: string, all: Map<string, Presence>, extra: { why?: string[]; pinned?: boolean; bell?: boolean } = {}) {
     const m = this.markAt(all.get(p.id), loc);
-    return { id: p.id, first: p.firstName, last: p.lastName, department: p.department || 'Other', position: p.position ?? '', phone: p.phone ?? '', branch: p.branch ?? '',
+    return { id: p.id, first: p.firstName, last: p.lastName, department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', branch: p.branch ?? '',
       state: (m?.s ?? 'unknown') as State, since: m?.at, evidence: m?.ev, ...extra };
   }
   /** The board for one view (or, with no view, everyone this user may see). Search and the department filter are applied before counting; the status tab only narrows the rows. */
@@ -225,7 +225,7 @@ export class InOutService {
       const why = !allowed ? 'Your sign-in does not allow alerts for this location.' : !readers.length ? 'No terminal records entry here.' : !kinds.length ? 'The terminals here do not confirm that a person went through, so an entry alert cannot be offered.' : '';
       return { id: l.id, name: l.name, state: (m?.s ?? 'unknown') as State, since: m?.at, evidence: m?.ev, kinds, why };
     }).filter(l => l.id === 'site' || can(s.areaAlertRole) || l.state !== 'unknown');
-    return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), department: p.department || 'Other', position: p.position ?? '', phone: p.phone ?? '', branch: p.branch ?? '', places,
+    return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', branch: p.branch ?? '', places,
       alerts: this.rules(tenant).filter(r => r.owner === owner && r.personId === id && (r.state === 'active' || r.state === 'paused')), maxDays: s.maxDays, tz: s.tz, canEmail: !!this.mail && !!this.account?.(tenant, owner)?.email };
   }
   /** Recent arrivals and departures of the people in a view, newest first. A grant without confirmed passage is called that. */

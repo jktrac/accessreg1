@@ -59,7 +59,7 @@ test('personal views: who appears, why, and what a change does (V01, V02, V03, S
 });
 
 test('the board: presence per location, search, totals and pins (D01, D02, P01)', () => {
-  const { io, ryan, karen, jason, swipe, state, now } = setup();
+  const { svc, io, ryan, karen, jason, swipe, state, now } = setup();
   assert.equal(state('anna', karen)!.state, 'unknown', 'nothing recorded: unknown, not out');
   swipe('gate-in', ryan, '07:32'); swipe('gate-in', karen, '08:10'); swipe('gate-out', karen, '09:32'); swipe('gate-in', jason, '07:10'); swipe('ws-in', jason, '07:15');
   assert.deepEqual([state('anna', ryan)!.state, state('anna', ryan)!.since, state('anna', karen)!.state], ['in', new Date(at('07:32')).toISOString(), 'out']);
@@ -74,6 +74,7 @@ test('the board: presence per location, search, totals and pins (D01, D02, P01)'
   let b = io.board(T, 'anna', { viewId: 'directory', search: 'jacobs' }, all, now()); assert.deepEqual([b.counts, b.rows.map(r => r.first)], [{ all: 2, in: 1, out: 1, unknown: 0 }, ['Karen', 'Ryan']]);
   b = io.board(T, 'anna', { viewId: 'directory', search: 'Jacóbs, kar', status: 'out' }, all, now()); assert.deepEqual([b.counts.all, b.rows.map(r => `${r.first} ${r.department}`)], [1, ['Karen Accounts']]);
   assert.equal(io.board(T, 'anna', { viewId: 'directory', search: '5550142' }, all, now()).rows[0].first, 'Karen', 'by phone number');
+  svc.savePerson(T, { ...ryan, extension: '2417' }); assert.deepEqual(io.board(T, 'anna', { viewId: 'directory', search: '241' }, all, now()).rows.map(r => [r.first, r.extension]), [['Ryan', '2417']], 'by extension');
   assert.equal(io.board(T, 'anna', { viewId: 'directory', department: 'Sales' }, all, now()).counts.all, 8);
   // D01: a pinned person is first, and counted once
   const main = io.saveView(T, 'anna', { name: 'Main reception', all: true, pins: [karen.id], nameFmt: 'last', layout: 'table' });

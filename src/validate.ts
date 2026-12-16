@@ -16,7 +16,7 @@ export function personFields(body: any): Record<string, unknown> {
   };
   text('firstName', 80, true); text('employeeNo', 40); text('email', 120); text('phone', 40); text('company', 120); text('shiftId', 64);
   text('title', 20); text('knownAs', 80); text('idNumber', 40); text('passportNumber', 40); text('nationality', 60); text('address', 300); text('notes', 1000);
-  text('branch', 80); text('department', 80); text('costCentre', 40); text('position', 80); text('occupation', 80); text('mealCode', 20);
+  text('branch', 80); text('department', 80); text('costCentre', 40); text('extension', 20); text('position', 80); text('occupation', 80); text('mealCode', 20);
   if (body.empCategory !== undefined) { if (body.empCategory === null || body.empCategory === '') out.empCategory = undefined; else if (!['permanent', 'permanent_pt', 'part_time', 'casual', 'seasonal'].includes(body.empCategory)) throw new HttpError(400, 'empCategory must be permanent, permanent_pt, part_time, casual or seasonal'); else out.empCategory = body.empCategory; }
   if (body.userNo !== undefined) { if (body.userNo === null || body.userNo === '') out.userNo = undefined; else if (!/^\d{1,10}$/.test(String(body.userNo))) throw new HttpError(400, 'userNo must be up to 10 digits'); else out.userNo = String(body.userNo); }
   if (body.gender !== undefined) { if (body.gender === null || body.gender === '') out.gender = undefined; else if (!['M', 'F', 'Other'].includes(body.gender)) throw new HttpError(400, 'gender must be M, F or Other'); else out.gender = body.gender; }

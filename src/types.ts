@@ -56,6 +56,7 @@ export interface Person {
   branch?: string;
   department?: string;
   costCentre?: string;
+  /** Telephone extension at work, shown on the IN/OUT Board. */ extension?: string;
   position?: string;
   occupation?: string;
   /** Employment category for rostering: permanent, permanent_pt, part_time, casual or seasonal. */ empCategory?: string;
