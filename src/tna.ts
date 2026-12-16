@@ -29,6 +29,8 @@ export interface TnaRules {
   nightFrom?: string; nightTo?: string;
   /** When on, the payroll export refuses while any day in the period that has passed is not approved. */
   payrollNeedsApproval?: boolean;
+  /** How lengths of time are shown on timesheets and reports. Absent: as before the choice existed (hours as decimals on reports, late and early and the timesheet in minutes). The payroll export is always in hours and decimals. */
+  timeFormat?: TimeFormat;
   /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
   nightRate?: number;
 }
@@ -63,6 +65,18 @@ export function joined(parts: Shift[]): Shift {
   return { ...seg[0].s, name: seg.map(x => x.s.name).join(' + '), start: hhmm(first), end: hhmm(last), breakMinutes: Math.max(0, gaps) + seg.reduce((t, x) => t + x.s.breakMinutes, 0), breaks: seg.flatMap(x => x.s.breaks ?? []), graceEarlyMinutes: seg[seg.length - 1].s.graceEarlyMinutes };
 }
 export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
+/** How a length of time is shown: whole minutes (510), hours and minutes (8:30), or hours with decimals (8.5). */
+export type TimeFormat = 'minutes' | 'hm' | 'decimal';
+export const TIME_FORMATS: Record<TimeFormat, string> = { minutes: 'Minutes (510)', hm: 'Hours and minutes (8:30)', decimal: 'Hours and decimals (8.50)' };
+export const TIME_UNIT: Record<TimeFormat, string> = { minutes: 'min', hm: 'h:mm', decimal: 'h' };
+export function showTime(min: number, f: TimeFormat = 'decimal'): number | string {
+  const m = Math.round(Number(min) || 0);
+  return f === 'minutes' ? m : f === 'hm' ? `${m < 0 ? '-' : ''}${Math.floor(Math.abs(m) / 60)}:${String(Math.abs(m) % 60).padStart(2, '0')}` : hours(m);
+}
+/** A copy of the rows with every length of time (a field named ...Min) shown the chosen way. The names of the fields stay. */
+export function showTimes<T extends Record<string, any>>(rows: T[], f: TimeFormat = 'decimal'): T[] {
+  return rows.map(r => { const o: any = { ...r }; for (const k of Object.keys(o)) if (/Min$/.test(k) && typeof o[k] === 'number') o[k] = showTime(o[k], f); return o; });
+}
 
 export class TnaService {
   private svc: AccessService;
@@ -78,6 +92,8 @@ export class TnaService {
   }
   setRules(tenant: string, input: Partial<TnaRules>, actor = 'system'): TnaRules {
     const r = { ...this.rules(tenant), ...input };
+    if ((r.timeFormat as any) === '' || r.timeFormat === null) delete r.timeFormat;
+    if (r.timeFormat !== undefined && !(r.timeFormat in TIME_FORMATS)) throw new HttpError(400, 'show time as minutes, hours and minutes, or hours and decimals');
     r.nightFrom = r.nightFrom || ''; r.nightTo = r.nightTo || ''; if (!!r.nightFrom !== !!r.nightTo) throw new HttpError(400, 'the night allowance needs both a start and an end time, or neither');
     if (r.nightFrom && (!HHMM.test(r.nightFrom) || !HHMM.test(r.nightTo) || r.nightFrom === r.nightTo)) throw new HttpError(400, 'the night allowance times must be HH:MM, and different');
     r.nightRate = r.nightRate === undefined || (r.nightRate as any) === '' ? 0 : Number(r.nightRate); if (!Number.isFinite(r.nightRate) || r.nightRate < 0 || r.nightRate > 5) throw new HttpError(400, 'the night allowance rate must be 0 to 5 (0.1 is 10% more)');
@@ -305,10 +321,10 @@ export class TnaService {
 
   report(tenant: string, kind: string, from: string, to: string, now = Date.now(), f: { personId?: string; only?: Set<string> } = {}) {
     const ts = this.timesheet(tenant, from, to, f.personId, now).filter(r => !f.only || f.only.has(r.personId));
-    const pick = (f: (r: DayRow) => boolean) => ts.filter(f);
+    const pick = (f: (r: DayRow) => boolean) => ts.filter(f), set = this.rules(tenant).timeFormat, hours = (min: number) => showTime(min, set ?? 'decimal'), short = (min: number) => showTime(min, set ?? 'minutes');   // shown the way the client chose; with nothing chosen, hours as decimals and late and early in minutes, as before
     switch (kind) {
-      case 'late': return pick(r => r.lateMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, firstIn: r.firstIn, lateMin: r.lateMin }));
-      case 'early': return pick(r => r.earlyMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, lastOut: r.lastOut, earlyMin: r.earlyMin }));
+      case 'late': return pick(r => r.lateMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, firstIn: r.firstIn, lateMin: short(r.lateMin) }));
+      case 'early': return pick(r => r.earlyMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, lastOut: r.lastOut, earlyMin: short(r.earlyMin) }));
       case 'absent': return pick(r => r.status === 'absent').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift }));
       case 'present': return pick(r => r.status === 'present' || r.status === 'worked_rest').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut, workedHours: hours(r.workedMin) }));
       case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));

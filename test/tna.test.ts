@@ -292,3 +292,13 @@ test('approval: an approved day is kept as it was, cannot be corrected, and payr
   const fresh = day(sheet(), a.id, '2026-11-02'); assert.deepEqual([fresh.approvedBy, fresh.shift, fresh.normalMin > 0, fresh.overtimeMin > 0], [undefined, 'Short', true, true]); assert.equal(day(sheet(), a.id, '2026-11-03').approvedBy, 'boss', 'Tuesday is still approved');
   tna.adjust(T, { personId: a.id, date: '2026-11-02', lastOut: '2026-11-02T10:00:00.000Z', note: 'left at noon' }, 'boss');
 });
+
+test('time can be shown as minutes, hours and minutes, or hours and decimals', async () => {
+  const { showTime, showTimes, TnaService } = await import('../src/tna.ts');
+  assert.deepEqual([showTime(510, 'minutes'), showTime(510, 'hm'), showTime(510, 'decimal'), showTime(510), showTime(5, 'hm'), showTime(0, 'hm'), showTime(-75, 'hm'), showTime(125, 'decimal')], [510, '8:30', 8.5, 8.5, '0:05', '0:00', '-1:15', 2.08]);
+  assert.deepEqual(showTimes([{ name: 'A', workedMin: 510, lateMin: 7, note: 'x', daysWorked: 3 }], 'hm'), [{ name: 'A', workedMin: '8:30', lateMin: '0:07', note: 'x', daysWorked: 3 }], 'only lengths of time change');
+  const { Store } = await import('../src/store.ts'), { AccessService, HttpError } = await import('../src/service.ts');
+  const svc = new AccessService(new Store(), { async driverFor() { throw new Error('none'); } } as any, [1]), tna = new TnaService(svc);
+  assert.equal(tna.rules('t').timeFormat, undefined); assert.equal(tna.setRules('t', { timeFormat: 'hm' }).timeFormat, 'hm');
+  assert.throws(() => tna.setRules('t', { timeFormat: 'seconds' as any }), (e: any) => e instanceof HttpError && /minutes, hours and minutes, or hours and decimals/.test(e.message));
+});

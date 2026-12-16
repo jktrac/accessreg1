@@ -35,6 +35,7 @@ import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
+import { showTimes, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
 import type { WebhookService } from '../webhooks.ts';
@@ -621,7 +622,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
           res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b}`, REPORT_DEFS['tna.' + b]?.label ?? `Time and attendance ${b}`) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
-          return res.end(toCsv(rows, Object.keys(rows[0] ?? { info: '' }).map(k => ({ key: k, label: k })) as any));
+          const shown = b === 'payroll' ? rows : showTimes(rows, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; payroll stays in hours and decimals
+          const chosen = b === 'payroll' ? undefined : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
+          return res.end(toCsv(shown, Object.keys(shown[0] ?? { info: '' }).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : k })) as any));
         };
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
         if (b === 'shifts' && !c && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, wrap(() => tna.saveShift(tenant, safe, actor))); }

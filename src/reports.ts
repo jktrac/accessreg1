@@ -1,7 +1,7 @@
 import type { AccessEvent, Person } from './types.ts';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
-import { hours, type TnaService } from './tna.ts';
+import { showTime, TIME_UNIT, type TnaService } from './tna.ts';
 import { tablePdf } from './pdf.ts';
 import { messagingText } from './messaging.ts';
 import { tableXlsx } from './xlsx.ts';
@@ -242,11 +242,11 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   }
   let rows: any[], columns: (readonly [string, string])[], truncated = false;
   if (key.startsWith('tna.')) {
-    const kind = key.slice(4), d1 = local(from!, off, 10), d2 = local(to!, off, 10), ids = only(), tna = ctx.tna!;
+    const kind = key.slice(4), d1 = local(from!, off, 10), d2 = local(to!, off, 10), ids = only(), tna = ctx.tna!, set = tna.rules(tenant).timeFormat, tf = set ?? 'decimal', short = set ?? 'minutes';
     if (kind === 'timesheet') rows = tna.timesheet(tenant, d1, d2, has('userId') ? p.userId : undefined, now).filter(r => !ids || ids.has(r.personId))
-      .map(r => ({ ...r, workedHours: hours(r.workedMin), normalHours: hours(r.normalMin), overtimeHours: hours(r.overtimeMin + r.sundayMin + r.holidayMin), status: r.status.replace(/_/g, ' '), note: r.note ?? '' }));
+      .map(r => ({ ...r, workedHours: showTime(r.workedMin, tf), normalHours: showTime(r.normalMin, tf), overtimeHours: showTime(r.overtimeMin + r.sundayMin + r.holidayMin, tf), lateMin: showTime(r.lateMin, short), earlyMin: showTime(r.earlyMin, short), status: r.status.replace(/_/g, ' '), note: r.note ?? '' }));
     else rows = tna.report(tenant, kind, d1, d2, now, { personId: has('userId') ? p.userId : undefined, only: ids });
-    columns = TNA_COLS[kind].map(k => [k, LABELS[k] ?? k] as const);
+    columns = TNA_COLS[kind].map(k => [k, (LABELS[k] ?? k).replace(/ \((h|min)\)$/, (_m, u) => ` (${TIME_UNIT[u === 'h' ? tf : short]})`)] as const);   // the heading says which way the time is shown
   } else if (key === 'transactions') {
     const r = rp.transactions(tenant, { from, to, userId: has('userId') ? p.userId : undefined, deviceId: has('deviceId') ? p.deviceId : undefined, areaId: has('areaId') ? p.areaId : undefined, groupId: p.groupId, type: has('type') ? p.type : undefined, only: idsOf(picked), devices: devs }, now);
     rows = r.rows; truncated = r.truncated; columns = [...COLUMNS.transactions];

@@ -2062,7 +2062,10 @@ const views = {
       const rows = r.rows ?? r; note.textContent = rows.length + ' row(s)';
       const heads = rows.length ? Object.keys(rows[0]).filter(k => !['personId', 'edited'].includes(k)) : [];
       if (rows.some(x => x.approvedAt) && !heads.includes('approvedBy')) heads.push('approvedBy', 'approvedAt');
-      out.replaceChildren(rows.length ? table(heads, rows.map(x => heads.map(k => /^(firstIn|lastOut|approvedAt)$/.test(k) && x[k] ? fmt(x[k]) : String(x[k] ?? '')))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+      const tf = rules.timeFormat || '', unit = { minutes: 'min', hm: 'h:mm', decimal: 'h' }[tf], span = m => tf === 'hm' ? `${m < 0 ? '-' : ''}${Math.floor(Math.abs(m) / 60)}:${String(Math.abs(m) % 60).padStart(2, '0')}` : tf === 'decimal' ? String(Math.round(m / 60 * 100) / 100) : String(m);
+      /* a length of time (a field named ...Min) is shown the way chosen under Settings, Time Register; with nothing chosen it stays in minutes, as before */
+      const head = k => unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : unit && /Hours$/.test(k) ? `${k.slice(0, -5)} (${unit})` : k;
+      out.replaceChildren(rows.length ? table(heads.map(head), rows.map(x => heads.map(k => /^(firstIn|lastOut|approvedAt)$/.test(k) && x[k] ? fmt(x[k]) : /Min$/.test(k) && typeof x[k] === 'number' ? span(x[k]) : String(x[k] ?? '')))) : h('p', { class: 'mute' }, 'Nothing to show.'));
     } catch (e) { warn(e); } };
     const dl = k0 => async () => { try {
       const k = k0 || kind.value;
@@ -2101,17 +2104,19 @@ const views = {
     const away = h('input', { type: 'checkbox', id: 'tna-away' }); away.checked = !!rules.deductTimeOffSite;
     const paidHol = h('input', { type: 'checkbox', id: 'tna-paidhol' }); paidHol.checked = !!rules.payHolidayNotWorked;
     const needAppr = h('input', { type: 'checkbox', id: 'tna-needappr' }); needAppr.checked = !!rules.payrollNeedsApproval;
+    const tfSel = h('select', { id: 'tna-timefmt' }, h('option', { value: '' }, 'Standard: hours as decimals on reports, minutes elsewhere'), h('option', { value: 'minutes' }, 'Minutes (510)'), h('option', { value: 'hm' }, 'Hours and minutes (8:30)'), h('option', { value: 'decimal' }, 'Hours and decimals (8.50)')); tfSel.value = rules.timeFormat || '';
     const nFrom = h('input', { type: 'time', id: 'tna-nightfrom', value: rules.nightFrom || '' }), nTo = h('input', { type: 'time', id: 'tna-nightto', value: rules.nightTo || '' }), nRate = h('input', { type: 'number', id: 'tna-nightrate', min: '0', max: '5', step: '0.01', value: String(rules.nightRate || 0), style: 'width:80px', title: '0.1 means 10% more for each of those hours' });
     cards.push(h('div', { class: 'card', id: 'pr-card', 'data-cfg': '1' }, h('h3', {}, 'Pay rules'), h('p', { class: 'mute' }, 'These start as typical South African defaults. Check them against your policy and the BCEA before using payroll output.'),
       h('div', { class: 'row' }, h('label', {}, 'UTC offset (min) ', tz), h('label', {}, 'Min overtime (min) ', minOt), h('label', {}, 'Round overtime (min) ', rnd)),
       h('div', { class: 'row' }, h('label', {}, 'Overtime × ', r1), h('label', {}, 'Sunday × ', r2), h('label', {}, 'Holiday × ', r3)),
       h('div', { class: 'row' }, h('label', {}, 'Ignore a repeat tap within (seconds) ', dup)),
+      h('div', { class: 'row', id: 'tna-timefmt-row' }, h('label', {}, 'Show time worked, overtime, late and early as ', tfSel), h('span', { class: 'mute', style: 'font-size:13px' }, 'On timesheets, reports and their files. The payroll export is always in hours and decimals.')),
       h('div', {}, h('label', { style: 'display:block;margin:6px 0' }, away, ' Do not pay time between clocking out and back in during the day (the larger of that time and the break is deducted)'),
         h('label', { style: 'display:block;margin:6px 0' }, paidHol, ' Credit normal shift hours for a rostered public holiday that is not worked'),
         h('label', { style: 'display:block;margin:6px 0 10px' }, needAppr, ' The payroll export needs every day in the period to be approved first')),
       h('div', { class: 'row', id: 'tna-night', style: 'align-items:center;margin-bottom:10px' }, h('b', { style: 'font-size:13.5px' }, 'Night shift allowance'), h('label', { style: 'display:flex;gap:6px;align-items:center' }, 'for time worked from', nFrom), h('label', { style: 'display:flex;gap:6px;align-items:center' }, 'to', nTo), h('label', { style: 'display:flex;gap:6px;align-items:center' }, 'adds ×', nRate), h('span', { class: 'mute', style: 'font-size:12.5px' }, 'Leave both times empty for no allowance. A shift that starts before the allowance earns it only from the allowance\u2019s start: 18:00 to 06:00 with an allowance from 22:00 gives 8 hours of it.')),
       h('div', { class: 'row' }, hol, h('button', { class: 'primary', onclick: async () => { try {
-        await api('POST', 'tna/rules', { tzOffsetMinutes: Number(tz.value), minOvertimeMinutes: Number(minOt.value), overtimeRoundMinutes: Number(rnd.value), overtimeRate: Number(r1.value), sundayRate: Number(r2.value), holidayRate: Number(r3.value), duplicatePunchSeconds: Number(dup.value), deductTimeOffSite: away.checked, payHolidayNotWorked: paidHol.checked, nightFrom: nFrom.value, nightTo: nTo.value, nightRate: Number(nRate.value) || 0, payrollNeedsApproval: needAppr.checked, holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
+        await api('POST', 'tna/rules', { tzOffsetMinutes: Number(tz.value), minOvertimeMinutes: Number(minOt.value), overtimeRoundMinutes: Number(rnd.value), overtimeRate: Number(r1.value), sundayRate: Number(r2.value), holidayRate: Number(r3.value), duplicatePunchSeconds: Number(dup.value), deductTimeOffSite: away.checked, payHolidayNotWorked: paidHol.checked, nightFrom: nFrom.value, nightTo: nTo.value, nightRate: Number(nRate.value) || 0, payrollNeedsApproval: needAppr.checked, timeFormat: tfSel.value, holidays: hol.value.split(',').map(x => x.trim()).filter(Boolean) });
         render(); } catch (e) { warn(e); } } }, 'Save rules'))));
     cards.push(h('div', { class: 'card' }, h('h3', {}, 'Who is on time & attendance'), table(['Person', 'Time Register', 'Shift'], people.filter(p => p.kind === 'employee').map(p => {
       const cb = h('input', { type: 'checkbox' }); cb.checked = !!p.tna;
