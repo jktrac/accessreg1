@@ -28,6 +28,8 @@ import { ShiftRegisterService } from '../src/shiftreg.ts';
 import { SelfService } from '../src/me.ts';
 import { InOutService } from '../src/inout.ts';
 import { IdCardService } from '../src/idcards.ts';
+import { StaffInviteService } from '../src/invites.ts';
+import { PreRegService } from '../src/prereg.ts';
 
 const FILE = process.argv[2] ?? 'demo-data.db', KEY = process.env.ACCESSCTL_SECRET_KEY || 'demo-data-key-not-a-secret', PW = process.env.DEMO_PASSWORD || 'Demo-Access-2026!';
 const T = 'demo', SUP = 'supplier', DAYS = 90, OFF = 120, MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
@@ -496,7 +498,7 @@ step(`${users.length} user accounts`);
   quietly('the board settings', () => io.setSettings(T, { siteName: 'Demo Logistics', tz: 'Africa/Johannesburg', perimeter: edge, passage: turn, grantAlerts: true, alertRole: 'all', areaAlertRole: 'operator' }, 'demo-data'));
   const depts = [...new Set(staff.map(e => e.dept))].sort(), managers = hosts.slice(0, 8).map(h => h.id);
   for (const user of ['admin', 'reception.naledi', 'reception.megan', 'oper.lindiwe']) quietly('the board views', () => {
-    io.saveView(T, user, { name: 'Main reception', all: true, layout: 'table', phoneLayout: 'list', nameFmt: 'last', columns: ['extension', 'department', 'since'], pins: managers.slice(0, 2), makeDefault: user.startsWith('reception') });
+    io.saveView(T, user, { name: 'Main reception', all: true, layout: 'table', phoneLayout: 'list', nameFmt: 'last', photos: true, emails: true, columns: ['extension', 'email', 'department', 'since'], pins: managers.slice(0, 2), makeDefault: user.startsWith('reception') });
     io.saveView(T, user, { name: 'Managers on site', people: managers, status: 'in', layout: 'list', group: false });
     io.saveView(T, user, { name: `${depts[0]} and ${depts[1]}`, departments: depts.slice(0, 2), people: [crew[0].id, late[0]?.id].filter(Boolean), layout: 'columns', makeDefault: user === 'admin' }); });
   // one alert still running, and one that was raised this morning, so My alerts and the bell have something to show
@@ -506,6 +508,37 @@ step(`${users.length} user accounts`);
       store.setSetting(T, 'inout.alerts', JSON.stringify([...rules, done]));
       store.setSetting(T, 'inout.inbox.' + user, JSON.stringify([{ id: `demo-${user}-n1`, key: 'demo|n1', ruleIds: [done.id], personId: came.id, name: `${came.firstName} ${came.lastName}`, where: ['Demo Logistics'], kind: 'granted', at, createdAt: at }]));
       io.addAlert(T, user, 'admin', { personId: waitFor.id, kind: 'granted' }, () => true, NOW); } });
+  // ---- how time is shown on timesheets and reports: hours and minutes
+  quietly('the time format', () => tna.setRules(T, { ...tna.rules(T), timeFormat: 'hm' }, 'demo-data'));
+  // ---- staff invitations: hosts invite colleagues into their own visitor areas (one in force, one planned, one used up, one cancelled)
+  const inv = new StaffInviteService(svc); inv.standardGroup = t => visits.getVisitorGroup(t); let nInv = 0;
+  const pairs: [number, number, number, number, number | undefined, string][] = [[0, 0, -1, 3, undefined, 'Budget planning meeting'], [1, 1, 20, 22, 2, 'Supplier review'], [2, 2, -2, 2, 1, 'Sign-off of the new racking'], [3, 3, 26, 28, undefined, 'Training on the new scanners']];
+  pairs.forEach(([h, g, from, to, uses, purpose], i) => quietly('a staff invitation', () => { const guest = crew[10 + g] ?? crew[g]; const made = inv.invite(T, { hostPersonId: hosts[h].id, guestPersonId: guest.id, from: new Date(NOW + from * HOUR).toISOString(), to: new Date(NOW + to * HOUR).toISOString(), maxUses: uses, purpose }, 'host.' + hosts[h].no.toLowerCase(), NOW); nInv++;
+    if (i === 3) inv.cancel(T, made.id, 'thandi.admin', undefined, NOW); }));
+  // ---- visitor pre-registration: asked for, with terms, an induction with questions, the address and parking, and a QR code for the entrance
+  const pr = new PreRegService(svc, KEY); let nPre = 0;
+  quietly('the pre-registration settings', () => pr.setSettings(T, { enabled: true, emailLink: true, required: false, phone: 'required', company: 'optional', vehicle: 'required', qr: 'reception',
+    arrival: { address: 'Demo Logistics, 12 Dock Road, Paarden Eiland, Cape Town. Use the north gate.', parking: 'Visitor bays 1 to 6 are on the left inside the gate. Give your vehicle registration to the guard.', mapUrl: 'https://www.openstreetmap.org/#map=16/-33.9100/18.4700' },
+    terms: { enabled: true, title: 'Conditions of entry', text: 'You enter these premises at your own risk.\nWear your visitor badge where it can be seen and stay with your host.\nNo photographs may be taken without permission.\nVehicles and bags may be searched on leaving.\nCameras record on this site.' },
+    induction: { enabled: true, title: 'Visitor induction: warehouse and yard', text: 'Please read this before you arrive. It takes about three minutes.', validDays: 180, passMark: 2,
+      sections: [{ heading: 'Before you go in', text: 'Wear closed shoes and a high-visibility vest at all times. Stay with your host.' }, { heading: 'Forklifts and vehicles', text: 'Forklifts and trucks have right of way. Keep to the marked walkways and never walk behind a reversing vehicle.' }, { heading: 'In an emergency', text: 'If the alarm sounds, leave by the nearest exit and go to the assembly point at the main gate. Report every injury to your host.' }],
+      questions: [{ q: 'Who has right of way in the warehouse?', options: ['People on foot', 'Forklifts and trucks'], correct: 1 }, { q: 'Where is the assembly point?', options: ['The canteen', 'The main gate', 'The car park'], correct: 1 }, { q: 'You get a small cut. What do you do?', options: ['Nothing, it is small', 'Report it to my host'], correct: 1 }] } }, 'demo-data'));
+  const expected = (visits.list(T, 'invited') as any[]).filter(v => Date.parse(v.expectedTo) > NOW);
+  expected.slice(0, Math.ceil(expected.length / 2)).forEach((v, i) => quietly('a pre-registration', () => { pr.submit(pr.token(T, v.id), { phone: `+27 8${int(2, 4)} 555 ${int(1000, 9999)}`, company: v.company, vehicle: `C${pick(['A', 'Y', 'F', 'J'])} ${int(100, 999)}-${int(100, 999)}`, acceptTerms: true, acceptInduction: true, answers: [1, 1, i % 3 === 0 ? 0 : 1] }, NOW - int(1, 40) * HOUR); nPre++; }));
+  // ---- Meeting Register: three rooms matched to terminals, with sample bookings. Microsoft 365 is not connected in the demonstration, so it is switched off and the bookings do not change
+  quietly('the meeting rooms', () => { const door = (k: string, dir: 'in' | 'out') => devs.filter(d => d.area.startsWith(CAMPUSES[0].key + ' ') && d.dir === dir && /board|meeting|office|admin|reception/i.test(d.area + d.id)).map(d => d.id), ins = door('', 'in'), outs = door('', 'out');
+    const anyIn = devs.filter(d => d.dir === 'in').map(d => d.id), anyOut = devs.filter(d => d.dir === 'out').map(d => d.id), pickIn = (i: number) => [(ins.length ? ins : anyIn)[i % (ins.length || anyIn.length)]], pickOut = (i: number) => [(outs.length ? outs : anyOut)[i % (outs.length || anyOut.length)]];
+    const rooms = [{ id: 'room-board', name: 'Cape Town Boardroom', email: 'boardroom@demo-logistics.example', entryDeviceIds: pickIn(0), exitDeviceIds: pickOut(0), building: 'Head Office', floor: '1', capacity: 12 }, { id: 'room-train', name: 'Training Room', email: 'training@demo-logistics.example', entryDeviceIds: pickIn(1), exitDeviceIds: pickOut(1).filter(x => !pickIn(1).includes(x)), building: 'Head Office', floor: '2', capacity: 20 }, { id: 'room-huddle', name: 'Huddle Room', email: 'huddle@demo-logistics.example', entryDeviceIds: pickIn(2), exitDeviceIds: [], building: 'Head Office', floor: '1', capacity: 4 }];
+    const mail = (e: Emp) => store.getPerson(T, e.id)?.email?.toLowerCase() ?? '', who = hosts.map(mail).filter(Boolean), iso = (h: number) => new Date(NOW + h * HOUR).toISOString(), names = Object.fromEntries(hosts.map(e => [mail(e), e.name]));
+    store.setSetting(T, 'meetings.settings', JSON.stringify({ enabled: false, directoryId: '', clientId: '', leadMinutes: 15, exitHours: 4, showSubjects: true, inviteGuests: true, guestMode: 'confirm', autoHost: false, ownDomains: ['demo-logistics.example'], rooms }));
+    store.setSetting(T, 'meetings.list', JSON.stringify([
+      { key: 'room-board|demo1', roomId: 'room-board', subject: 'Project implementation meeting', organizer: who[0], start: iso(-0.5), end: iso(1), attendees: [...who.slice(0, 4), 'peter.jones@client.example', 'mary.williams@client.example'], names: { ...names, 'peter.jones@client.example': 'Peter Jones', 'mary.williams@client.example': 'Mary Williams' } },
+      { key: 'room-board|demo2', roomId: 'room-board', subject: 'Budget review', organizer: who[1], start: iso(2), end: iso(3), attendees: who.slice(1, 4), names },
+      { key: 'room-train|demo3', roomId: 'room-train', subject: 'Scanner training', organizer: who[2], start: iso(3), end: iso(5), attendees: who.slice(2, 8), names, pending: true },
+      { key: 'room-train|demo4', roomId: 'room-train', subject: 'Safety refresher', organizer: who[3], start: iso(20), end: iso(22), attendees: who.slice(0, 6), names },
+      { key: 'room-huddle|demo5', roomId: 'room-huddle', subject: 'Private meeting', organizer: who[4], start: iso(22), end: iso(23), attendees: who.slice(4, 6), names }]));
+    store.setSetting(T, 'meetings.status', JSON.stringify({ at: new Date(NOW).toISOString(), ok: true, meetings: 5 })); });
+  step(`${nInv} staff invitations; ${nPre} of ${expected.length} expected visitors pre-registered; 3 meeting rooms with 5 sample bookings`);
   step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week in draft; ${asks} self-service requests; IN/OUT Board views and alerts`);
 }
 

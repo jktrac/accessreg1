@@ -607,6 +607,9 @@ What is in it, so that nothing is empty:
 - **Shift Register**: pay rates per category and a weekly budget, demand per shift, two rotating patterns, availability and leave, this week's roster published (with a change after publishing, open shifts and acknowledgements), next week in draft, and employee self-service switched on with requests waiting.
 - **People**: an extension number and an employment category for every employee and contractor.
 - **ID cards**: a format of its own for employees, contractors and visitors.
+- **Visitors, newer parts**: four staff invitations (in force, planned, with a transaction limit, cancelled); pre-registration switched on with conditions of entry, a warehouse induction with three questions, the address and parking, and a QR code, with half of the expected visitors already registered.
+- **Meeting Register**: three rooms matched to terminals with five sample bookings (one in progress, one awaiting the room, one private). Microsoft 365 is not connected in the demonstration, so it is switched off and the bookings open no doors.
+- **Time shown as hours and minutes** on timesheets and reports.
 - **IN/OUT Board**: the site gates as the edge of the site, turnstiles and gates confirming passage, three saved views each for `admin`, `reception.naledi`, `reception.megan` and `oper.lindiwe`, one alert running and one notification raised today.
 - **User accounts**: two of every user type (system admin, system operator, receptionist, system user, system support, security guard, host), two each of three custom user types (one limited to the Durban areas), and on the supplier's account two each of platform owner, platform administrator and platform technician. There is one account owner, because an account can have only one.
 
