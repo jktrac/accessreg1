@@ -906,6 +906,7 @@ A meeting room in Microsoft 365 is matched to the terminals at its door. When so
 - **The way out** stays open after the end, so nobody is locked in when a meeting runs over. Once a person has swiped out after the end they are taken off the exit too, and they cannot come back in. For someone who never swipes out, the way out closes after a set number of hours (4 unless changed).
 - **Who:** the organiser and everyone invited, matched to people on file by email address. Anyone who declined is left out. Outside guests are booked as visitors (below).
 - **Outside guests become visitors.** Each invitee from another organisation is booked as a visitor with the organiser as host, for the meeting's time, exactly as if the host had booked them on the Visitors screen: they appear on reception's expected list and the host is told when they check in. The organiser must be a host ("May host visitors" on their record); if not, the meeting list says so and nobody is booked. A guest who has checked in at reception is let in at the room's door like the other delegates. If the meeting moves, the visit moves; if it is cancelled or the guest is taken off, the visit is cancelled, unless the guest has already checked in. An invitee with the organiser's own email domain who is simply not on file is not treated as a visitor. This can be switched off under Settings.
+- **Guest settings are the client's own** (Settings, Integration): book every outside guest, or only those the host or reception confirms are coming in person (someone joining online needs no visit); make a meeting's organiser a host automatically, or leave that to an administrator; and a list of the client's other email domains (a sister company, say) whose people are never visitors. With "confirmed only", the guests waiting for an answer are listed on the Visitors screen, and on a host's own screen for the meetings they organised.
 - **Changes:** a moved meeting moves its access; a cancelled one loses it at the next read. The calendars are read every minute.
 - **Rooms:** under Settings, Integration, each room is entered with its name, its email address in Microsoft 365, its entry terminals and its exit terminals. A room with no exit terminal is taken to have free exit. "Find rooms in Microsoft 365" lists the organisation's rooms to pick from, with building, floor and seats where the administrator has filled them in; it needs the extra permission `Place.Read.All`.
 - **The room must accept.** A booking counts only once the room has accepted it. A request the room has not answered yet (a room that needs approval) is shown as awaiting the room's answer and opens no door; one the room declined is not a booking.
@@ -918,7 +919,25 @@ What the client's Microsoft 365 administrator sets up: an app registration with 
 
 It is in the Enterprise level and needs access control. It has been tested against a stand-in for Microsoft Graph only, not yet against a real Microsoft 365 account or a real terminal.
 
-Not built yet from the Meeting Register proposal: asking the host which guests will attend in person, and a pre-registration link for the guest; change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
+Not built yet from the Meeting Register proposal: change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
+
+## Visitor pre-registration
+
+A visitor who has been booked gets a link. Before they arrive, on their own phone or computer and without signing in, they fill in what the site still needs, read and accept the terms and conditions, and read and confirm the induction. It works for every visit, whether booked at reception, by a host, or from a Teams or Outlook meeting.
+
+Everything is the client's choice, under **Visitor pre-registration** on the Visitors screen (administrators):
+
+- **Use pre-registration** at all, and whether the link is **emailed** to the visitor when the visit is booked.
+- **Required or not:** when required, reception cannot check a visitor in until it is done; the visit stays open and the screen says why.
+- **What is asked:** mobile number, company and vehicle registration, each not asked, optional or required.
+- **Terms and conditions:** on or off, with the client's own heading and text. The visitor must tick that they accept.
+- **Induction:** on or off, with the client's own heading and text, and optionally a link to a video or document. The visitor must tick that they have read and understood it.
+
+Reception sees "Done" (with the vehicle registration, if given) or "Not yet" against each visit, with a **Copy link** button to send the link by WhatsApp or any other way. When and what the visitor accepted is kept on the visit and in the audit trail.
+
+The link is the only key. It is signed, names one visit, shows the visitor only their own first name, the host, the time and the site's texts, and stops working when the visit is over or cancelled. Emailing the link needs a mail server and the system's public address (`ACCESSCTL_PUBLIC_URL`); without them, reception copies the link.
+
+Not asked for in pre-registration: an ID number (that is still taken at booking, where the blacklist is checked) and a photo (that is self-enrolment at reception).
 
 ## Inviting a colleague (staff invitations)
 

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Register for your visit</title>
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#132033; --mute:#5a6a82; --line:#d5dde9; --accent:#1c63d5; --ok:#1c8a4d; --bad:#c2362f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1422; --card:#142036; --ink:#e8eef8; --mute:#9aa9c2; --line:#293a58; --accent:#5a9bff; --ok:#4cc47f; --bad:#ff7d75; } }
+  * { box-sizing:border-box; } html, body { margin:0; }
+  body { background:var(--bg); color:var(--ink); font:17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:18px 16px 48px; }
+  main { max-width:560px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:14px; } header img { width:36px; height:36px; } header strong { font-size:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:22px; margin:0 0 8px; } h2 { font-size:18px; margin:0 0 8px; } p { margin:0 0 12px; } .mute { color:var(--mute); font-size:15px; }
+  label { display:block; font-weight:600; margin:12px 0 4px; } label small { font-weight:400; color:var(--mute); }
+  input[type=text], input[type=tel] { width:100%; font:inherit; padding:12px; border:2px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); min-height:48px; }
+  input:focus { outline:none; border-color:var(--accent); }
+  .doc { max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:12px; white-space:pre-wrap; font-size:15.5px; background:var(--bg); }
+  .tick { display:flex; gap:10px; align-items:flex-start; font-weight:600; margin-top:12px; min-height:44px; } .tick input { width:24px; height:24px; flex:none; margin-top:2px; }
+  button { display:block; width:100%; font:600 18px/1.2 inherit; padding:15px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin-top:6px; min-height:52px; } button:disabled { opacity:.5; }
+  a.btn { display:inline-block; margin-top:10px; font-weight:600; color:var(--accent); }
+  .err { color:var(--bad); font-weight:600; min-height:1.4em; } .ok { color:var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/favicon.png" alt=""><strong>Access Register</strong></header>
+  <div id="root" class="card"><p class="mute">Loading…</p></div>
+</main>
+<script>
+const root = document.getElementById('root'), token = location.hash.slice(1);
+function h(tag, attrs, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const kid of kids.flat()) e.append(kid instanceof Node ? kid : document.createTextNode(kid ?? '')); return e; }
+async function api(method, body) { const r = await fetch('/api/prereg/' + encodeURIComponent(token), { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.'); return j; }
+const when = d => { const a = new Date(d.from), b = new Date(d.to), day = a.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), t = x => x.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return `${day}, ${t(a)} to ${t(b)}`; };
+function done(d, at) { root.replaceChildren(h('h1', { id: 'pr-done' }, `Thank you, ${d.firstName}`), h('p', { class: 'ok' }, 'You are registered for your visit.'), h('p', {}, `${d.host} is expecting you on ${when(d)}.`), h('p', { class: 'mute' }, 'Please report to reception when you arrive.' + (at ? ` Registered ${new Date(at).toLocaleString()}.` : ''))); }
+async function start() {
+  if (!token) return root.replaceChildren(h('h1', {}, 'This link is not complete'), h('p', {}, 'Open the link exactly as it was sent to you.'));
+  let d; try { d = await api('GET'); } catch (e) { return root.replaceChildren(h('h1', {}, 'Sorry'), h('p', { id: 'pr-err' }, e.message)); }
+  if (d.state === 'cancelled') return root.replaceChildren(h('h1', {}, 'This visit has been cancelled'), h('p', {}, `Please contact ${d.host} if you think this is a mistake.`));
+  if (d.state === 'over') return root.replaceChildren(h('h1', {}, 'This visit is over'), h('p', {}, 'There is nothing more to do.'));
+  if (d.state === 'done') return done(d, d.doneAt);
+  const LBL = { phone: ['Mobile number', 'tel'], company: ['Company', 'text'], vehicle: ['Vehicle registration', 'text'] }, inputs = {}, fields = [];
+  for (const k of ['phone', 'company', 'vehicle']) { if (d.ask[k] === 'no') continue; const i = h('input', { type: LBL[k][1], id: 'pr-' + k, value: d.have[k] || '', autocomplete: k === 'phone' ? 'tel' : k === 'company' ? 'organization' : 'off' }); inputs[k] = i; fields.push(h('label', { for: 'pr-' + k }, LBL[k][0], d.ask[k] === 'optional' ? h('small', {}, ' (optional)') : ''), i); }
+  const section = (doc, id, words) => { if (!doc) return null; const box = h('input', { type: 'checkbox', id }); return { box, node: h('div', { class: 'card' }, h('h2', {}, doc.title), doc.text ? h('div', { class: 'doc', tabindex: '0' }, doc.text) : '', doc.url ? h('a', { class: 'btn', href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the induction in a new tab') : '', h('label', { class: 'tick' }, box, words)) }; };
+  const terms = section(d.terms, 'pr-terms', 'I have read and accept these terms and conditions.'), ind = section(d.induction, 'pr-induction', 'I have read and understood the induction.');
+  const err = h('p', { class: 'err', id: 'pr-msg', 'aria-live': 'polite' }), go = h('button', { id: 'pr-go', onclick: async () => { err.textContent = ''; go.disabled = true;
+    try { const r = await api('POST', { phone: inputs.phone?.value, company: inputs.company?.value, vehicle: inputs.vehicle?.value, acceptTerms: terms ? terms.box.checked : undefined, acceptInduction: ind ? ind.box.checked : undefined }); done(d, r.at); }
+    catch (e) { err.textContent = e.message; go.disabled = false; } } }, 'Register for my visit');
+  root.className = ''; root.replaceChildren(h('div', { class: 'card' }, h('h1', {}, `Hello ${d.firstName}`), h('p', {}, `${d.host} is expecting you on ${when(d)}.`), d.purpose ? h('p', { class: 'mute' }, d.purpose) : '', h('p', { class: 'mute' }, 'Please complete this before you arrive.'), fields),
+    terms ? terms.node : '', ind ? ind.node : '', h('div', { class: 'card' }, go, err));
+}
+start();
+</script>
+</body>
+</html>

@@ -15,6 +15,8 @@ export interface Visit {
   accessGroupId?: string;
   /** How many door notices the host has been sent for this visit. */
   notices?: number;
+  /** Pre-registration by the visitor before arriving: when, what they accepted, and their vehicle if asked. */
+  prereg?: { at: string; termsAt?: string; inductionAt?: string; vehicle?: string };
 }
 
 export interface InviteInput {
@@ -38,6 +40,8 @@ export class VisitService {
   private key: Buffer;
   /** Set by the alert service so that visitor arrivals and overstays can be emailed. */
   onNotify?: (tenant: string, n: { kind: string; toEmail?: string; message: string }) => void;
+  /** Something a visitor must do before check-in (pre-registration). Returns why not, or nothing. */ gate?: (tenant: string, v: Visit) => string | undefined;
+  /** Told when a visit is booked. */ onInvite?: (tenant: string, v: Visit, email?: string) => void;
   constructor(svc: AccessService, secretKey: string) {
     if (!secretKey || secretKey.length < 16) throw new Error('visit service needs a secret key of at least 16 characters');
     this.svc = svc; this.key = Buffer.from(secretKey);
@@ -218,6 +222,7 @@ export class VisitService {
     this.svc.store.audit(tenant, actor, 'visit.invite', { id: visit.id, kind });
     const pass = this.makePass(tenant, visit);
     this.notify(tenant, 'invite', person.email ? person : host, `Visit for ${visit.visitorName} on ${input.expectedFrom}`, visit.id);
+    try { this.onInvite?.(tenant, visit, person.email); } catch (err) { console.error('visit invitation hook error', err); }
     return { visit, pass };
   }
 
@@ -229,6 +234,7 @@ export class VisitService {
     if (now > Date.parse(v.expectedTo)) { this.setStatus(tenant, v, 'expired'); throw new HttpError(409, 'visit window has passed'); }
     const person = v.personId ? this.svc.store.getPerson(tenant, v.personId) : undefined;
     if (!person) throw new HttpError(409, 'visitor record no longer exists');
+    const wait = this.gate?.(tenant, v); if (wait) throw new HttpError(409, wait);                       // something the visitor must do first: the visit stays open
     const deny = (reason: string): never => { this.setStatus(tenant, v, 'denied', reason); this.svc.store.audit(tenant, actor, 'visit.denied', { id: v.id, reason }); throw new HttpError(403, `check-in denied: ${reason}`); };
     if (person.status === 'blacklist' || (person.idHash && this.svc.store.blacklisted(tenant, person.idHash))) deny('blacklisted');
     const expired = (person.permits ?? []).find(pm => Date.parse(pm.expiresAt) < now);

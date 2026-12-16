@@ -148,3 +148,28 @@ test('a moved or cancelled meeting moves or cancels its guests\' visits; it can 
   // switched off: guests are listed but not booked
   mr.setSettings(T, { inviteGuests: false }); setEvents([event({ attendees: guest })]); await mr.sync(T, START - 2 * H); assert.equal(states().length, 2); assert.match(mr.overview(T, START - 2 * H)[0].guestNote, /switched off/);
 });
+
+test('guest handling is the client\'s choice: confirmed guests only, organisers made hosts, and the client\'s own domains', async () => {
+  const { store, svc, mr, hana, event, connect, setEvents, fails } = setup();
+  const visits = new VisitService(svc, 'test-secret-key-0123456789'); visits.setVisitorGroup(T, svc.saveGroup(T, { name: 'Visitors', areaIds: ['Lobby'] }).id);
+  mr.visitors = { invite: (t, input, actor, now) => visits.invite(t, input, actor, now), cancel: (t, id, actor) => visits.cancel(t, id, actor), get: (t, id) => store.getVisit(t, id) };
+  connect(); const att = (address: string, name: string) => ({ type: 'required', status: { response: 'none' }, emailAddress: { address, name } });
+  setEvents([event({ attendees: [att('peter@other.example', 'Peter Jones'), att('mary@other.example', 'Mary Williams'), att('sam@sister-company.example', 'Sam Sister')] })]);
+  const names = () => (visits.list(T) as any[]).filter(v => v.status === 'invited').map(v => v.visitorName).sort();
+  // the organiser is made a host automatically; a sister company's domain is the client's own, so Sam is not a visitor
+  fails(() => mr.setSettings(T, { ownDomains: 'not a domain' }), 400, /own email domains look like/); fails(() => mr.setSettings(T, { guestMode: 'some' }), 400, /all of them, or only those confirmed/);
+  mr.setSettings(T, { autoHost: true, ownDomains: 'Sister-Company.example, @corp.example', guestMode: 'confirm' }); assert.deepEqual(mr.settings(T).ownDomains, ['sister-company.example', 'corp.example']);
+  await mr.sync(T, START - 3 * H); assert.equal(store.getPerson(T, hana.id)!.canHost, true);
+  // only confirmed guests: nobody is booked until someone says who is coming in person
+  assert.deepEqual(names(), []); assert.match(mr.overview(T, START - 3 * H)[0].guestNote, /Waiting for the host or reception/);
+  const waiting = mr.pendingGuests(T, undefined, START - 3 * H); assert.deepEqual(waiting.map(g => [g.name, g.decision, g.host]), [['Peter Jones', 'waiting', 'Hana T'], ['Mary Williams', 'waiting', 'Hana T']]);
+  // a host decides only for their own meetings
+  assert.deepEqual(mr.pendingGuests(T, 'someone-else', START - 3 * H), []); fails(() => mr.decideGuest(T, waiting[0].key, true, 'x', 'someone-else', START - 3 * H), 404, /not on a coming meeting of yours/);
+  mr.decideGuest(T, waiting[0].key, true, 'hana', hana.id, START - 3 * H); mr.decideGuest(T, waiting[1].key, false, 'hana', hana.id, START - 3 * H);   // Peter comes in person, Mary joins online
+  assert.deepEqual(names(), ['Peter Jones']); await mr.sync(T, START - 2 * H); assert.deepEqual(names(), ['Peter Jones']);
+  assert.deepEqual(mr.pendingGuests(T, hana.id, START - 2 * H).map(g => g.decision), ['booked', 'skip']);
+  // a change of mind: Mary comes after all; Peter does not
+  mr.decideGuest(T, waiting[1].key, true, 'rec', undefined, START - 2 * H); mr.decideGuest(T, waiting[0].key, false, 'rec', undefined, START - 2 * H); assert.deepEqual(names(), ['Mary Williams']);
+  // back to booking everyone: those not turned down are booked at the next read
+  mr.setSettings(T, { guestMode: 'all' }); setEvents([event({ id: 'ev9', attendees: [att('zed@other.example', 'Zed Guest')] })]); await mr.sync(T, START - H); assert.deepEqual(names(), ['Zed Guest']);
+});

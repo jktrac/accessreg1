@@ -317,12 +317,14 @@ async function meetingCard() {
     const on = h('input', { type: 'checkbox', id: 'mr-on' }); on.checked = s.enabled;
     const subj = h('input', { type: 'checkbox', id: 'mr-subjects' }); subj.checked = s.showSubjects; let extra = {};
     const gst = h('input', { type: 'checkbox', id: 'mr-guests' }); gst.checked = s.inviteGuests;
+    const gmode = h('select', { id: 'mr-gmode' }, h('option', { value: 'all' }, 'Every outside guest'), h('option', { value: 'confirm' }, 'Only guests the host or reception confirms are coming in person')); gmode.value = s.guestMode;
+    const ahost = h('input', { type: 'checkbox', id: 'mr-autohost' }); ahost.checked = s.autoHost; const owns = h('input', { id: 'mr-domains', value: s.ownDomains.join(', '), placeholder: 'sistercompany.com, group.co.za', style: 'min-width:300px' });
     const dir = h('input', { id: 'mr-dir', value: s.directoryId, placeholder: '11111111-2222-3333-4444-555555555555', style: 'min-width:320px' }), app = h('input', { id: 'mr-app', value: s.clientId, placeholder: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', style: 'min-width:320px' });
     const sec = h('input', { id: 'mr-secret', type: 'password', autocomplete: 'new-password', placeholder: s.hasSecret ? 'On file. Type a new one to replace it' : 'Client secret value', style: 'min-width:320px' });
     const lead = h('input', { id: 'mr-lead', type: 'number', min: '0', max: '120', value: String(s.leadMinutes), style: 'width:80px' }), exitH = h('input', { id: 'mr-exit', type: 'number', min: '0', max: '24', value: String(s.exitHours), style: 'width:80px' });
     const msg = h('span', { id: 'mr-msg', 'aria-live': 'polite', class: note && note.bad ? 'bad' : 'ok' }, note ? note.text : '');
     const say = (text, bad) => draw({ text, bad });
-    const save = async extra => api('POST', 'meetings/settings', { directoryId: dir.value.trim(), clientId: app.value.trim(), secret: sec.value || undefined, leadMinutes: lead.value, exitHours: exitH.value, enabled: on.checked, showSubjects: subj.checked, inviteGuests: gst.checked, ...extra });
+    const save = async extra => api('POST', 'meetings/settings', { directoryId: dir.value.trim(), clientId: app.value.trim(), secret: sec.value || undefined, leadMinutes: lead.value, exitHours: exitH.value, enabled: on.checked, showSubjects: subj.checked, inviteGuests: gst.checked, guestMode: gmode.value, autoHost: ahost.checked, ownDomains: owns.value, ...extra });
     /* a room and its terminals */
     const rn = h('input', { id: 'mr-rname', placeholder: 'Boardroom', maxlength: '80' }), re = h('input', { id: 'mr-remail', placeholder: 'boardroom@yourcompany.com', style: 'min-width:260px' }); let editing = null;
     const pick = id => h('select', { id, multiple: '', size: '6', style: 'min-width:240px' }, d.devices.map(x => h('option', { value: x.id }, `${x.name}${x.direction ? ' (' + x.direction + ')' : ''}${x.areaId ? ' · ' + x.areaId : ''}`)));
@@ -340,6 +342,7 @@ async function meetingCard() {
       h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Directory (tenant) ID ', dir), h('label', {}, 'Application (client) ID ', app)),
       h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Client secret ', sec), h('label', {}, 'Open entry this many minutes before the start ', lead), h('label', {}, 'Keep the way out open after the end, hours ', exitH)),
       h('div', { class: 'row' }, h('label', {}, gst, ' Book the outside guests of a meeting as visitors, with the organiser as their host (the organiser must be a host; a guest who checks in at reception is then let in at the room too)')),
+      h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Book ', gmode), h('label', {}, ahost, ' Make the organiser a host automatically'), h('label', {}, 'Your other email domains (never visitors) ', owns)),
       h('div', { class: 'row' }, h('label', {}, subj, ' Show what each meeting is about, and who booked it, on the room schedule (off: every booking reads "Reserved")')),
       h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, on, ' Read the room calendars and give access'),
         h('button', { class: 'primary', id: 'mr-save', onclick: async () => { try { await save(); say('Saved.'); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'),
@@ -355,6 +358,42 @@ async function meetingCard() {
       h('h4', {}, 'Meetings read'),
       d.meetings.length ? table(['Room', 'Meeting', 'Starts', 'Ends', 'Entry opens', 'Status', 'Delegates on file', 'Guests and others not on file'], d.meetings.map(m => [m.room, m.subject, fmt(m.start), fmt(m.end), fmt(m.opensAt), STATE[m.state] || m.state, h('span', { style: 'white-space:normal' }, m.delegates.map(x => x.name + (x.left ? ' (left)' : '')).join(', ') || 'None'), h('span', { style: 'white-space:normal' }, m.guests.map(g => h('div', {}, g.name || g.email, ' ', h('span', { class: 'mute' }, g.visit ? `(${VISIT[g.visit] || g.visit})` : '(not booked)'))), m.guestNote ? h('div', { class: 'bad', style: 'font-size:12.5px' }, m.guestNote) : '')]))
         : h('p', { class: 'mute', id: 'mr-nomeet' }, 'No meetings read yet. They are read every minute once this is switched on.'));
+  };
+  await draw(); return card;
+}
+/* Visitor pre-registration: the client's settings (what is asked, the terms and conditions, the induction). A card for the Visitors screen. */
+async function preregCard() {
+  const card = h('div', { class: 'card', id: 'pg-card' });
+  const draw = async note => {
+    let s; try { s = await api('GET', 'prereg/settings'); } catch (e) { card.replaceChildren(h('h3', {}, 'Visitor pre-registration'), h('p', { class: 'bad' }, e.message)); return; }
+    const tick = (id, on) => { const x = h('input', { type: 'checkbox', id }); x.checked = on; return x; }, ask = (id, v) => { const x = h('select', { id }, h('option', { value: 'no' }, 'Not asked'), h('option', { value: 'optional' }, 'Optional'), h('option', { value: 'required' }, 'Required')); x.value = v; return x; };
+    const on = tick('pg-on', s.enabled), mail = tick('pg-mail', s.emailLink), req = tick('pg-req', s.required), ph = ask('pg-phone', s.phone), co = ask('pg-company', s.company), ve = ask('pg-vehicle', s.vehicle);
+    const tOn = tick('pg-terms-on', s.terms.enabled), tTitle = h('input', { id: 'pg-terms-title', value: s.terms.title, maxlength: '100', style: 'min-width:280px' }), tText = h('textarea', { id: 'pg-terms-text', rows: '6', style: 'width:100%', placeholder: 'Type or paste the terms and conditions of entry.' }); tText.value = s.terms.text;
+    const iOn = tick('pg-ind-on', s.induction.enabled), iTitle = h('input', { id: 'pg-ind-title', value: s.induction.title, maxlength: '100', style: 'min-width:280px' }), iText = h('textarea', { id: 'pg-ind-text', rows: '6', style: 'width:100%', placeholder: 'Type or paste the induction: assembly points, rules of the site, who to report to.' }); iText.value = s.induction.text;
+    const iUrl = h('input', { id: 'pg-ind-url', value: s.induction.url, placeholder: 'https://… (optional: a video or document)', style: 'min-width:320px' }), msg = h('span', { id: 'pg-msg', class: note && note.bad ? 'bad' : 'ok', 'aria-live': 'polite' }, note ? note.text : '');
+    const admin = role === 'admin'; if (!admin) for (const x of [on, mail, req, ph, co, ve, tOn, tTitle, tText, iOn, iTitle, iText, iUrl]) x.disabled = true;
+    card.replaceChildren(h('h3', {}, 'Visitor pre-registration'),
+      h('p', { class: 'mute' }, 'A visitor who is booked gets a link. Before they arrive they fill in what you still need, accept your terms and conditions, and confirm your induction, on their own phone or computer. Reception sees who is ready. Each part is your choice.'),
+      h('div', {}, h('label', { style: 'display:block;margin:4px 0' }, on, ' Use pre-registration'), h('label', { style: 'display:block;margin:4px 0' }, mail, ' Email the link to the visitor when the visit is booked (needs a mail server, and this system\'s public address)'), h('label', { style: 'display:block;margin:4px 0' }, req, ' A visitor cannot be checked in at reception until they have pre-registered')),
+      h('div', { class: 'row', style: 'align-items:center;margin-top:8px' }, h('b', { style: 'font-size:13.5px' }, 'Ask the visitor for'), h('label', {}, 'Mobile number ', ph), h('label', {}, 'Company ', co), h('label', {}, 'Vehicle registration ', ve)),
+      h('h4', {}, 'Terms and conditions'), h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, tOn, ' The visitor must read and accept these'), h('label', {}, 'Heading ', tTitle)), tText,
+      h('h4', {}, 'Induction'), h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, iOn, ' The visitor must read and confirm this'), h('label', {}, 'Heading ', iTitle), h('label', {}, 'Link ', iUrl)), iText,
+      admin ? h('div', { class: 'row', style: 'margin-top:10px;align-items:center' }, h('button', { class: 'primary', id: 'pg-save', onclick: async () => { try {
+        await api('POST', 'prereg/settings', { enabled: on.checked, emailLink: mail.checked, required: req.checked, phone: ph.value, company: co.value, vehicle: ve.value, terms: { enabled: tOn.checked, title: tTitle.value, text: tText.value }, induction: { enabled: iOn.checked, title: iTitle.value, text: iText.value, url: iUrl.value.trim() } });
+        draw({ text: 'Saved.' }); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg) : h('p', { class: 'mute' }, 'Only an administrator can change these.'));
+  };
+  await draw(); return card;
+}
+/* Guests of Teams and Outlook meetings waiting for someone to say whether they will come in person. For reception, and for a host's own meetings. */
+async function meetingGuestCard() {
+  const card = h('div', { class: 'card', id: 'mgst-card' });
+  const draw = async () => {
+    let d; try { d = await api('GET', 'meetings/guests'); } catch { card.hidden = true; return; }
+    const list = d.guests.filter(g => d.mode === 'confirm' || g.decision === 'skip' || g.decision === 'booked' || g.decision === 'booked next read'); card.hidden = !list.length; if (!list.length) return;
+    const LBL = { waiting: 'Waiting for an answer', booked: 'Booked as a visitor', skip: 'Not coming in person', book: 'Coming: booked at the next read', 'booked next read': 'Booked at the next read' };
+    const say = (g, coming, label) => h('button', { onclick: async () => { try { await api('POST', 'meetings/guests', { key: g.key, coming }); draw(); } catch (e) { warn(e); } } }, label);
+    card.replaceChildren(h('h3', {}, 'Guests of meetings'), h('p', { class: 'mute' }, d.mode === 'confirm' ? 'People from outside who were invited to a meeting in Teams or Outlook. Say who is coming in person: they are booked as visitors of the organiser. Someone joining online needs no visit.' : 'People from outside who were invited to a meeting in Teams or Outlook are booked as visitors of the organiser. Mark anyone who is not coming in person.'),
+      table(['Guest', 'Meeting', 'Room', 'When', 'Host', 'Status', ''], list.map(g => [g.name || g.email, g.subject, g.room, fmt(g.start), g.host, LBL[g.decision] || g.decision, h('span', {}, g.decision === 'booked' || g.decision === 'book' || g.decision === 'booked next read' ? say(g, false, 'Not coming in person') : say(g, true, g.decision === 'skip' ? 'Coming after all' : 'Coming in person'), g.decision === 'waiting' ? [' ', say(g, false, 'Not coming')] : '')])));
   };
   await draw(); return card;
 }
@@ -1388,7 +1427,7 @@ const views = {
     return out;
   },
   async visitors() {
-    if (hostMode) return [...(await views.myVisitors()), ...(licensed('access') ? [await inviteCard()] : [])];
+    if (hostMode) return [...(await views.myVisitors()), ...(licensed('meetings') ? [await meetingGuestCard()] : []), ...(licensed('access') ? [await inviteCard()] : [])];
     const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
       api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60'), api('GET', 'settings/host-notices')]);
     const out = [];
@@ -1424,9 +1463,11 @@ const views = {
             permits: permit.value && permitExp.value ? [{ type: permit.value, expiresAt: new Date(permitExp.value + 'T23:59:59').toISOString() }] : undefined });
           visitFlash = { name: r.visit.visitorName, host: r.visit.hostName, pass: r.pass }; render(); } catch (e) { warn(e); } } }, 'Invite')), shown));
     if (visitFlash) { shown.replaceChildren(h('strong', { id: 'vi-done' }, `Invited ${visitFlash.name}, host ${visitFlash.host}. QR pass: `), h('code', { style: 'word-break:break-all' }, visitFlash.pass)); visitFlash = null; }
-    out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', ''], visits.map(v => [
+    const links = await api('GET', 'prereg/links').catch(() => ({})), preCell = v => { const l = links[v.id]; if (v.prereg) return h('span', { class: 'ok', title: `Registered ${fmt(v.prereg.at)}${v.prereg.termsAt ? '; terms accepted' : ''}${v.prereg.inductionAt ? '; induction confirmed' : ''}${v.prereg.vehicle ? '; vehicle ' + v.prereg.vehicle : ''}` }, 'Done' + (v.prereg.vehicle ? ' · ' + v.prereg.vehicle : '')); if (!l) return '';
+      return h('span', {}, h('span', { class: 'mute' }, 'Not yet '), h('button', { class: 'pg-copy', title: 'Copy the visitor\'s pre-registration link, to send by WhatsApp or email', onclick: async e => { const url = location.origin + l.path; try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { prompt('Copy this link and send it to the visitor', url); } } }, 'Copy link')); };
+    out.push(h('div', { class: 'card' }, h('h3', {}, 'Visits'), table(['Visitor', 'Host', 'Purpose', 'Window', 'Status', 'Pre-registered', ''], visits.map(v => [
       v.visitorName + (v.company ? ' (' + v.company + ')' : ''), v.hostName, v.purpose, fmt(v.expectedFrom) + ' – ' + fmt(v.expectedTo),
-      h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')),
+      h('span', { class: v.status === 'denied' || v.overstay ? 'bad' : v.status === 'checked_in' ? 'ok' : 'mute' }, v.status + (v.denyReason ? ': ' + v.denyReason : '') + (v.overstay ? ' (overstay)' : '')), preCell(v),
       h('span', {}, !has('visitors', 'e') ? '' : v.status === 'invited' ? [h('button', { onclick: act(v.id, 'checkin', {}) }, 'Check in'), ' ', ...(licensed('selfenrol') && v.personId ? [h('button', { class: 'se-issue', title: 'A code the visitor uses to take their own photo with their phone at reception. That checks them in.', onclick: () => enrolCode(v.personId) }, 'Self-enrol code'), ' '] : []), h('button', { onclick: act(v.id, 'cancel') }, 'Cancel')] : v.status === 'checked_in' ? h('button', { onclick: act(v.id, 'checkout') }, 'Check out') : '')]))));
     const bid = h('input', { placeholder: 'ID number to blacklist' }), brs = h('input', { placeholder: 'Reason' });
     out.push(h('div', { class: 'card' }, h('h3', {}, 'Blacklist'), role === 'admin' ? h('div', { class: 'row' }, bid, brs,
@@ -1442,6 +1483,8 @@ const views = {
       h('label', { style: 'display:block;font-size:13px;margin-top:4px' }, nd, ' At every door the visitor enters or leaves by'), h('p', {}, nmsg),
       table(['Time', 'Type', 'To', 'Message', 'Result'], notes.slice(0, 30).map(n => [fmt(n.at), KIND[n.kind] || n.kind, n.toEmail || '', h('span', { style: 'white-space:normal' }, n.message), h('span', { class: String(n.status).startsWith('not sent') ? 'bad' : 'mute' }, n.status || '')]))));
     if (licensed('access')) out.splice(1, 0, await inviteCard());   /* straight after the visitors themselves */
+    if (licensed('meetings')) out.splice(1, 0, await meetingGuestCard());
+    out.push(await preregCard());
     return out;
   },
   /** What a host account sees: its own visitors, and a form to book one for itself. */

@@ -5,6 +5,7 @@ import { RollCallService } from './rollcall.ts';
 import { InOutService } from './inout.ts';
 import { StaffInviteService } from './invites.ts';
 import { MeetingRoomService } from './meetings.ts';
+import { PreRegService } from './prereg.ts';
 import { WebhookService } from './webhooks.ts';
 import { ApiKeyService } from './apikeys.ts';
 import { PrivacyService } from './privacy.ts';
@@ -143,6 +144,7 @@ const oauth = process.env.ACCESSCTL_OAUTH === 'off' ? undefined : new OAuthServi
 const rollcall = new RollCallService(svc, reports), webhooks = new WebhookService(svc, { allowPrivate: process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE ? process.env.ACCESSCTL_WEBHOOKS_ALLOW_PRIVATE === '1' : !process.env.ACCESSCTL_PLATFORM });   // a supplier hosting many clients keeps their webhooks off its own network
 const apikeys = new ApiKeyService(store), privacy = new PrivacyService(svc);
 const invites = new StaffInviteService(svc); invites.standardGroup = t => visits.getVisitorGroup(t); invites.tell = (t, guest, subject, text) => { if (guest.email) alerts.sendNow(t, guest.email, subject, text).catch(() => undefined); };
+const prereg = new PreRegService(svc, secret); prereg.baseUrl = publicUrl; prereg.mail = (t, to, subject, text) => alerts.sendNow(t, to, subject, text); visits.gate = (t, v) => prereg.blocks(t, v); visits.onInvite = (t, v, email) => { void prereg.invited(t, v, email); };
 const meetings = new MeetingRoomService(svc); meetings.visitors = { invite: (t, input, actor, now) => visits.invite(t, input, actor, now), cancel: (t, id, actor) => visits.cancel(t, id, actor), get: (t, id) => store.getVisit(t, id) }; if (licence.enabled) meetings.licensed = t => licence.isPlatform(t) || licence.has(t, 'meetings');
 const inout = new InOutService(svc); inout.account = (t, u) => { const a = store.getAdmin(t, u); return a ? { email: a.email } : undefined; }; inout.mail = (t, to, subject, text) => alerts.sendNow(t, to, subject, text);
 if (licence.enabled) inout.licensed = t => licence.isPlatform(t) || licence.has(t, 'board');
@@ -153,7 +155,7 @@ svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ?
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
 const server = createApi(svc, {
-  rollcall, inout, invites, meetings, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
+  rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
   tokens, auth, hub, visits, reports, tna, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}

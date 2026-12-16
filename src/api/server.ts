@@ -40,6 +40,7 @@ import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
 import { INVITE_STATES, type StaffInviteService } from '../invites.ts';
 import type { MeetingRoomService } from '../meetings.ts';
+import type { PreRegService } from '../prereg.ts';
 import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
@@ -84,6 +85,7 @@ export interface ApiOptions {
   /** IN/OUT Board. */ inout?: InOutService;
   /** A host's invitations to employees and contractors. */ invites?: StaffInviteService;
   /** Meeting rooms from Microsoft 365. */ meetings?: MeetingRoomService;
+  /** Visitor pre-registration. */ prereg?: PreRegService;
   /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService; /** ID card printing. */ idcards?: IdCardService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
@@ -183,6 +185,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` });
         return res.end(readFileSync(new URL('../../ui/me.html', import.meta.url), 'utf8').replace(/<script>/g, `<script nonce="${nonce}">`));
       }
+      if (req.method === 'GET' && url.pathname === '/prereg' && opts.prereg) {   // the page a visitor opens from their pre-registration link
+        const nonce = randomBytes(16).toString('base64');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+          'content-security-policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` });
+        return res.end(readFileSync(new URL('../../ui/prereg.html', import.meta.url), 'utf8').replace(/<script>/g, `<script nonce="${nonce}">`));
+      }
       if (req.method === 'GET' && url.pathname === '/enrol' && opts.selfenrol) {   // the page a phone opens from the QR code at reception: no sign-in, it works only with a current QR code and a person's own code
         const nonce = randomBytes(16).toString('base64');
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS,
@@ -239,6 +247,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         limitOpen(req.socket.remoteAddress ?? '?');
         return send(200, b === 'check' ? opts.selfenrol.check(body.token, body.code) : opts.selfenrol.enrol(body.token, body.code, body.photo));
       }
+      if (a === 'prereg' && opts.prereg && b && !['settings', 'links'].includes(b)) {   // a visitor's own pre-registration, opened from their link: no sign-in, the signed link is the key
+        if (m === 'GET') return send(200, opts.prereg.view(b));
+        if (m === 'POST') return send(200, opts.prereg.submit(b, body));
+      }
       if (a === 'me' && opts.me && ['start', 'verify', 'home', 'ack', 'ask', 'withdraw', 'signout'].includes(b ?? '')) {                                           // employee self-service: no user sign-in; a one-time code, then the employee's own session and nothing but their own record
         const meSvc = opts.me, ip = req.socket.remoteAddress ?? '?';
         if (b === 'start' && m === 'POST') { limitOpen(ip); return send(200, await meSvc.start(body.tenant, body.id)); }
@@ -287,6 +299,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (hostOnly) {
         const ok = a === 'me' || a === 'logout' || (a === 'branding' && m === 'GET') || (a === 'settings' && b === 'visitor-group' && m === 'GET')
           || (a === 'visits' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'hosts' && m === 'GET') || (b && c === 'cancel' && m === 'POST')))
+          || (a === 'meetings' && b === 'guests' && (m === 'GET' || m === 'POST'))
           || (a === 'invites' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'guests' && m === 'GET') || (b && c === 'cancel' && m === 'POST')));
         if (!ok) throw new HttpError(403, 'A host account can only see and book its own visitors.');
         if (a === 'visits' && b && b !== 'hosts' && (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b)?.hostPersonId !== hostOnly) throw new HttpError(404, 'visit not found');
@@ -314,7 +327,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (lic) {
         if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
-          ['visits', 'invites', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
+          ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
           : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' ? 'shiftreg'
@@ -842,7 +855,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'test' && m === 'POST') { need('admin'); return send(200, await mr.test(tenant)); }
         if (b === 'discover' && m === 'GET') { need('admin'); return send(200, await mr.discover(tenant)); }
         if (b === 'schedule' && m === 'GET') return send(200, mr.schedule(tenant));
+        if (b === 'guests' && m === 'GET') return send(200, { mode: mr.settings(tenant).guestMode, guests: mr.pendingGuests(tenant, hostOnly) });
+        if (b === 'guests' && m === 'POST') return send(200, mr.decideGuest(tenant, String(body?.key ?? ''), body?.coming === true, actor, hostOnly));
         if (b === 'sync' && m === 'POST') return send(200, await mr.sync(tenant));
+      }
+      if (a === 'prereg' && opts.prereg) {                               // visitor pre-registration: the client's settings, and each visit's link for reception to pass on
+        const pr = opts.prereg;
+        if (b === 'settings' && m === 'GET') return send(200, pr.settings(tenant));
+        if (b === 'settings' && m === 'POST') { need('admin'); return send(200, pr.setSettings(tenant, body, actor)); }
+        if (b === 'links' && m === 'GET') return send(200, pr.settings(tenant).enabled ? Object.fromEntries((opts.visits?.list(tenant, 'invited') as any[] ?? []).filter(v => !scope || scope.hasPerson(v.hostPersonId)).map(v => [v.id, { path: pr.path(tenant, v.id), done: v.prereg?.at ?? null }])) : {});
       }
       if (a === 'invites' && opts.invites) {                             // a host invites an employee or contractor into the host's own visitor areas
         const iv = opts.invites, keep = scope ? (id: string) => scope.hasPerson(id) : undefined;
