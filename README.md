@@ -421,14 +421,14 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 
 **Per client the super admin sets:**
 
-- **Level:** Basic, Standard, Enterprise or Global Flexible.
+- **Level:** Basic, Standard, Enterprise, Time Register Business, Time Register Business Plus or Global Flexible.
 - **Active people allowed** and **terminals allowed** (empty: no limit). People counted are active employees and contractors. Visitors and suspended people are not counted.
 - **Billed:** monthly or annual, and a **valid-to** date (empty: no end date). "Renew" moves the date on by one month or one year.
 - **Allow AI connection** (the supplier's half of the two-switch control), **suspended**, and a private note.
 
 "New client" creates the client's name, its first admin account and its licence in one step.
 
-**What each level contains** is a table on the same screen that super admins can change. People, terminals, events, access groups, the dashboard and on-screen and CSV reports are in every level. The starting table:
+**What each level contains** is a table on the same screen that super admins can change. People, terminals, enrolment, events, the dashboard and on-screen and CSV reports are in every level. Access control (access groups, schedules, access profiles, the access chart) is in Basic, Standard and Enterprise and cannot be unticked there. The starting table:
 
 | Module | Basic | Standard | Enterprise |
 |---|---|---|---|
@@ -455,6 +455,23 @@ For a supplier running the system for several clients (SaaS). Switched on by nam
 | AI connection | | | yes |
 
 Upgrading the software never takes a module away from a client. A level table or a Global Flexible licence saved before a module existed keeps what it had: import, door open and messaging contacts (which were in every level) stay, and occupancy limits and anti-passback reports stay wherever anti-passback was. From the next time the table or licence is saved, it means exactly what is ticked. So after upgrading an installation whose level table was changed by hand, open **Clients & licences** and set the table to the list above.
+
+### Time Register Business and Time Register Business Plus
+
+Two levels for a client who wants time and attendance and no access control.
+
+- **Time Register Business:** terminal management, people and enrolment (face, fingerprint, card, PIN), events, the dashboard, Time Register (shifts, breaks, pay rules, timesheets, approval, payroll export), public holidays, PDF reports and CSV import.
+- **Time Register Business Plus:** the same, plus Shift Register (rostering) and the employee self-service page that comes with it.
+
+Neither has access control. In the product that means:
+
+- There are no access groups, schedules or access profiles. They cannot be made (the server refuses, by name), the Access screen becomes **Holidays**, and the person form has no access fields.
+- **Every active person is on every terminal, at all hours**, so anyone can clock at any terminal. A terminal's area and its "enforce schedules" setting are ignored. Suspended, expired and block-listed people are still refused, and deleted people are on no terminal.
+- "Access from the roster" in Shift Register is not offered.
+- The supplier cannot tick Access control into these two levels. A Global Flexible licence with Access control unticked behaves the same way.
+
+Moving a client to or from one of these levels re-evaluates every person on every terminal straight away. Moving to an access level means people need access groups again before a terminal in an area will hold them, so set the groups first.
+
 
 Where only one of anti-passback and occupancy limits is in the licence, the other rule of an area is left as it was. A person's messaging contacts already on file are kept when the module is not in the licence; they are only hidden and not changed.
 

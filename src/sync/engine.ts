@@ -45,9 +45,9 @@ export function buildDeviceUser(
  * May this person be on this device? A device with no area accepts everyone (documented default).
  * A device in an area only holds people who belong to at least one group covering that area.
  */
-export function eligible(person: Person, device: Device, groups: AccessGroup[]): boolean {
+export function eligible(person: Person, device: Device, groups: AccessGroup[], everyone = false): boolean {
   if (person.status === 'deleted') return false;                     // kept on record, but on no terminal
-  if (!device.areaId) return true;
+  if (everyone || !device.areaId) return true;                       // `everyone`: a client with no access control (a Time Register level), where terminals are clocking points
   return groups.some(g => person.accessGroupIds.includes(g.id) && g.areaIds.includes(device.areaId!));
 }
 
@@ -65,6 +65,8 @@ export class SyncEngine {
   private store: Store;
   private host: DriverHost;
   private backoffMs: number[];
+  /** True for a client with no access control: every active person belongs on every terminal, at all hours. Set at start-up from the licence. */
+  everyone?: (tenantId: string) => boolean;
   constructor(store: Store, host: DriverHost, backoffMs = [5_000, 30_000, 120_000, 600_000]) {
     this.store = store; this.host = host; this.backoffMs = backoffMs;
   }
@@ -160,13 +162,14 @@ export class SyncEngine {
             } else if (row.op === 'deleteUser') await driver.deleteUser(row.personId);
             else {
               const person = this.store.getPerson(row.tenantId, row.personId);
-              if (!person || !eligible(person, device, groups)) await driver.deleteUser(row.personId);
+              const everyone = this.everyone?.(row.tenantId) === true;
+              if (!person || !eligible(person, device, groups, everyone)) await driver.deleteUser(row.personId);
               else {
                 const { user, warnings } = buildDeviceUser(person, this.store.credentialsOf(row.tenantId, person.id), driver.capabilities(), new Date(now).toISOString());
                 const caps = driver.capabilities();
                 if (this.blockedBy?.(row.tenantId, person)) user.blocked = true;
                 if (caps.userMessage) user.message = this.messageFor?.(row.tenantId, person);
-                if (device.enforceSchedules && caps.dailyWindows) {          // a terminal that knows only "these times, every day" is told today's times
+                if (device.enforceSchedules && caps.dailyWindows && !everyone) {          // a terminal that knows only "these times, every day" is told today's times
                   const all = this.store.listSchedules(row.tenantId), mine = groupsFor(device, groups).filter(g => person.accessGroupIds.includes(g.id));
                   const today = todaysBands(mine.map(g => g.scheduleId ? all.find(s => s.id === g.scheduleId) : undefined), new Date(now), this.offset(row.tenantId), (set => (d: string) => set.has(d))(new Set(this.calendar?.(row.tenantId) ?? [])));
                   if (today === null || !mine.length) user.dayBands = null;

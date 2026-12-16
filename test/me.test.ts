@@ -6,6 +6,9 @@ import { TnaService } from '../src/tna.ts';
 import { ShiftRegisterService } from '../src/shiftreg.ts';
 import { SelfService } from '../src/me.ts';
 import { SimulatorDriver } from '../src/drivers/simulator.ts';
+import { AuthService } from '../src/auth.ts';
+import { createApi } from '../src/api/server.ts';
+import type { AddressInfo } from 'node:net';
 
 const T = 't', NOW = Date.parse('2026-11-01T08:00:00Z');   // the Sunday before the week of 2 November
 function setup() {
@@ -78,4 +81,14 @@ test('an employee sees only their own published roster, confirms it, and asks; a
   // withdrawn by the employee before an answer; a user limited to some people sees and answers only theirs
   const w = me.ask(T, B(), { kind: 'leave', from: '2026-11-20', to: '2026-11-20', type: 'study' }, NOW); assert.equal(me.requests(T, id => id === ann.id).some(r => r.id === w.id), false); await fails(() => me.decide(T, { id: w.id, approve: true }, 'planner', id => id === ann.id), 404, /no longer on file/);
   assert.equal(me.withdraw(T, B(), w.id).state, 'withdrawn'); await fails(() => me.decide(T, { id: w.id, approve: true }, 'planner'), 409, /already been answered/);
+});
+
+test('with self-service switched on, a signed-in user still reaches their own account: the two "me" paths do not collide', async t => {
+  const { svc, sr, tna, me } = setup(), auth = new AuthService(svc.store), PW = 'Correct-Horse-Battery-9'; await auth.createAdmin(T, 'boss', PW, 'admin');
+  const server = createApi(svc, { auth, tna, shiftreg: sr, me } as any); await new Promise<void>(r => server.listen(0, r)); t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`, post = (path: string, body: any, tok = '') => fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(body) });
+  const tok = ((await (await post('login', { tenant: T, username: 'boss', password: PW })).json()) as any).token as string;
+  const mine = await fetch(url + 'me', { headers: { authorization: 'Bearer ' + tok } }); assert.equal(mine.status, 200); assert.deepEqual([((await mine.json()) as any).username], ['boss']);
+  const pw = await post('me/password', { oldPassword: 'wrong-password-here', newPassword: 'Another-Good-Passw0rd' }, tok); assert.notEqual(pw.status, 404, 'the password change reaches the account service'); assert.notEqual(((await pw.json()) as any).error, 'Please sign in again.');
+  assert.equal((await fetch(url + 'me/home', { headers: { authorization: 'Bearer ' + tok } })).status, 401, 'a user sign-in is not an employee session');
 });

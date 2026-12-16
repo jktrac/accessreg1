@@ -801,7 +801,7 @@ export class AccessService {
     }));
     const present = new Set(onDevice.map(u => u.userId)), groups = this.store.listGroups(tenantId);
     const drv = await this.host.driverFor(d), caps = drv.capabilities(), now = new Date().toISOString();
-    const missing = [...people.values()].filter(p => !present.has(p.id) && eligible(p, d, groups)
+    const missing = [...people.values()].filter(p => !present.has(p.id) && eligible(p, d, groups, this.engine.everyone?.(tenantId) === true)
       && !buildDeviceUser(p, this.store.credentialsOf(tenantId, p.id), caps, now).user.blocked)
       .map(p => ({ personId: p.id, name: `${p.firstName} ${p.lastName}`.trim() }));
     return { device: d.name, onDevice: onDevice.length, unknown, missing };

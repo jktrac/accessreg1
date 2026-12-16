@@ -9,6 +9,7 @@ import { TnaService } from '../src/tna.ts';
 import { VisitService } from '../src/visits.ts';
 import { AreaMonitor } from '../src/areas.ts';
 import { LicenceService, FEATURES } from '../src/licence.ts';
+import { eligible } from '../src/sync/engine.ts';
 import { createApi } from '../src/api/server.ts';
 import { SimulatorDriver } from '../src/drivers/simulator.ts';
 
@@ -25,17 +26,17 @@ test('licence: levels decide the modules, Global Flexible is ticked per client, 
   assert.deepEqual(lic.state('acme', NOW).status, 'unlicensed'); assert.equal(lic.has('acme', 'tna', NOW), true, 'a client from before licensing keeps everything until a licence is set');
   assert.equal(lic.state('acme', NOW).ai, false, 'except AI, which always needs the supplier\'s explicit yes');
   lic.set('acme', { level: 'basic', maxPeople: 10, maxDevices: 2, term: 'monthly', validTo: '2027-01-31' }, 'sa');
-  let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', ['tna', 'pdf'], 10, 2, 1, false, false]);
+  let s = lic.state('acme', NOW); assert.deepEqual([s.status, s.levelName, s.features, s.maxPeople, s.maxDevices, s.people, s.readOnly, s.ai], ['active', 'Basic', ['access', 'tna', 'pdf'], 10, 2, 1, false, false]);
   assert.throws(() => lic.require('acme', 'visitors', NOW), /Visitors and contractors is not part of your licence \(Basic\)\. Contact your supplier/);
   lic.set('acme', { level: 'standard' }); s = lic.state('acme', NOW);
-  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg'], null, undefined], 'no limits and no end date unless given');
+  assert.deepEqual([s.features, s.maxPeople, s.validTo], [['access', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg'], null, undefined], 'no limits and no end date unless given');
   lic.set('acme', { level: 'enterprise', ai: true }); assert.deepEqual([lic.state('acme', NOW).features.length, lic.state('acme', NOW).ai], [Object.keys(FEATURES).length, true]);
   lic.set('acme', { level: 'enterprise' }); assert.equal(lic.state('acme', NOW).ai, false, 'AI is in the level but the supplier has not switched it on for this client');
   lic.set('acme', { level: 'flexible', features: ['apb', 'tna'], ai: true }); assert.deepEqual([lic.state('acme', NOW).features, lic.state('acme', NOW).ai], [['tna', 'apb'], false], 'AI ticked without the AI module does nothing');
   lic.set('acme', { level: 'flexible', features: ['ai'], ai: true }); assert.equal(lic.state('acme', NOW).ai, true);
   // the supplier moves a module into Basic
   lic.setLevels({ basic: ['visitors'], standard: ['visitors', 'tna'], enterprise: Object.keys(FEATURES) }, 'sa');
-  lic.set('acme', { level: 'basic' }); assert.deepEqual(lic.state('acme', NOW).features, ['visitors']);
+  lic.set('acme', { level: 'basic' }); assert.deepEqual(lic.state('acme', NOW).features, ['access', 'visitors']);
   for (const [bad, re] of [[{ level: 'gold' }, /choose a level/], [{ level: 'basic', maxPeople: -1 }, /whole number/], [{ level: 'basic', maxDevices: 1.5 }, /whole number/], [{ level: 'basic', term: 'weekly' }, /monthly or annual/],
     [{ level: 'basic', validTo: '31/01/2027' }, /2027-01-31/], [{ level: 'flexible', features: ['teleport'] }, /unknown module/]] as const) assert.throws(() => lic.set('acme', bad), re, JSON.stringify(bad));
   assert.throws(() => lic.setLevels({ basic: ['x'], standard: [], enterprise: [] }), /not valid/); assert.throws(() => lic.set('supplier', { level: 'basic' }), /platform tenant needs no licence/);
@@ -101,7 +102,7 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   assert.ok(!store.allTenants().includes('acme'), 'a refused new client leaves nothing behind');
   assert.equal((await call(sa, 'POST', 'platform/tenants', { tenant: 'acme', username: 'admin1', password: PW, licence: { level: 'basic', maxPeople: 2, maxDevices: 1, term: 'monthly', validTo: '2099-01-31' } })).status, 201);
   const c = await login('acme', 'admin1'), meC = (await call(c, 'GET', 'me')).json;
-  assert.deepEqual([meC.superAdmin, meC.licence.levelName, meC.licence.maxPeople, meC.licence.features], [false, 'Basic', 2, ['tna', 'pdf']]);
+  assert.deepEqual([meC.superAdmin, meC.licence.levelName, meC.licence.maxPeople, meC.licence.features], [false, 'Basic', 2, ['access', 'tna', 'pdf']]);
   // Basic: the core works, modules outside it are refused by name
   assert.equal((await call(c, 'POST', 'people', { firstName: 'A', lastName: 'One' })).status, 201); assert.equal((await call(c, 'POST', 'people', { firstName: 'B', lastName: 'Two' })).status, 201);
   assert.match((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).json.error, /allows 2 active people/);
@@ -117,7 +118,7 @@ test('licence API: modules are refused by name, an expired client is read-only, 
   assert.equal((await call(c, 'GET', 'visits')).status, 403, 'visitor management is Enterprise'); assert.equal((await call(c, 'GET', 'tna/timesheet')).status, 200); assert.equal((await call(c, 'POST', 'people', { firstName: 'C', lastName: 'Three' })).status, 201);
   assert.equal((await call(c, 'POST', 'areas/yard', { maxOccupancy: 5 })).status, 403, 'occupancy limits are Enterprise');
   const list = (await call(sa, 'GET', 'platform/tenants')).json, row = list.tenants.find((x: any) => x.tenant === 'acme');
-  assert.deepEqual([list.tenants.map((x: any) => x.tenant), row.levelName, row.people, row.maxPeople, row.devices, row.status, row.admins, Object.keys(list.levelNames)], [['acme'], 'Standard', 3, 5, 1, 'active', 1, ['basic', 'standard', 'enterprise', 'flexible']]);
+  assert.deepEqual([list.tenants.map((x: any) => x.tenant), row.levelName, row.people, row.maxPeople, row.devices, row.status, row.admins, Object.keys(list.levelNames)], [['acme'], 'Standard', 3, 5, 1, 'active', 1, ['basic', 'standard', 'enterprise', 'tr_business', 'tr_plus', 'flexible']]);
   assert.equal((await call(sa, 'POST', 'platform/levels', { basic: ['visitors'], standard: list.levels.standard, enterprise: list.levels.enterprise })).status, 200);
   assert.equal((await call(sa, 'POST', 'platform/tenants/acme/renew', {})).json.validTo, '2100-01-31');
   assert.equal((await call(sa, 'POST', 'platform/tenants/ghost/licence', { level: 'basic' })).status, 404);
@@ -136,17 +137,17 @@ test('licence API: modules are refused by name, an expired client is read-only, 
 test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterprise hold, and nobody loses a module by upgrading the software', async t => {
   const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), areas = new AreaMonitor(svc, reports);
   const has = (f: string) => ['basic', 'standard', 'enterprise'].map(l => lic.levels()[l].includes(f) ? 'Y' : 'n').join('');
-  assert.deepEqual(Object.fromEntries(Object.keys(FEATURES).map(f => [f, has(f)])), { visitors: 'nnY', tna: 'YYY', alerts: 'nYY', pdf: 'YYY', schedules: 'nYY', branding: 'nYY', roles: 'nnY', apb: 'nYY', agents: 'nnY', ai: 'nnY',
+  assert.deepEqual(Object.fromEntries(Object.keys(FEATURES).map(f => [f, has(f)])), { access: 'YYY', visitors: 'nnY', tna: 'YYY', alerts: 'nYY', pdf: 'YYY', schedules: 'nYY', branding: 'nYY', roles: 'nnY', apb: 'nYY', agents: 'nnY', ai: 'nnY',
     whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY', sso: 'nnY', compliance: 'nnY', regions: 'nnY', rollcall: 'nYY', webhooks: 'nnY', api: 'nnY', selfenrol: 'nnY', idcards: 'nYY', shiftreg: 'nYY' });
   // a level table saved before the new modules existed: what used to be in every level stays in every level, and what was split off anti-passback follows it
   store.setSetting('*platform', 'levels', JSON.stringify({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb', 'visitors'] }));
-  assert.deepEqual(lic.levels(), { basic: ['import', 'dooropen', 'messaging'], standard: ['tna', 'import', 'dooropen', 'messaging'], enterprise: ['visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'] });
+  assert.deepEqual(lic.levels(), { basic: ['access', 'import', 'dooropen', 'messaging'], standard: ['access', 'tna', 'import', 'dooropen', 'messaging'], enterprise: ['access', 'visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'], tr_business: ['tna', 'pdf', 'import'], tr_plus: ['tna', 'pdf', 'import', 'shiftreg'] });
   // once the supplier saves the table again, it means exactly what it says
-  lic.setLevels({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] }); assert.deepEqual(lic.levels(), { basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] });
+  lic.setLevels({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] }); assert.deepEqual(lic.levels(), { basic: ['access'], standard: ['access', 'tna'], enterprise: ['access', 'tna', 'apb'], tr_business: ['tna', 'pdf', 'import'], tr_plus: ['tna', 'pdf', 'import', 'shiftreg'] });
   store.setSetting('*platform', 'levels', '');
   // the same for a Global Flexible client ticked before the upgrade, and exact once it is saved again
   store.setSetting('acme', 'licence', JSON.stringify({ level: 'flexible', features: ['apb'], maxPeople: null, maxDevices: null, term: 'monthly', ai: false }));
-  assert.deepEqual(lic.state('acme', NOW).features, ['apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports']);
+  assert.deepEqual(lic.state('acme', NOW).features, ['access', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports']); assert.equal(lic.timeOnly('acme'), false, 'ticked before access control was a module: it keeps it');
   lic.set('acme', { level: 'flexible', features: ['apb', 'occupancy'] }); assert.deepEqual(lic.state('acme', NOW).features, ['apb', 'occupancy']);
 
   // over the API
@@ -186,4 +187,40 @@ test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterpr
   lic.set('acme', { level: 'flexible', features: ['occupancy'] });
   assert.deepEqual([(await call('POST', 'areas/yard', { antiPassback: false, maxOccupancy: 20 })).status, areas.rules('acme').yard.maxOccupancy], [200, 20]);
   assert.match((await call('POST', 'areas/yard', { antiPassback: true, maxOccupancy: 20 })).json.error, /Anti-passback is not part of your licence/);
+});
+
+test('Time Register Business and Business Plus: terminals, enrolment and hours with no access control, and everyone is on every terminal', async t => {
+  const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), tna = new TnaService(svc), areas = new AreaMonitor(svc, reports);
+  svc.engine.everyone = x => lic.timeOnly(x);
+  assert.deepEqual([lic.levels().tr_business, lic.levels().tr_plus], [['tna', 'pdf', 'import'], ['tna', 'pdf', 'import', 'shiftreg']]);
+  for (const l of ['basic', 'standard', 'enterprise']) assert.ok(lic.levels()[l].includes('access'), l + ' has access control');
+  // the level table: access control cannot be ticked into a Time Register level, nor out of the other three, and a table sent without the new levels leaves them alone
+  assert.throws(() => lic.setLevels({ ...lic.levels(), tr_business: ['access', 'tna'] }), /level without access control/);
+  lic.setLevels({ basic: ['tna'], standard: ['tna'], enterprise: ['tna'] }); assert.deepEqual([lic.levels().basic, lic.levels().tr_plus], [['access', 'tna'], ['tna', 'pdf', 'import', 'shiftreg']]);
+  store.setSetting('*platform', 'levels', '');
+  // a person with no access group, and a terminal in an area: on an access level the terminal does not hold them
+  const p = svc.savePerson('acme', { firstName: 'Zed', lastName: 'Clock' }), dev = { id: 'd1', tenantId: 'acme', name: 'Gate', vendor: 'simulator', host: '10.0.0.1', areaId: 'yard' } as any;
+  lic.set('acme', { level: 'basic' }); assert.deepEqual([lic.timeOnly('acme'), eligible(p, dev, [], svc.engine.everyone('acme'))], [false, false]);
+  // on the Time Register levels it does, and the modules are the ones for time
+  lic.set('acme', { level: 'tr_business' });
+  let s = lic.state('acme', NOW); assert.deepEqual([s.levelName, s.features, lic.timeOnly('acme'), eligible(p, dev, [], svc.engine.everyone('acme'))], ['Time Register Business', ['tna', 'pdf', 'import'], true, true]);
+  assert.equal(eligible({ ...p, status: 'deleted' } as any, dev, [], true), false, 'a deleted person is still on no terminal');
+  lic.set('acme', { level: 'tr_plus' }); s = lic.state('acme', NOW); assert.deepEqual([s.levelName, s.features.includes('shiftreg'), s.features.includes('access'), lic.timeOnly('acme')], ['Time Register Business Plus', true, false, true]);
+  // Global Flexible: with Access control unticked it behaves the same; ticked, it is an access system
+  lic.set('acme', { level: 'flexible', features: ['tna'] }); assert.equal(lic.timeOnly('acme'), true);
+  lic.set('acme', { level: 'flexible', features: ['access', 'tna'] }); assert.equal(lic.timeOnly('acme'), false);
+  assert.equal(lic.timeOnly('supplier'), false); assert.equal(lic.timeOnly('nobody'), false, 'no licence set: nothing changes');
+  // the API: access groups, schedules and profiles can be read (empty pick-lists) but not made; the rest of the level works
+  await auth.createAdmin('acme', 'boss', PW, 'admin'); lic.set('acme', { level: 'tr_business' });
+  const server = createApi(svc, { auth, reports, tna, areas, licence: lic }); await new Promise<void>(r => server.listen(0, r)); t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`;
+  const tok = ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'acme', username: 'boss', password: PW }) })).json()) as any).token as string;
+  const call = async (m: string, path: string, body?: any) => { const r = await fetch(url + path, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
+  for (const [path, body] of [['groups', { name: 'G', areaIds: ['yard'] }], ['schedules', { name: 'S' }], ['profiles', { name: 'P', groupIds: [] }]] as const) {
+    const r = await call('POST', path, body); assert.equal(r.status, 403, path); assert.match(r.json.error, /Access control.* is not part of your licence \(Time Register Business\)/);
+    assert.equal((await call('GET', path)).status, 200, path + ' can still be read');
+  }
+  assert.equal((await call('GET', 'tna/shifts')).status, 200); assert.equal((await call('POST', 'people', { firstName: 'New', lastName: 'Starter' })).status, 201);
+  assert.equal((await call('GET', 'shiftreg/settings')).status, 403, 'Shift Register is the Plus level');
+  lic.set('acme', { level: 'tr_plus' }); assert.notEqual((await call('GET', 'shiftreg/settings')).status, 403, 'the licence now lets it through');
 });

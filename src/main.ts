@@ -112,6 +112,7 @@ const areas = new AreaMonitor(svc, reports);
 // Licence keys: the supplier's public key, from the environment or from licence-public.pem beside the program. Only used where there is no platform tenant.
 const licencePublic = [process.env.ACCESSCTL_LICENCE_PUBLIC_KEY ?? '', (() => { try { return readFileSync(process.env.ACCESSCTL_LICENCE_PUBLIC_KEY_FILE ?? new URL('../licence-public.pem', import.meta.url), 'utf8'); } catch { return ''; } })()].filter(Boolean);
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM, { publicKeys: licencePublic });
+svc.engine.everyone = t => licence.timeOnly(t);   // a Time Register level has no access control: every active person is on every terminal
 if (licence.keyMode) console.log(`licensed by signed keys; installation ID ${licence.installId()}`);
 const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance }, t => !!alerts.mailSettings(t));
 if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }

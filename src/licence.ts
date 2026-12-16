@@ -12,6 +12,7 @@ import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
 export const FEATURES: Record<string, string> = {
+  access: 'Access control: access groups, schedules, access profiles and the access chart',
   visitors: 'Visitors and contractors', tna: 'Time Register (time and attendance)', alerts: 'Email alerts', pdf: 'PDF reports', schedules: 'Reports emailed on a schedule',
   branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback',
   agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)', whatsapp: 'WhatsApp notices to hosts', emap: 'E-map and alarm panel',
@@ -20,14 +21,17 @@ export const FEATURES: Record<string, string> = {
   keeprecords: 'Deleted people stay on record, with biometric data kept for a set time', blocklist: 'Block list, with an alarm and a notice when a block-listed person tries', telegram: 'Telegram notices to hosts', sso: 'Single sign-on for users (Microsoft, Google or another OpenID Connect provider)', compliance: 'Certificates, medicals, inductions and permits with expiry dates', regions: 'Regions: users limited to departments and branches',
   rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems', selfenrol: 'Face enrolment from the person\'s own phone, with a changing QR code at reception', idcards: 'ID card printing, with a choice of designs and optional photo retouch', shiftreg: 'Shift Register (rostering)',
 };
-export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', flexible: 'Global Flexible' };
+export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', tr_business: 'Time Register Business', tr_plus: 'Time Register Business Plus', flexible: 'Global Flexible' };
+/** The levels for time and attendance alone: terminals, enrolment and hours, with no access control. On these, every active person is on every terminal, at all hours. */
+export const TIME_ONLY_LEVELS = ['tr_business', 'tr_plus'];
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['tna', 'pdf'], standard: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg'], enterprise: Object.keys(FEATURES) };
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['access', 'tna', 'pdf'], standard: ['access', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg'], enterprise: Object.keys(FEATURES),
+  tr_business: ['tna', 'pdf', 'import'], tr_plus: ['tna', 'pdf', 'import', 'shiftreg'] };
 /** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
 const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
 /** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,
  *  and what was split off anti-passback goes with anti-passback. Nobody loses something by an upgrade. */
-const carriedOver = (had: string[], known: string[]) => ['import', 'dooropen', 'messaging'].filter(f => !known.includes(f)).concat(['occupancy', 'apbreports'].filter(f => !known.includes(f) && had.includes('apb')));
+const carriedOver = (had: string[], known: string[]) => ['access', 'import', 'dooropen', 'messaging'].filter(f => !known.includes(f)).concat(['occupancy', 'apbreports'].filter(f => !known.includes(f) && had.includes('apb')));
 const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
 const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14, TRIAL_DAYS = 14;
 
@@ -84,8 +88,9 @@ export class LicenceService {
   setLevels(input: any, actor = 'system') {
     const next: Record<string, string[]> = {};
     for (const k of Object.keys(DEFAULT_LEVELS)) {
-      const v = input?.[k]; if (!Array.isArray(v) || !v.every(f => typeof f === 'string' && f in FEATURES)) throw new HttpError(400, `the modules for ${LEVELS[k]} are not valid`);
-      next[k] = Object.keys(FEATURES).filter(f => v.includes(f));
+      const v = input?.[k] === undefined && TIME_ONLY_LEVELS.includes(k) ? this.levels()[k] : input?.[k]; if (!Array.isArray(v) || !v.every(f => typeof f === 'string' && f in FEATURES)) throw new HttpError(400, `the modules for ${LEVELS[k]} are not valid`);
+      if (TIME_ONLY_LEVELS.includes(k) && v.includes('access')) throw new HttpError(400, `${LEVELS[k]} is the level without access control: choose Basic, Standard or Enterprise for that`);
+      next[k] = Object.keys(FEATURES).filter(f => v.includes(f) || (f === 'access' && !TIME_ONLY_LEVELS.includes(k)));   // access control is what Basic, Standard and Enterprise are: it cannot be unticked there
     }
     this.store.setSetting(PLATFORM_KEY, 'levels', JSON.stringify({ ...next, known: Object.keys(FEATURES) }));
     this.store.audit(this.platformTenant ?? PLATFORM_KEY, actor, 'licence.levels', next);
@@ -93,13 +98,13 @@ export class LicenceService {
   }
 
   get(tenant: string): Licence | undefined {
-    if (this.keyMode) { const k = this.keyOf(tenant).key; return k ? { level: k.level, features: k.features, known: k.features ? Object.keys(FEATURES) : undefined, maxPeople: k.maxPeople, maxDevices: k.maxDevices, term: k.term ?? 'annual', validTo: k.validTo, ai: k.ai === true, note: k.customer } : undefined; }
+    if (this.keyMode) { const k = this.keyOf(tenant).key; return k ? { level: k.level, features: k.features && !k.features.includes('access') ? ['access', ...k.features] : k.features, known: k.features ? Object.keys(FEATURES) : undefined, maxPeople: k.maxPeople, maxDevices: k.maxDevices, term: k.term ?? 'annual', validTo: k.validTo, ai: k.ai === true, note: k.customer } : undefined; }
     const raw = this.store.getSetting(tenant, 'licence'); return raw ? JSON.parse(raw) : undefined;
   }
   set(tenant: string, input: any, actor = 'system'): Licence {
     if (this.isPlatform(tenant)) throw new HttpError(400, 'the platform tenant needs no licence');
     if (this.keyMode) throw new HttpError(400, 'this installation is licensed by a key from the supplier: enter the key under Settings');
-    const level = String(input?.level ?? ''); if (!(level in LEVELS)) throw new HttpError(400, 'choose a level: Basic, Standard, Enterprise or Global Flexible');
+    const level = String(input?.level ?? ''); if (!(level in LEVELS)) throw new HttpError(400, 'choose a level: Basic, Standard, Enterprise, Time Register Business, Time Register Business Plus or Global Flexible');
     const limit = (v: any, what: string): number | null => {
       if (v === null || v === undefined || v === '') return null;
       const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new HttpError(400, `the number of ${what} must be a whole number, or empty for no limit`);
@@ -154,6 +159,9 @@ export class LicenceService {
     if (daysLeft <= WARN_DAYS) return { ...base, status: 'expiring', daysLeft, readOnly: false, message: overMsg ?? `The licence ends on ${lic.validTo} (${daysLeft === 0 ? 'today' : `in ${daysLeft} day(s)`}).` };
     return { ...base, status: 'active', daysLeft, readOnly: false, message: overMsg };
   }
+  /** A client on a Time Register level: no access control, so every active person belongs on every terminal. Goes by the level itself, never by a lapsed or missing licence. */
+  timeOnly(tenant: string) { if (!this.enabled || this.isPlatform(tenant)) return false; const l = this.get(tenant); if (!l) return false;
+    return l.level === 'flexible' ? !!l.features && !!l.known?.includes('access') && !l.features.includes('access') : TIME_ONLY_LEVELS.includes(l.level); }
   has(tenant: string, feature: string, now = Date.now()) { return this.state(tenant, now).features.includes(feature); }
   /** Refuse something the client's level does not include. */
   require(tenant: string, feature: string, now = Date.now()) {

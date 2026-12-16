@@ -232,7 +232,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         limitOpen(req.socket.remoteAddress ?? '?');
         return send(200, b === 'check' ? opts.selfenrol.check(body.token, body.code) : opts.selfenrol.enrol(body.token, body.code, body.photo));
       }
-      if (a === 'me' && opts.me) {                                           // employee self-service: no user sign-in; a one-time code, then the employee's own session and nothing but their own record
+      if (a === 'me' && opts.me && ['start', 'verify', 'home', 'ack', 'ask', 'withdraw', 'signout'].includes(b ?? '')) {                                           // employee self-service: no user sign-in; a one-time code, then the employee's own session and nothing but their own record
         const meSvc = opts.me, ip = req.socket.remoteAddress ?? '?';
         if (b === 'start' && m === 'POST') { limitOpen(ip); return send(200, await meSvc.start(body.tenant, body.id)); }
         if (b === 'verify' && m === 'POST') { limitLogin(ip); return send(200, meSvc.verify(body.tenant, body.id, body.code)); }
@@ -306,6 +306,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
           ['visits', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
+          : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
           : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' ? 'shiftreg'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
@@ -353,7 +354,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (a === 'settings' && b === 'licence-key' && lic) {            // on-premises: the key from the supplier
         const view = () => { const k = lic.keyOf(tenant), s = lic.state(tenant); return { keyMode: lic.keyMode, installId: lic.keyMode ? lic.installId() : null, key: k.key ? { id: k.key.id, customer: k.key.customer, level: s.levelName, maxPeople: k.key.maxPeople, maxDevices: k.key.maxDevices, validTo: k.key.validTo ?? null, issuedAt: k.key.issuedAt, boundToInstall: !!k.key.installId } : null, problem: k.problem ?? null, status: s.status, message: s.message ?? null, daysLeft: s.daysLeft ?? null, people: s.people, devices: s.devices, modules: s.features.map(f => FEATURES[f]) }; };
         if (m === 'GET') return send(200, view());
-        if (m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can enter a licence key'); lic.applyKey(tenant, body.key, actor); return send(200, view()); }
+        if (m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can enter a licence key'); const was = lic.timeOnly(tenant); lic.applyKey(tenant, body.key, actor); if (lic.timeOnly(tenant) !== was) svc.engine.configChanged(tenant); return send(200, view()); }
       }
       if (a === 'settings' && b === 'supplier-access' && m === 'GET') return send(200, { allowed: svc.store.getSetting(tenant, 'supplier.access') !== 'off' });
       if (a === 'settings' && b === 'supplier-access' && m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can change this'); svc.store.setSetting(tenant, 'supplier.access', body.allowed === false ? 'off' : 'on'); svc.store.audit(tenant, actor, 'supplier.access', { allowed: body.allowed !== false }); return send(200, { allowed: body.allowed !== false }); }
@@ -393,7 +394,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           catch (e) { svc.store.deleteSetting(name, 'licence'); throw e; }
           return send(201, { tenant: name, licence: first });
         }
-        if (b === 'tenants' && c && d === 'licence' && m === 'POST') { if (!svc.store.allTenants().includes(c)) throw new HttpError(404, 'client not found'); return send(200, lic.set(c, body, actor)); }
+        if (b === 'tenants' && c && d === 'licence' && m === 'POST') { if (!svc.store.allTenants().includes(c)) throw new HttpError(404, 'client not found'); const was = lic.timeOnly(c), saved = lic.set(c, body, actor); if (lic.timeOnly(c) !== was) svc.engine.configChanged(c);   // to or from a level without access control: who belongs on each terminal changes
+          return send(200, saved); }
         if (b === 'tenants' && c && d === 'renew' && m === 'POST') return send(200, lic.renew(c, actor));
         if (b === 'levels' && m === 'POST') return send(200, lic.setLevels(body, actor));
       }

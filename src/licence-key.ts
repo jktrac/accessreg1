@@ -9,7 +9,7 @@ import { createPublicKey, createPrivateKey, generateKeyPairSync, sign, verify, r
 
 export interface KeyLicence {
   /** Format version. */ v: 1; /** The key's own number, for the supplier's records. */ id: string;
-  customer: string; level: 'basic' | 'standard' | 'enterprise' | 'flexible';
+  customer: string; level: 'basic' | 'standard' | 'enterprise' | 'tr_business' | 'tr_plus' | 'flexible';
   /** Global Flexible: the modules. For the fixed levels, leave out. */ features?: string[];
   maxPeople: number | null; maxDevices: number | null;
   /** Last day it is valid, YYYY-MM-DD. Absent: no end date. */ validTo?: string; term?: 'monthly' | 'annual';
@@ -34,7 +34,7 @@ export function signLicence(input: Omit<KeyLicence, 'v' | 'id' | 'issuedAt'> & {
 function shapeProblem(l: any): string | undefined {
   if (!l || l.v !== 1) return 'this key is in a format this version does not know';
   if (typeof l.customer !== 'string' || !l.customer.trim()) return 'the key names no customer';
-  if (!['basic', 'standard', 'enterprise', 'flexible'].includes(l.level)) return 'the key has no valid level';
+  if (!['basic', 'standard', 'enterprise', 'tr_business', 'tr_plus', 'flexible'].includes(l.level)) return 'the key has no valid level';
   if (l.features !== undefined && (!Array.isArray(l.features) || !l.features.every((f: unknown) => typeof f === 'string'))) return 'the key\'s list of modules is not valid';
   for (const k of ['maxPeople', 'maxDevices']) if (!(l[k] === null || (Number.isInteger(l[k]) && l[k] >= 0))) return 'the key\'s limits are not valid';
   if (l.validTo !== undefined && !/^\d{4}-\d\d-\d\d$/.test(l.validTo)) return 'the key\'s end date is not valid';
