@@ -38,6 +38,7 @@ import type { TnaService } from '../tna.ts';
 import { showTimes, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
+import { INVITE_STATES, type StaffInviteService } from '../invites.ts';
 import type { WebhookService } from '../webhooks.ts';
 import { KEY_RANKS, type ApiKeyService } from '../apikeys.ts';
 import type { PrivacyService } from '../privacy.ts';
@@ -80,6 +81,7 @@ export interface ApiOptions {
   oauth?: OAuthService;
   /** Users sign in with their organisation's own sign-in (OpenID Connect). Needs `auth`. */
   /** IN/OUT Board. */ inout?: InOutService;
+  /** A host's invitations to employees and contractors. */ invites?: StaffInviteService;
   /** Emergency roll call. */ rollcall?: RollCallService; webhooks?: WebhookService; apikeys?: ApiKeyService; privacy?: PrivacyService; /** Face enrolment from the person's own phone. */ selfenrol?: SelfEnrolService; /** ID card printing. */ idcards?: IdCardService;
   sso?: SsoService; /** The address this server is reached at, where it is fixed. */ publicUrl?: string;
   /** Browser origins allowed to call /mcp (rarely needed: assistants call server to server). */
@@ -282,10 +284,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const hostOnly = me.hostPersonId;
       if (hostOnly) {
         const ok = a === 'me' || a === 'logout' || (a === 'branding' && m === 'GET') || (a === 'settings' && b === 'visitor-group' && m === 'GET')
-          || (a === 'visits' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'hosts' && m === 'GET') || (b && c === 'cancel' && m === 'POST')));
+          || (a === 'visits' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'hosts' && m === 'GET') || (b && c === 'cancel' && m === 'POST')))
+          || (a === 'invites' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'guests' && m === 'GET') || (b && c === 'cancel' && m === 'POST')));
         if (!ok) throw new HttpError(403, 'A host account can only see and book its own visitors.');
         if (a === 'visits' && b && b !== 'hosts' && (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b)?.hostPersonId !== hostOnly) throw new HttpError(404, 'visit not found');
         if (a === 'visits' && !b && m === 'POST') { body.hostPersonId = hostOnly; delete body.hostPin; }   // always for themselves, whatever was sent
+        if (a === 'invites' && !b && m === 'POST') body.hostPersonId = hostOnly;                              // a host invites to their own areas only
       }
       if (me.access) enforceAccess(me.access, me.roleName ?? 'custom', m ?? 'GET', a, b, c); // a custom role: its screens narrow what the base role allows
       // A role limited to some sites or areas: anything naming a terminal or person outside them is "not found", wherever the name appears.
@@ -308,7 +312,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       if (lic) {
         if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
-          ['visits', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
+          ['visits', 'invites', 'blacklist', 'notifications', 'permits'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
           : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' ? 'shiftreg'
@@ -826,6 +830,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (scope && !scope.hasPerson(b)) throw new HttpError(404, 'person not found');
         if (m === 'POST') return send(201, opts.selfenrol.issue(tenant, b, actor));
         if (m === 'DELETE') { opts.selfenrol.withdraw(tenant, b, actor); return send(200, { ok: true }); }
+      }
+      if (a === 'invites' && opts.invites) {                             // a host invites an employee or contractor into the host's own visitor areas
+        const iv = opts.invites, keep = scope ? (id: string) => scope.hasPerson(id) : undefined;
+        if (!b && m === 'GET') return send(200, { states: INVITE_STATES, invites: iv.list(tenant, hostOnly, keep), hosts: hostOnly ? iv.hosts(tenant).filter(h => h.id === hostOnly) : iv.hosts(tenant, keep), asHost: hostOnly ?? null });
+        if (b === 'guests' && m === 'GET') return send(200, iv.guests(tenant, url.searchParams.get('q') ?? '', hostOnly).filter(g => !keep || hostOnly || keep(g.id)));
+        if (!b && m === 'POST') { if (keep && !hostOnly && !(keep(String(body?.hostPersonId)) && keep(String(body?.guestPersonId)))) throw new HttpError(404, 'person not found'); return send(201, iv.invite(tenant, body, actor)); }
+        if (b && c === 'cancel' && m === 'POST') return send(200, iv.cancel(tenant, b, actor, hostOnly));
       }
       if (a === 'board' && opts.inout) {                                 // IN/OUT Board: each user's own views and alerts
         if (me.supplier && m !== 'GET') throw new HttpError(403, 'not available while looking into a client account');

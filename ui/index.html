@@ -308,6 +308,40 @@ let showSecretLater;
 let rcStop, rcF = { show: 'missing', q: '' }; // the roll call's own refresh, stopped whenever the screen changes; and which people it is showing
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
+/* A host's invitations to employees and contractors: a card for the Visitors screen and for a host's own screen. */
+async function inviteCard() {
+  const card = h('div', { class: 'card', id: 'iv-card' });
+  const draw = async () => {
+    let d; try { d = await api('GET', 'invites'); } catch (e) { card.replaceChildren(h('h3', {}, 'Invite a colleague'), h('p', { class: 'bad' }, e.message)); return; }
+    const pad = n => String(n).padStart(2, '0'), today = new Date(), ymd = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+    const host = h('select', { id: 'iv-host' }, d.hosts.map(x => h('option', { value: x.id }, `${x.name}: ${x.groupName}`))), areas = h('span', { class: 'mute', id: 'iv-areas', style: 'font-size:13px' });
+    const showAreas = () => { const x = d.hosts.find(y => y.id === host.value); areas.textContent = x ? `Opens: ${x.areas.length ? x.areas.join(', ') : x.groupName}` : ''; }; host.onchange = showAreas; showAreas();
+    let guest = null; const find = h('input', { id: 'iv-guest', placeholder: 'Name or employee number', autocomplete: 'off', style: 'min-width:240px' }), hits = h('div', { id: 'iv-hits' }), picked = h('span', { id: 'iv-picked', class: 'mute' }, 'Nobody chosen yet');
+    find.oninput = async () => { try { const r = find.value.trim().length < 2 ? [] : await api('GET', 'invites/guests?q=' + encodeURIComponent(find.value.trim()));
+      hits.replaceChildren(...r.filter(x => x.id !== host.value).map(x => h('button', { class: 'iv-hit', style: 'display:block;text-align:left;margin:2px 0', onclick: () => { guest = x; picked.className = ''; picked.textContent = `Inviting ${x.name}${x.department ? ' (' + x.department + ')' : ''}`; hits.replaceChildren(); find.value = ''; } }, `${x.name} · ${[x.employeeNo, x.department, x.kind === 'contractor' ? 'contractor' : ''].filter(Boolean).join(' · ')}`))); } catch { hits.replaceChildren(); } };
+    const day = h('input', { type: 'date', id: 'iv-date', value: ymd, min: ymd }), from = h('input', { type: 'time', id: 'iv-from', value: '09:00' }), to = h('input', { type: 'time', id: 'iv-to', value: '10:00' });
+    const uses = h('input', { type: 'number', id: 'iv-uses', min: '1', max: '999', placeholder: 'No limit', style: 'width:110px' }), why = h('input', { id: 'iv-why', placeholder: 'Meeting in the boardroom', maxlength: '200', style: 'min-width:260px' }), msg = h('span', { id: 'iv-msg', 'aria-live': 'polite' });
+    const send = h('button', { class: 'primary', id: 'iv-send', onclick: async () => { try {
+      if (!guest) throw new Error('Choose who to invite.'); if (!day.value || !from.value || !to.value) throw new Error('Give the date, a start time and an end time.');
+      const a = new Date(`${day.value}T${from.value}`), b = new Date(`${day.value}T${to.value}`); if (b <= a) b.setDate(b.getDate() + 1);   /* an end time before the start means it runs past midnight */
+      const r = await api('POST', 'invites', { hostPersonId: host.value, guestPersonId: guest.id, from: a.toISOString(), to: b.toISOString(), maxUses: uses.value || undefined, purpose: why.value });
+      await draw(); $('iv-msg').textContent = `${r.guestName} is invited to ${r.groupName} from ${fmt(r.from)} to ${fmt(r.to)}.`; $('iv-msg').className = 'ok';
+    } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Send invitation');
+    const cancel = i => h('button', { onclick: async () => { if (!confirm(`Cancel the invitation of ${i.guestName} to ${i.groupName}?` + (i.state === 'active' ? ' Their access there ends now.' : ''))) return; try { await api('POST', `invites/${i.id}/cancel`); draw(); } catch (e) { warn(e); } } }, 'Cancel');
+    card.replaceChildren(h('h3', {}, 'Invite a colleague'),
+      h('p', { class: 'mute' }, d.asHost ? 'Invite an employee or contractor into your own visitor areas, for a meeting say. Their access there opens at the start time and is taken away at the end. You cannot invite anyone to areas you do not host, and you cannot invite yourself.'
+        : 'A host invites an employee or contractor into the host\'s own visitor areas. The access opens at the start time and is taken away at the end, or when the number of transactions is reached. The guest keeps the access they already have.'),
+      d.hosts.length ? h('div', {},
+        h('div', { class: 'row', style: 'align-items:center' }, d.asHost ? h('span', {}, h('b', {}, 'Your areas: '), d.hosts[0].groupName) : h('label', {}, 'Host ', host), areas, d.asHost ? h('span', { hidden: '' }, host) : ''),
+        h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Who ', find), picked), hits,
+        h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Date ', day), h('label', {}, 'From ', from), h('label', {}, 'To ', to), h('label', {}, 'Transactions allowed ', uses)),
+        h('div', { class: 'row', style: 'align-items:center' }, h('label', {}, 'Reason ', why), send, msg))
+        : h('p', { class: 'mute', id: 'iv-nohosts' }, d.asHost ? 'You have no visitor areas yet. Ask an administrator to give you an access group for your visitors.' : 'Nobody is a host yet. Tick "May host visitors" on a person\'s record under People, and give them an access group for their visitors.'),
+      d.invites.length ? table(['Guest', 'Host', 'Areas', 'From', 'To', 'Transactions', 'Status', 'Reason', ''], d.invites.slice(0, 100).map(i => [i.guestName, i.hostName, i.groupName, fmt(i.from), fmt(i.to), i.maxUses ? `${i.used} of ${i.maxUses}` : String(i.used), h('span', { class: 'pill ' + (i.state === 'active' ? 'ok' : i.state === 'planned' ? '' : 'mute') }, d.states[i.state] || i.state), i.purpose || '', i.state === 'planned' || i.state === 'active' ? cancel(i) : '']))
+        : h('p', { class: 'mute' }, 'No invitations yet.'));
+  };
+  await draw(); return card;
+}
 const views = {
   async dashboard() {
     if (dashArr) holdRefresh = true;
@@ -1304,7 +1338,7 @@ const views = {
     return out;
   },
   async visitors() {
-    if (hostMode) return views.myVisitors();
+    if (hostMode) return [...(await views.myVisitors()), ...(licensed('access') ? [await inviteCard()] : [])];
     const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
       api('GET', 'settings/visitor-group'), api('GET', 'blacklist'), api('GET', 'notifications'), api('GET', 'permits/expiring?days=60'), api('GET', 'settings/host-notices')]);
     const out = [];
@@ -1357,6 +1391,7 @@ const views = {
       h('label', { style: 'display:block;font-size:13px' }, nr, ' When the visitor checks in or out at reception, or has not checked out by the end of the visit'),
       h('label', { style: 'display:block;font-size:13px;margin-top:4px' }, nd, ' At every door the visitor enters or leaves by'), h('p', {}, nmsg),
       table(['Time', 'Type', 'To', 'Message', 'Result'], notes.slice(0, 30).map(n => [fmt(n.at), KIND[n.kind] || n.kind, n.toEmail || '', h('span', { style: 'white-space:normal' }, n.message), h('span', { class: String(n.status).startsWith('not sent') ? 'bad' : 'mute' }, n.status || '')]))));
+    if (licensed('access')) out.splice(1, 0, await inviteCard());   /* straight after the visitors themselves */
     return out;
   },
   /** What a host account sees: its own visitors, and a form to book one for itself. */

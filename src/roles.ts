@@ -64,6 +64,7 @@ export function areaOf(method: string, a?: string, b?: string, c?: string): { ar
     case 'groups': return { areas: ['access'], need, lookup: get && !b };
     case 'schedules': case 'holidays': case 'areas': case 'profiles': case 'places': return { areas: ['access'], need };
     case 'reports': return { areas: b?.startsWith('tna.') ? ['reports', 'tna'] : ['reports'], need };
+    case 'invites': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };   // inviting a colleague is an add, like a visit
     case 'visits': return { areas: ['visitors'], need: method === 'POST' && !b ? 'a' : need };  // a new visit is an add; check-in, check-out and cancel are edits
     case 'blacklist': case 'notifications': case 'permits': return { areas: ['visitors'], need };
     case 'emaps': return { areas: ['emap'], need: 'v' };                         // looking at maps; drawing them is for admins, checked where it is done
