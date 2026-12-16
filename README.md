@@ -603,6 +603,11 @@ What is in it, so that nothing is empty:
 - **Visitors**: 30 hosts; visits completed, on site now, expected, cancelled and not arrived; contractor visits with permits; a visitor blacklist.
 - **Time and attendance**: seven shifts, timesheet corrections, and data for every T&A report.
 - **Four site maps** with all 100 terminals placed on them.
+- **Time Register extras**: shifts with paid tea breaks and an unpaid meal, a night shift allowance from 22:00 to 06:00, and the first half of last month approved and locked.
+- **Shift Register**: pay rates per category and a weekly budget, demand per shift, two rotating patterns, availability and leave, this week's roster published (with a change after publishing, open shifts and acknowledgements), next week in draft, and employee self-service switched on with requests waiting.
+- **People**: an extension number and an employment category for every employee and contractor.
+- **ID cards**: a format of its own for employees, contractors and visitors.
+- **IN/OUT Board**: the site gates as the edge of the site, turnstiles and gates confirming passage, three saved views each for `admin`, `reception.naledi`, `reception.megan` and `oper.lindiwe`, one alert running and one notification raised today.
 - **User accounts**: two of every user type (system admin, system operator, receptionist, system user, system support, security guard, host), two each of three custom user types (one limited to the Durban areas), and on the supplier's account two each of platform owner, platform administrator and platform technician. There is one account owner, because an account can have only one.
 
 Things to know: everything in it is invented. Every account has the same password, printed when the data is built (`DEMO_PASSWORD=...` sets your own), so this is for demonstrations on your own computer and not for a server others can reach. The data is the same on every run except that it always ends "now": build it again on the day, so that people are on site. The terminals are simulated and are loaded again at each start, which takes about two minutes in the background; the screens work meanwhile. Entries in the audit trail carry the time the data was built, not the dates of the events. Timesheet reports cover at most 63 days at a time, so the 90 days are read in two parts. People have cards and PINs but no face photos.

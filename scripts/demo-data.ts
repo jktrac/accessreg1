@@ -24,6 +24,10 @@ import { ProfileService } from '../src/profiles.ts';
 import { RoleService } from '../src/roles.ts';
 import { EmapService } from '../src/emap.ts';
 import { LicenceService } from '../src/licence.ts';
+import { ShiftRegisterService } from '../src/shiftreg.ts';
+import { SelfService } from '../src/me.ts';
+import { InOutService } from '../src/inout.ts';
+import { IdCardService } from '../src/idcards.ts';
 
 const FILE = process.argv[2] ?? 'demo-data.db', KEY = process.env.ACCESSCTL_SECRET_KEY || 'demo-data-key-not-a-secret', PW = process.env.DEMO_PASSWORD || 'Demo-Access-2026!';
 const T = 'demo', SUP = 'supplier', DAYS = 90, OFF = 120, MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
@@ -148,8 +152,9 @@ step(`${svc.holidays.list(T).length} public holidays, ${Object.keys(SCH).length}
 // =====================================================================================================================
 // 3. Time and attendance shifts and pay rules; area rules
 // =====================================================================================================================
-tna.setRules(T, { ...tna.rules(T), payHolidayNotWorked: true }, 'demo-data');
-const shift = (name: string, start: string, end: string, days: number[], breakMinutes = 60) => tna.saveShift(T, { name, start, end, days, breakMinutes, graceLateMinutes: 5, graceEarlyMinutes: 5 } as any, 'demo-data').id;
+tna.setRules(T, { ...tna.rules(T), payHolidayNotWorked: true, nightFrom: '22:00', nightTo: '06:00', nightRate: 0.15 }, 'demo-data');   // a night shift allowance with its own hours
+const shift = (name: string, start: string, end: string, days: number[], breakMinutes = 60) => tna.saveShift(T, { name, start, end, days, breakMinutes, graceLateMinutes: 5, graceEarlyMinutes: 5,
+  breaks: breakMinutes >= 60 ? [{ name: 'Morning tea', minutes: 15, paid: true }, { name: 'Lunch', minutes: breakMinutes, paid: false }, { name: 'Afternoon tea', minutes: 15, paid: true }] : breakMinutes ? [{ name: 'Tea', minutes: 15, paid: true }, { name: 'Meal', minutes: breakMinutes, paid: false }] : [] } as any, 'demo-data').id;   // paid tea breaks stay in the hours, the unpaid meal comes off
 const SH = { office: shift('Office 08:00-17:00', '08:00', '17:00', MF), day: shift('Day 06:00-14:00', '06:00', '14:00', MS, 30), afternoon: shift('Afternoon 14:00-22:00', '14:00', '22:00', MS, 30), night: shift('Night 22:00-06:00', '22:00', '06:00', [0, 1, 2, 3, 4], 30),
   security: shift('Security 06:00-18:00', '06:00', '18:00', ALL, 60), cleaner: shift('Cleaners 05:00-08:00', '05:00', '08:00', MS, 0), contractor: shift('Contractors 07:00-16:30', '07:00', '16:30', MF, 30) };
 for (const c of CAMPUSES) { areas.setRule(T, `${c.key} Site`, { antiPassback: true, forgetHours: 16 }, 'demo-data'); areas.setRule(T, `${c.key} Server Room`, { antiPassback: false, maxOccupancy: 4 }, 'demo-data'); areas.setRule(T, `${c.key} Canteen`, { antiPassback: false, maxOccupancy: 120 }, 'demo-data'); }
@@ -443,6 +448,66 @@ store.setSetting(T, 'rollcall.points', JSON.stringify(store.listDevices(T).filte
 store.setSetting(T, 'compliance.day', svc.compliance.today(T)); svc.compliance.sweep(T);                         // what is due today counts as already told: nothing is mailed about history when the app starts
 step(`${svc.compliance.types(T).length} kinds of certificate, ${svc.org.get(T).regions.length} regions, managers and supervisors for ${Object.keys(svc.org.get(T).units).length} departments and branches`);
 step(`${users.length} user accounts`);
+
+// =====================================================================================================================
+// 11. The newer modules: extensions and employment categories, approved timesheets, Shift Register, self-service,
+//     ID card formats and the IN/OUT Board
+// =====================================================================================================================
+{ const quietly = (what: string, f: () => void) => { try { f(); } catch (err: any) { console.log(`   (${what} was not made: ${err.message})`); } };
+  // ---- every employee and contractor has an extension and an employment category
+  const CAT: Record<string, string> = { office: 'permanent', day: 'permanent', afternoon: 'permanent', night: 'permanent', security: 'permanent', rotating: 'permanent', cleaner: 'part_time', contractor: 'casual' };
+  let nExt = 0; store.tx(() => { emps.forEach((e, i) => { const p = store.getPerson(T, e.id); if (!p || p.status === 'deleted') return;
+    const cat = e.kind === 'contractor' ? (i % 3 === 0 ? 'seasonal' : 'casual') : i % 17 === 0 ? 'permanent_pt' : i % 29 === 0 ? 'seasonal' : i % 23 === 0 ? 'casual' : CAT[e.pattern] ?? 'permanent';
+    store.savePerson({ ...p, extension: String(2000 + i), empCategory: cat }); nExt++; }); });
+  // ---- timesheets: the first half of last month is approved and locked; the rest still waits
+  const half = lastMonth.slice(0, 22); let appr: any = { people: 0, days: 0, skipped: [] };
+  quietly('the timesheet approval', () => { appr = tna.approve(T, { from: half[0], to: half[half.length - 1] }, 'thandi.admin', NOW); });
+  // ---- Shift Register: rates and a budget, demand, patterns, availability and leave, a published week and a draft of the next
+  const sr = new ShiftRegisterService(svc, tna); tna.roster = sr;
+  const monday = weekStart(0), nextMonday = weekStart(1), crew = staff.filter(e => e.pattern === 'day' && e.campus === CAMPUSES[0].key && e.until === '9999-12-31' && store.getPerson(T, e.id)?.status === 'active').slice(0, 30);
+  const late = staff.filter(e => e.pattern === 'afternoon' && e.campus === CAMPUSES[0].key && e.until === '9999-12-31' && store.getPerson(T, e.id)?.status === 'active').slice(0, 12);
+  quietly('the pay rates', () => sr.setPay(T, { rates: { permanent: 68, permanent_pt: 62, part_time: 55, casual: 48, seasonal: 45 }, people: Object.fromEntries(crew.slice(0, 3).map((e, i) => [e.id, 85 + i * 5])), budget: 120000, currency: 'R' }, 'demo-data'));
+  quietly('the demand', () => sr.setDemand(T, { demand: { [SH.day]: [34, 34, 34, 34, 34, 20, 0], [SH.afternoon]: [14, 14, 14, 14, 14, 8, 0], [SH.night]: [6, 6, 6, 6, 6, 0, 0] } }, 'demo-data'));
+  let fourTwo: any, threeWeek: any;
+  quietly('the patterns', () => { fourTwo = sr.savePattern(T, { name: 'Four days on, two off', cycle: [SH.day, SH.day, SH.day, SH.day, '', ''] }, 'demo-data');
+    threeWeek = sr.savePattern(T, { name: 'Day, afternoon, night by the week', cycle: [...Array(5).fill(SH.day), '', '', ...Array(5).fill(SH.afternoon), '', '', ...Array(5).fill(SH.night), '', ''] }, 'demo-data'); });
+  const spare = staff.filter(e => e.campus === CAMPUSES[0].key && !crew.includes(e) && !late.includes(e) && e.until === '9999-12-31' && store.getPerson(T, e.id)?.status === 'active');
+  spare.slice(0, 6).forEach((e, i) => quietly('an availability', () => sr.setAvailability(T, { personId: e.id, days: i % 2 ? { 5: { kind: 'none' }, 6: { kind: 'none' } } : { 0: { kind: 'none' }, 1: { kind: 'window', from: '06:00', to: '14:00' }, 3: { kind: 'window', from: '06:00', to: '14:00' } } }, 'thandi.admin')));
+  spare.slice(6, 12).forEach((e, i) => quietly('time off', () => sr.addTimeOff(T, i < 4 ? { personId: e.id, from: addDays(monday, i), to: addDays(monday, i + int(1, 6)), kind: 'leave', type: pick(['annual', 'annual', 'sick', 'family']), note: 'Approved by supervisor' } : { personId: e.id, from: addDays(nextMonday, 1), to: addDays(nextMonday, 2), kind: 'unavailable', note: 'Training course' }, 'thandi.admin', undefined, NOW)));
+  // this week: the day crew and the afternoon crew on their usual shifts, Monday to Saturday, with the open places the demand still asks for; published
+  let placed = 0; for (const [group, sid] of [[crew, SH.day], [late, SH.afternoon]] as const) for (const e of group) for (let d = 0; d < 6; d++) quietly('a shift', () => { sr.assign(T, { date: addDays(monday, d), personId: e.id, shiftId: sid }, 'oper.lindiwe'); placed++; });
+  let opened: any = {}, pub: any; quietly('the open shifts', () => { opened = sr.openFromDemand(T, monday, 'oper.lindiwe'); });
+  quietly('publishing the roster', () => { pub = sr.publish(T, monday, 'thandi.admin', NOW); });
+  // a change after publishing, so the roster shows a changed and a cancelled shift and a second version
+  quietly('a change after publishing', () => { sr.assign(T, { date: addDays(monday, 5), personId: crew[0].id, shiftId: SH.afternoon, note: 'Swapped to cover the afternoon' }, 'oper.lindiwe'); const w: any = sr.week(T, monday), gone = w.assignments?.find((a: any) => a.personId === crew[1].id && a.date === addDays(monday, 5)); if (gone) sr.remove(T, { id: gone.id, start: monday }, 'oper.lindiwe'); sr.publish(T, monday, 'thandi.admin', NOW); });
+  // next week: a draft rolled out from the pattern, staggered, with open shifts from the demand and filled by category
+  quietly('next week from the pattern', () => { if (fourTwo) sr.applyPattern(T, { patternId: fourTwo.id, from: nextMonday, weeks: 1, personIds: crew.map(e => e.id), startDay: 1, stagger: 1 }, 'oper.lindiwe'); });
+  quietly('next week\'s open shifts', () => { sr.openFromDemand(T, nextMonday, 'oper.lindiwe'); sr.fill(T, nextMonday, 'oper.lindiwe'); });
+  // ---- employee self-service: switched on, with requests waiting for a planner and one already answered
+  const me = new SelfService(svc, sr, async () => undefined); let asks = 0;
+  quietly('self-service', () => { me.setSettings(T, { enabled: true }, 'demo-data');
+    for (const [i, e] of crew.slice(4, 8).entries()) { const person = store.getPerson(T, e.id)!; const r = me.ask(T, person, { kind: 'leave', from: addDays(nextMonday, 7 + i), to: addDays(nextMonday, 8 + i), type: i % 2 ? 'family' : 'annual', note: i % 2 ? 'School event' : 'Long weekend' }, NOW - int(1, 20) * HOUR); asks++;
+      if (i === 0) void me.decide(T, { id: r.id, approve: true }, 'thandi.admin', undefined, NOW - HOUR).catch(() => undefined); } });
+  quietly('a roster acknowledgement', () => { for (const e of crew.slice(8, 20)) sr.ack(T, e.id, monday, NOW - int(1, 30) * HOUR); });
+  // ---- ID cards: a format of its own for employees, contractors and visitors
+  quietly('the ID card formats', () => new IdCardService(svc).setSettings(T, { heading: 'Demo Logistics', byKind: true, kinds: { employee: { accent: '#1c63d5' }, contractor: { accent: '#d97706' }, visitor: { accent: '#0f8a5f' } } }, 'demo-data'));
+  // ---- IN/OUT Board: the site gates are the edge of the site and the turnstiles confirm passage; views and alerts for the people at reception
+  const io = new InOutService(svc), edge = devs.filter(d => d.area.endsWith(' Site') && d.dir).map(d => d.id), turn = devs.filter(d => d.kind === 'turnstile' || d.kind === 'gate').map(d => d.id);
+  quietly('the board settings', () => io.setSettings(T, { siteName: 'Demo Logistics', tz: 'Africa/Johannesburg', perimeter: edge, passage: turn, grantAlerts: true, alertRole: 'all', areaAlertRole: 'operator' }, 'demo-data'));
+  const depts = [...new Set(staff.map(e => e.dept))].sort(), managers = hosts.slice(0, 8).map(h => h.id);
+  for (const user of ['admin', 'reception.naledi', 'reception.megan', 'oper.lindiwe']) quietly('the board views', () => {
+    io.saveView(T, user, { name: 'Main reception', all: true, layout: 'table', phoneLayout: 'list', nameFmt: 'last', columns: ['extension', 'department', 'since'], pins: managers.slice(0, 2), makeDefault: user.startsWith('reception') });
+    io.saveView(T, user, { name: 'Managers on site', people: managers, status: 'in', layout: 'list', group: false });
+    io.saveView(T, user, { name: `${depts[0]} and ${depts[1]}`, departments: depts.slice(0, 2), people: [crew[0].id, late[0]?.id].filter(Boolean), layout: 'columns', makeDefault: user === 'admin' }); });
+  // one alert still running, and one that was raised this morning, so My alerts and the bell have something to show
+  quietly('the board alerts', () => { const waitFor = store.getPerson(T, managers[2])!, came = store.getPerson(T, managers[3])!, at = new Date(NOW - 95 * MIN).toISOString(), made = new Date(NOW - 4 * HOUR).toISOString(), end = new Date(dayMs(today) + DAY).toISOString();
+    for (const user of ['admin', 'reception.naledi']) {
+      const rules = JSON.parse(store.getSetting(T, 'inout.alerts') ?? '[]'), done = { id: `demo-${user}-done`, owner: user, personId: came.id, loc: 'site', kind: 'granted', freq: 'next', expiresAt: end, email: false, state: 'completed', createdAt: made, activatedAt: made, completedBy: 'demo', fired: 1, missed: 0 };
+      store.setSetting(T, 'inout.alerts', JSON.stringify([...rules, done]));
+      store.setSetting(T, 'inout.inbox.' + user, JSON.stringify([{ id: `demo-${user}-n1`, key: 'demo|n1', ruleIds: [done.id], personId: came.id, name: `${came.firstName} ${came.lastName}`, where: ['Demo Logistics'], kind: 'granted', at, createdAt: at }]));
+      io.addAlert(T, user, 'admin', { personId: waitFor.id, kind: 'granted' }, () => true, NOW); } });
+  step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week in draft; ${asks} self-service requests; IN/OUT Board views and alerts`);
+}
 
 // ---- the terminals are simulated and empty at every start: the app sends everyone to them again when it starts in demo mode
 (store.db as any).exec('delete from outbox'); (store.db as any).exec('pragma journal_mode=delete');
