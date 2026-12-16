@@ -79,6 +79,10 @@ test('the board: presence per location, search, totals and pins (D01, D02, P01)'
   // D01: a pinned person is first, and counted once
   const main = io.saveView(T, 'anna', { name: 'Main reception', all: true, pins: [karen.id], nameFmt: 'last', layout: 'table' });
   b = io.board(T, 'anna', { viewId: main.id }, all, now()); assert.deepEqual([b.rows[0].first, b.rows.filter(r => r.id === karen.id).length, b.counts.all], ['Karen', 1, 10]);
+  // a view can show photos and email addresses; a photo is given only for someone this user may see
+  svc.savePerson(T, { ...svc.store.getPerson(T, karen.id)!, email: 'karen@corp.example' }); const withMail = io.saveView(T, 'anna', { ...main, photos: true, emails: true, columns: ['email', 'since'] });
+  b = io.board(T, 'anna', { viewId: main.id }, all, now()); assert.deepEqual([withMail.photos, withMail.emails, b.view!.columns, b.rows[0].email, b.rows[0].hasPhoto], [true, true, ['email', 'since'], 'karen@corp.example', false]);
+  assert.equal(io.photo(T, karen.id, all), null); assert.throws(() => io.photo(T, karen.id, () => false), /person not found/);
   // looking for someone outside the view never changes the view
   assert.deepEqual(io.directory(T, 'adams', all, now()).map(r => r.first), ['Jason', 'Megan']); assert.deepEqual(io.directory(T, 'a', all, now()), []);
   // activity names what happened, newest first

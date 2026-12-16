@@ -32,6 +32,7 @@ export interface View {
   layout: 'columns' | 'table' | 'list'; phoneLayout: 'columns' | 'table' | 'list'; group: boolean; nameFmt: 'first' | 'last';
   columns: string[]; sort: 'surname' | 'first' | 'department' | 'status' | 'since' | 'manual'; desc: boolean; pins: string[]; order: string[];
   status: 'all' | State; density: 'standard' | 'compact'; collapsed: string[]; rev: number; editedAt: string;
+  /** Show each person's photo, and their email address under the name. */ photos?: boolean; emails?: boolean;
 }
 export interface AlertRule {
   id: string; owner: string; personId: string; loc: string; kind: 'entry' | 'granted'; freq: 'next' | 'every';
@@ -40,7 +41,7 @@ export interface AlertRule {
 }
 export interface Notice { id: string; key: string; ruleIds: string[]; personId: string; name: string; where: string[]; kind: 'entry' | 'granted'; at: string; createdAt: string; readAt?: string; email?: 'sent' | 'failed' | 'pending'; emailError?: string }
 
-const DAY = 86_400_000, COLUMNS = ['department', 'position', 'extension', 'phone', 'branch', 'since'], MAX_VIEWS = 30, LOOKBACK = 30;
+const DAY = 86_400_000, COLUMNS = ['department', 'position', 'extension', 'phone', 'email', 'branch', 'since'], MAX_VIEWS = 30, LOOKBACK = 30;
 const tidy = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 /** Lower case, accents taken off: "Zoë" matches "zoe". */
 export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -153,7 +154,7 @@ export class InOutService {
       nameFmt: pick(input?.nameFmt, ['first', 'last'] as const, old?.nameFmt ?? 'first', 'the name format'), columns: strs(input?.columns, old?.columns ?? ['department', 'since'], 10, 'the columns').filter(c => COLUMNS.includes(c)),
       sort: pick(input?.sort, ['surname', 'first', 'department', 'status', 'since', 'manual'] as const, old?.sort ?? 'surname', 'the sort order'), desc: input?.desc === undefined ? old?.desc ?? false : input.desc === true,
       pins: strs(input?.pins, old?.pins ?? [], 200, 'the pinned people'), order: strs(input?.order, old?.order ?? [], 5000, 'the manual order'), status: pick(input?.status, ['all', 'in', 'out', 'unknown'] as const, old?.status ?? 'all', 'the status filter'),
-      density: pick(input?.density, ['standard', 'compact'] as const, old?.density ?? 'standard', 'the density'), collapsed: strs(input?.collapsed, old?.collapsed ?? [], 200, 'the collapsed groups'), rev: (old?.rev ?? 0) + 1, editedAt: new Date().toISOString() };
+      density: pick(input?.density, ['standard', 'compact'] as const, old?.density ?? 'standard', 'the density'), collapsed: strs(input?.collapsed, old?.collapsed ?? [], 200, 'the collapsed groups'), photos: input?.photos === undefined ? old?.photos ?? false : input.photos === true, emails: input?.emails === undefined ? old?.emails ?? false : input.emails === true, rev: (old?.rev ?? 0) + 1, editedAt: new Date().toISOString() };
   }
   /** Make a view, or change one. A change must carry the revision it started from: an older copy cannot silently overwrite a newer one. */
   saveView(tenant: string, owner: string, input: any): View {
@@ -186,7 +187,7 @@ export class InOutService {
   }
   private row(tenant: string, p: Person, loc: string, all: Map<string, Presence>, extra: { why?: string[]; pinned?: boolean; bell?: boolean } = {}) {
     const m = this.markAt(all.get(p.id), loc);
-    return { id: p.id, first: p.firstName, last: p.lastName, department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', branch: p.branch ?? '',
+    return { id: p.id, first: p.firstName, last: p.lastName, department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', email: p.email ?? '', hasPhoto: !!p.photoAt, branch: p.branch ?? '',
       state: (m?.s ?? 'unknown') as State, since: m?.at, evidence: m?.ev, ...extra };
   }
   /** The board for one view (or, with no view, everyone this user may see). Search and the department filter are applied before counting; the status tab only narrows the rows. */
@@ -213,6 +214,8 @@ export class InOutService {
     if (fold(search).replace(/\s/g, '').length < 2) return [];
     const all = this.presence(tenant, now); return this.staff(tenant, mine).filter(p => this.matches(p, search)).sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)).slice(0, 50).map(p => this.row(tenant, p, 'site', all));
   }
+  /** The photo of someone this user may see on a board. */
+  photo(tenant: string, id: string, mine: Mine): string | null { if (!this.staff(tenant, mine).some(p => p.id === id)) throw new HttpError(404, 'person not found'); return this.svc.getPhoto(tenant, id) ?? null; }
   /** What the name panel shows: the person, where they are, and what this user may ask to be told. */
   person(tenant: string, owner: string, role: string, id: string, mine: Mine, now = Date.now()) {
     const p = this.staff(tenant, mine).find(x => x.id === id); if (!p) throw new HttpError(404, 'person not found');
@@ -225,7 +228,7 @@ export class InOutService {
       const why = !allowed ? 'Your sign-in does not allow alerts for this location.' : !readers.length ? 'No terminal records entry here.' : !kinds.length ? 'The terminals here do not confirm that a person went through, so an entry alert cannot be offered.' : '';
       return { id: l.id, name: l.name, state: (m?.s ?? 'unknown') as State, since: m?.at, evidence: m?.ev, kinds, why };
     }).filter(l => l.id === 'site' || can(s.areaAlertRole) || l.state !== 'unknown');
-    return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', branch: p.branch ?? '', places,
+    return { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), department: p.department || 'Other', position: p.position ?? '', extension: p.extension ?? '', phone: p.phone ?? '', email: p.email ?? '', hasPhoto: !!p.photoAt, branch: p.branch ?? '', places,
       alerts: this.rules(tenant).filter(r => r.owner === owner && r.personId === id && (r.state === 'active' || r.state === 'paused')), maxDays: s.maxDays, tz: s.tz, canEmail: !!this.mail && !!this.account?.(tenant, owner)?.email };
   }
   /** Recent arrivals and departures of the people in a view, newest first. A grant without confirmed passage is called that. */

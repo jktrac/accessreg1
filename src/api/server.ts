@@ -885,6 +885,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'views' && c === 'order' && m === 'POST') return send(200, io.orderViews(tenant, actor, body?.ids));
         if (b === 'views' && c && m === 'DELETE') return send(200, io.removeView(tenant, actor, c));
         if (b === 'person' && c && m === 'GET') return send(200, io.person(tenant, actor, me.role, c, mine));
+        if (b === 'photo' && c && m === 'GET') return send(200, { photo: io.photo(tenant, c, mine) });
         if (b === 'alerts' && !c && m === 'GET') return send(200, io.myAlerts(tenant, actor, mine));
         if (b === 'alerts' && !c && m === 'POST') return send(201, io.addAlert(tenant, actor, me.role, body, mine));
         if (b === 'alerts' && c && m === 'POST') return send(200, io.changeAlert(tenant, actor, c, String(body?.action ?? '')));

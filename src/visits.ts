@@ -16,7 +16,9 @@ export interface Visit {
   /** How many door notices the host has been sent for this visit. */
   notices?: number;
   /** Pre-registration by the visitor before arriving: when, what they accepted, and their vehicle if asked. */
-  prereg?: { at: string; termsAt?: string; inductionAt?: string; vehicle?: string };
+  prereg?: { at: string; termsAt?: string; inductionAt?: string; /** Which wording of the induction, and the score. */ inductionV?: string; score?: number; /** An earlier induction that still counted. */ inductionFrom?: string; vehicle?: string; /** The number in the visitor's QR code. */ qr?: string };
+  /** Where the meeting is: the room, building and floor, for a visit booked from a room booking. */
+  place?: string;
 }
 
 export interface InviteInput {
@@ -41,6 +43,7 @@ export class VisitService {
   /** Set by the alert service so that visitor arrivals and overstays can be emailed. */
   onNotify?: (tenant: string, n: { kind: string; toEmail?: string; message: string }) => void;
   /** Something a visitor must do before check-in (pre-registration). Returns why not, or nothing. */ gate?: (tenant: string, v: Visit) => string | undefined;
+  /** A number to give the terminals as this visitor's card when none is handed over (their QR code). */ cardFor?: (tenant: string, v: Visit) => string | undefined;
   /** Told when a visit is booked. */ onInvite?: (tenant: string, v: Visit, email?: string) => void;
   constructor(svc: AccessService, secretKey: string) {
     if (!secretKey || secretKey.length < 16) throw new Error('visit service needs a secret key of at least 16 characters');
@@ -244,7 +247,8 @@ export class VisitService {
     const early = !!person.activeFrom && now < Date.parse(person.activeFrom);
     this.svc.savePerson(tenant, { ...person, status: 'active', activeFrom: early ? new Date(now).toISOString() : person.activeFrom }, actor);
     this.svc.addCredential(tenant, person.id, { type: 'qr', value: this.makePass(tenant, v), validTo: v.expectedTo }, actor);
-    if (opts.cardNumber) this.svc.addCredential(tenant, person.id, { type: 'card', value: String(opts.cardNumber), validTo: v.expectedTo }, actor);
+    const card = opts.cardNumber ?? this.cardFor?.(tenant, v);                                          // a card handed over at reception, or the number in the visitor's own QR code
+    if (card) this.svc.addCredential(tenant, person.id, { type: 'card', value: String(card), validTo: v.expectedTo }, actor);
     v.status = 'checked_in'; v.checkedInAt = new Date(now).toISOString();
     this.svc.store.saveVisit(tenant, v);
     this.svc.store.audit(tenant, actor, 'visit.checkin', { id: v.id });

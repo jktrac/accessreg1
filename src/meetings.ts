@@ -199,7 +199,7 @@ export class MeetingRoomService {
   }
   // ---- outside guests become visitors of the organiser
   /** The visitor module, as far as this needs it. Absent: guests are only listed. */
-  visitors?: { invite(tenant: string, input: any, actor: string, now: number): { visit: { id: string; personId?: string } }; cancel(tenant: string, visitId: string, actor: string): unknown; get(tenant: string, visitId: string): { status: string } | undefined };
+  visitors?: { invite(tenant: string, input: any, actor: string, now: number): { visit: { id: string; personId?: string } }; cancel(tenant: string, visitId: string, actor: string): unknown; get(tenant: string, visitId: string): { status: string } | undefined; setPlace?(tenant: string, visitId: string, place: string): void };
   /** The visits made for guests: meeting and email address to the visit, with the times it was made for. */
   private booked(tenant: string): Record<string, { visitId: string; personId: string; start: string; end: string }> { return this.read(tenant, 'meetings.visits', {}); }
   /** An address from another organisation than the organiser's. A colleague who is simply not on file is not a visitor. */
@@ -241,6 +241,7 @@ export class MeetingRoomService {
         try { const r = this.visitors.invite(tenant, { firstName, lastName, email: a, company: a.split('@')[1], hostPersonId: host.id, purpose: m.subject === 'Private meeting' ? 'Meeting' : m.subject,
             expectedFrom: new Date(Date.parse(m.start) - s.leadMinutes * MIN).toISOString(), expectedTo: new Date(Date.parse(m.end) + Math.max(1, s.exitHours) * HOUR).toISOString() }, 'meeting-register', now);
           booked[key] = { visitId: r.visit.id, personId: r.visit.personId ?? '', start: m.start, end: m.end }; changed = true;
+          const room = s.rooms.find(x => x.id === m.roomId); if (room) this.visitors.setPlace?.(tenant, r.visit.id, [room.name, room.building, room.floor ? 'Floor ' + room.floor : ''].filter(Boolean).join(', '));
         } catch (e: any) { console.error('meeting guest not booked', tenant, a.split('@')[1], String(e?.message ?? e)); } }
     }
     for (const key of Object.keys(booked)) if (!wantKeys.has(key)) drop(key);                                              // cancelled, the guest was taken off, or it is over

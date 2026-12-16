@@ -22,6 +22,10 @@
   button { display:block; width:100%; font:600 18px/1.2 inherit; padding:15px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin-top:6px; min-height:52px; } button:disabled { opacity:.5; }
   a.btn { display:inline-block; margin-top:10px; font-weight:600; color:var(--accent); }
   .err { color:var(--bad); font-weight:600; min-height:1.4em; } .ok { color:var(--ok); }
+  h3 { font-size:16px; margin:14px 0 4px; } .part { white-space:pre-wrap; margin:0 0 8px; } fieldset { border:1px solid var(--line); border-radius:10px; margin:12px 0 0; padding:10px 12px; } legend { font-weight:600; padding:0 4px; }
+  .opt { display:flex; gap:10px; align-items:flex-start; min-height:44px; padding:6px 0; font-weight:400; margin:0; } .opt input { width:22px; height:22px; flex:none; margin-top:2px; }
+  .qr { text-align:center; } .qr img { width:min(260px, 80%); background:#fff; padding:12px; border-radius:12px; } .qr b { display:block; font:600 20px/1.3 ui-monospace, Menlo, monospace; letter-spacing:.08em; margin-top:6px; }
+  dl { margin:0; } dt { font-weight:600; margin-top:8px; } dd { margin:0; white-space:pre-wrap; }
 </style>
 </head>
 <body>
@@ -31,25 +35,33 @@
 </main>
 <script>
 const root = document.getElementById('root'), token = location.hash.slice(1);
-function h(tag, attrs, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const kid of kids.flat()) e.append(kid instanceof Node ? kid : document.createTextNode(kid ?? '')); return e; }
+function h(tag, attrs, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const kid of kids.flat(4)) e.append(kid instanceof Node ? kid : document.createTextNode(kid ?? '')); return e; }
 async function api(method, body) { const r = await fetch('/api/prereg/' + encodeURIComponent(token), { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.'); return j; }
 const when = d => { const a = new Date(d.from), b = new Date(d.to), day = a.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), t = x => x.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return `${day}, ${t(a)} to ${t(b)}`; };
-function done(d, at) { root.replaceChildren(h('h1', { id: 'pr-done' }, `Thank you, ${d.firstName}`), h('p', { class: 'ok' }, 'You are registered for your visit.'), h('p', {}, `${d.host} is expecting you on ${when(d)}.`), h('p', { class: 'mute' }, 'Please report to reception when you arrive.' + (at ? ` Registered ${new Date(at).toLocaleString()}.` : ''))); }
+const where = d => { const a = d.arrival || {}; if (!a.place && !a.address && !a.parking && !a.mapUrl) return ''; return h('div', { class: 'card', id: 'pr-where' }, h('h2', {}, 'Where to come'), h('dl', {}, a.place ? [h('dt', {}, 'Meeting place'), h('dd', {}, a.place)] : '', a.address ? [h('dt', {}, 'Address'), h('dd', {}, a.address)] : '', a.parking ? [h('dt', {}, 'Parking'), h('dd', {}, a.parking)] : ''), a.mapUrl ? h('a', { class: 'btn', href: a.mapUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open the map') : ''); };
+function done(d) { root.className = ''; root.replaceChildren(h('div', { class: 'card' }, h('h1', { id: 'pr-done' }, `Thank you, ${d.firstName}`), h('p', { class: 'ok' }, 'You are registered for your visit.'), h('p', {}, `${d.host} is expecting you on ${when(d)}.`), d.qr ? '' : h('p', { class: 'mute' }, 'Please report to reception when you arrive.')),
+  d.qr ? h('div', { class: 'card qr', id: 'pr-qr' }, h('h2', {}, 'Your entry code'), h('img', { alt: 'Your QR code for the entrance', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.qr.svg) }), h('b', {}, d.qr.number),
+    h('p', { class: 'mute', style: 'margin-top:10px' }, d.qr.ready ? 'Hold this code to the scanner at the entrance.' : d.qr.how === 'self' ? 'From the start of your visit, hold this code to the scanner at the entrance. Keep this page open, or take a screenshot.' : 'Report to reception first. Once they have checked you in, hold this code to the scanner at the entrance.')) : '', where(d)); }
 async function start() {
   if (!token) return root.replaceChildren(h('h1', {}, 'This link is not complete'), h('p', {}, 'Open the link exactly as it was sent to you.'));
   let d; try { d = await api('GET'); } catch (e) { return root.replaceChildren(h('h1', {}, 'Sorry'), h('p', { id: 'pr-err' }, e.message)); }
   if (d.state === 'cancelled') return root.replaceChildren(h('h1', {}, 'This visit has been cancelled'), h('p', {}, `Please contact ${d.host} if you think this is a mistake.`));
   if (d.state === 'over') return root.replaceChildren(h('h1', {}, 'This visit is over'), h('p', {}, 'There is nothing more to do.'));
-  if (d.state === 'done') return done(d, d.doneAt);
+  if (d.state === 'done') return done(d);
   const LBL = { phone: ['Mobile number', 'tel'], company: ['Company', 'text'], vehicle: ['Vehicle registration', 'text'] }, inputs = {}, fields = [];
   for (const k of ['phone', 'company', 'vehicle']) { if (d.ask[k] === 'no') continue; const i = h('input', { type: LBL[k][1], id: 'pr-' + k, value: d.have[k] || '', autocomplete: k === 'phone' ? 'tel' : k === 'company' ? 'organization' : 'off' }); inputs[k] = i; fields.push(h('label', { for: 'pr-' + k }, LBL[k][0], d.ask[k] === 'optional' ? h('small', {}, ' (optional)') : ''), i); }
-  const section = (doc, id, words) => { if (!doc) return null; const box = h('input', { type: 'checkbox', id }); return { box, node: h('div', { class: 'card' }, h('h2', {}, doc.title), doc.text ? h('div', { class: 'doc', tabindex: '0' }, doc.text) : '', doc.url ? h('a', { class: 'btn', href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the induction in a new tab') : '', h('label', { class: 'tick' }, box, words)) }; };
+  const answers = [];
+  const section = (doc, id, words) => { if (!doc) return null; const box = h('input', { type: 'checkbox', id });
+    const parts = (doc.sections || []).map(x => [x.heading ? h('h3', {}, x.heading) : '', x.text ? h('p', { class: 'part' }, x.text) : '']);
+    const qs = (doc.questions || []).map((q, qi) => h('fieldset', { 'data-q': String(qi) }, h('legend', {}, `${qi + 1}. ${q.q}`), q.options.map((o, oi) => { const r = h('input', { type: 'radio', name: 'pr-q' + qi, value: String(oi) }); r.onchange = () => { answers[qi] = oi; }; return h('label', { class: 'opt' }, r, o); })));
+    return { box, node: h('div', { class: 'card' }, h('h2', {}, doc.title), doc.text ? h('div', { class: parts.length ? 'part' : 'doc', tabindex: '0' }, doc.text) : '', parts, doc.url ? h('a', { class: 'btn', href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the induction in a new tab') : '',
+      qs.length ? [h('h3', {}, doc.need < qs.length ? `Questions: ${doc.need} of ${qs.length} must be right` : 'Questions'), qs] : '', h('label', { class: 'tick' }, box, words)) }; };
   const terms = section(d.terms, 'pr-terms', 'I have read and accept these terms and conditions.'), ind = section(d.induction, 'pr-induction', 'I have read and understood the induction.');
   const err = h('p', { class: 'err', id: 'pr-msg', 'aria-live': 'polite' }), go = h('button', { id: 'pr-go', onclick: async () => { err.textContent = ''; go.disabled = true;
-    try { const r = await api('POST', { phone: inputs.phone?.value, company: inputs.company?.value, vehicle: inputs.vehicle?.value, acceptTerms: terms ? terms.box.checked : undefined, acceptInduction: ind ? ind.box.checked : undefined }); done(d, r.at); }
+    try { const r = await api('POST', { phone: inputs.phone?.value, company: inputs.company?.value, vehicle: inputs.vehicle?.value, acceptTerms: terms ? terms.box.checked : undefined, acceptInduction: ind ? ind.box.checked : undefined, answers: ind ? answers : undefined }); done(await api('GET')); }
     catch (e) { err.textContent = e.message; go.disabled = false; } } }, 'Register for my visit');
   root.className = ''; root.replaceChildren(h('div', { class: 'card' }, h('h1', {}, `Hello ${d.firstName}`), h('p', {}, `${d.host} is expecting you on ${when(d)}.`), d.purpose ? h('p', { class: 'mute' }, d.purpose) : '', h('p', { class: 'mute' }, 'Please complete this before you arrive.'), fields),
-    terms ? terms.node : '', ind ? ind.node : '', h('div', { class: 'card' }, go, err));
+    where(d), terms ? terms.node : '', ind ? ind.node : '', d.inductionHeld ? h('div', { class: 'card', id: 'pr-held' }, h('h2', {}, d.inductionHeld.title), h('p', { class: 'ok' }, `You completed this on ${new Date(d.inductionHeld.at).toLocaleDateString()}. It is valid until ${new Date(d.inductionHeld.until).toLocaleDateString()}, so there is no need to do it again.`)) : '', h('div', { class: 'card' }, go, err));
 }
 start();
 </script>
