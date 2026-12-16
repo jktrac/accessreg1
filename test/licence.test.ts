@@ -141,9 +141,9 @@ test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterpr
     whatsapp: 'nnY', emap: 'nnY', import: 'nYY', dooropen: 'nYY', messaging: 'nnY', occupancy: 'nnY', apbreports: 'nYY', lifecycle: 'nnY', keeprecords: 'nnY', blocklist: 'nnY', telegram: 'nnY', sso: 'nnY', compliance: 'nnY', regions: 'nnY', rollcall: 'nYY', webhooks: 'nnY', api: 'nnY', selfenrol: 'nnY', idcards: 'nYY', shiftreg: 'nYY', board: 'nYY' });
   // a level table saved before the new modules existed: what used to be in every level stays in every level, and what was split off anti-passback follows it
   store.setSetting('*platform', 'levels', JSON.stringify({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb', 'visitors'] }));
-  assert.deepEqual(lic.levels(), { basic: ['access', 'import', 'dooropen', 'messaging'], standard: ['access', 'tna', 'import', 'dooropen', 'messaging'], enterprise: ['access', 'visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'], tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg'] });
+  assert.deepEqual(lic.levels(), { basic: ['access', 'import', 'dooropen', 'messaging'], standard: ['access', 'tna', 'import', 'dooropen', 'messaging'], enterprise: ['access', 'visitors', 'tna', 'apb', 'import', 'dooropen', 'messaging', 'occupancy', 'apbreports'], tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board'] });
   // once the supplier saves the table again, it means exactly what it says
-  lic.setLevels({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] }); assert.deepEqual(lic.levels(), { basic: ['access'], standard: ['access', 'tna'], enterprise: ['access', 'tna', 'apb'], tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg'] });
+  lic.setLevels({ basic: [], standard: ['tna'], enterprise: ['tna', 'apb'] }); assert.deepEqual(lic.levels(), { basic: ['access'], standard: ['access', 'tna'], enterprise: ['access', 'tna', 'apb'], tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board'] });
   store.setSetting('*platform', 'levels', '');
   // the same for a Global Flexible client ticked before the upgrade, and exact once it is saved again
   store.setSetting('acme', 'licence', JSON.stringify({ level: 'flexible', features: ['apb'], maxPeople: null, maxDevices: null, term: 'monthly', ai: false }));
@@ -192,18 +192,18 @@ test('licence levels as JK set them (Dec 2026): what Basic, Standard and Enterpr
 test('Time Register Business and Business Plus: terminals, enrolment and hours with no access control, and everyone is on every terminal', async t => {
   const { store, svc, lic } = setup(), auth = new AuthService(store), reports = new ReportService(store), tna = new TnaService(svc), areas = new AreaMonitor(svc, reports);
   svc.engine.everyone = x => lic.timeOnly(x);
-  assert.deepEqual([lic.levels().tr_business, lic.levels().tr_plus], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards'], ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg']]);
+  assert.deepEqual([lic.levels().tr_business, lic.levels().tr_plus], [['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board'], ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board']]);
   for (const l of ['basic', 'standard', 'enterprise']) assert.ok(lic.levels()[l].includes('access'), l + ' has access control');
   // the level table: access control cannot be ticked into a Time Register level, nor out of the other three, and a table sent without the new levels leaves them alone
   assert.throws(() => lic.setLevels({ ...lic.levels(), tr_business: ['access', 'tna'] }), /level without access control/);
-  lic.setLevels({ basic: ['tna'], standard: ['tna'], enterprise: ['tna'] }); assert.deepEqual([lic.levels().basic, lic.levels().tr_plus], [['access', 'tna'], ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg']]);
+  lic.setLevels({ basic: ['tna'], standard: ['tna'], enterprise: ['tna'] }); assert.deepEqual([lic.levels().basic, lic.levels().tr_plus], [['access', 'tna'], ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board']]);
   store.setSetting('*platform', 'levels', '');
   // a person with no access group, and a terminal in an area: on an access level the terminal does not hold them
   const p = svc.savePerson('acme', { firstName: 'Zed', lastName: 'Clock' }), dev = { id: 'd1', tenantId: 'acme', name: 'Gate', vendor: 'simulator', host: '10.0.0.1', areaId: 'yard' } as any;
   lic.set('acme', { level: 'basic' }); assert.deepEqual([lic.timeOnly('acme'), eligible(p, dev, [], svc.engine.everyone('acme'))], [false, false]);
   // on the Time Register levels it does, and the modules are the ones for time
   lic.set('acme', { level: 'tr_business' });
-  let s = lic.state('acme', NOW); assert.deepEqual([s.levelName, s.features, lic.timeOnly('acme'), eligible(p, dev, [], svc.engine.everyone('acme'))], ['Time Register Business', ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards'], true, true]);
+  let s = lic.state('acme', NOW); assert.deepEqual([s.levelName, s.features, lic.timeOnly('acme'), eligible(p, dev, [], svc.engine.everyone('acme'))], ['Time Register Business', ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board'], true, true]);
   assert.equal(eligible({ ...p, status: 'deleted' } as any, dev, [], true), false, 'a deleted person is still on no terminal');
   lic.set('acme', { level: 'tr_plus' }); s = lic.state('acme', NOW); assert.deepEqual([s.levelName, s.features.includes('shiftreg'), s.features.includes('access'), lic.timeOnly('acme')], ['Time Register Business Plus', true, false, true]);
   // Global Flexible: with Access control unticked it behaves the same; ticked, it is an access system

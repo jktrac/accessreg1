@@ -417,7 +417,7 @@ Hosted assistants such as Claude do not take a pasted key. They send the person 
 
 ## IN/OUT Board
 
-A board of who is in and who is out, for a reception desk or anyone who needs to find a colleague. It is in the Standard and Enterprise levels. Open it from **IN/OUT Board** in the menu; it works on a laptop and on a phone.
+A board of who is in and who is out, for a reception desk or anyone who needs to find a colleague. It is in the Standard and Enterprise levels and in both Time Register levels. It shows employees and contractors; visitors are not on it. Open it from **IN/OUT Board** in the menu; it works on a laptop and on a phone.
 
 **Presence.** A person is IN on site after a granted swipe at an "in" terminal, and OUT after one at an "out" terminal. Each area has its own IN and OUT, so someone can be IN on site and OUT of the workshop, and each board says which location it shows. Nothing is assumed: nobody is sent home at midnight, a refused swipe changes nothing, a repeat swipe while IN keeps the first time, and an old event that arrives late does not undo a newer one. With nothing on record a person is shown as Unknown.
 
@@ -478,7 +478,7 @@ Upgrading the software never takes a module away from a client. A level table or
 
 Two levels for a client who wants time and attendance and no access control.
 
-- **Time Register Business:** terminal management, people and enrolment (face, fingerprint, card, PIN), events, the dashboard, Time Register (shifts, breaks, pay rules, timesheets, approval, payroll export), public holidays, PDF reports, CSV import, email alerts, reports emailed on a schedule, your company name and logo, and ID card printing.
+- **Time Register Business:** terminal management, people and enrolment (face, fingerprint, card, PIN), events, the dashboard, Time Register (shifts, breaks, pay rules, timesheets, approval, payroll export), public holidays, PDF reports, CSV import, email alerts, reports emailed on a schedule, your company name and logo, ID card printing and the IN/OUT Board.
 - **Time Register Business Plus:** the same, plus Shift Register (rostering) and the employee self-service page that comes with it.
 
 Neither has access control. In the product that means:

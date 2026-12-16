@@ -129,7 +129,8 @@ export class InOutService {
   }
 
   // ---- people and views
-  private staff(tenant: string, mine: Mine): Person[] { return this.svc.store.listPeople(tenant).filter(p => p.kind === 'employee' && p.status === 'active' && mine(p.id)); }
+  /** Who can be on a board: employees and contractors. Visitors have their own screen. */
+  private staff(tenant: string, mine: Mine): Person[] { return this.svc.store.listPeople(tenant).filter(p => (p.kind === 'employee' || p.kind === 'contractor') && p.status === 'active' && mine(p.id)); }
   locations(tenant: string): { id: string; name: string }[] {
     const s = this.settings(tenant);
     return [{ id: 'site', name: s.siteName }, ...this.svc.areaNames(tenant).map(a => ({ id: a, name: `${s.siteName}, ${a}` }))];

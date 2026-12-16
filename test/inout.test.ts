@@ -53,6 +53,9 @@ test('personal views: who appears, why, and what a change does (V01, V02, V03, S
   // deleting the default leaves no default, and the board opens the directory
   assert.equal(io.removeView(T, 'anna', copy.id).wasDefault, true); assert.equal(io.board(T, 'anna', {}, all).viewId, 'directory');
   assert.equal(sales.length, 8);
+  // contractors are on the board; visitors are not
+  const all0 = io.board(T, 'ben', { viewId: 'directory' }, all).counts.all; mk('Con', 'Tractor', 'Technical', { kind: 'contractor' }); mk('Vis', 'Itor', 'Technical', { kind: 'visitor' });
+  assert.equal(io.board(T, 'ben', { viewId: 'directory' }, all).counts.all, all0 + 1);
 });
 
 test('the board: presence per location, search, totals and pins (D01, D02, P01)', () => {
