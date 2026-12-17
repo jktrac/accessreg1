@@ -186,8 +186,12 @@ export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: 
   'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
   'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
   'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.scheduled': { label: 'Scheduled work', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.unscheduled': { label: 'Unscheduled work', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+  'tna.breaks': { label: 'Breaks', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
 };
 const LABELS: Record<string, string> = { date: 'Date', name: 'Name', employeeNo: 'Employee no.', shift: 'Shift', firstIn: 'First in', lastOut: 'Last out', lateMin: 'Late (min)', earlyMin: 'Early (min)',
+  scheduledHours: 'Scheduled (h)', varianceMin: 'Over or short (min)', outcome: 'Outcome', breaksTaken: 'Breaks taken', awayMin: 'Away (min)', allowedMin: 'Allowed (min)', overMin: 'Over (min)', finding: 'Finding',
   workedHours: 'Worked (h)', normalHours: 'Normal (h)', overtimeHours: 'Overtime (h)', sundayHours: 'Sunday (h)', holidayHours: 'Holiday (h)', dayType: 'Day', status: 'Status', problem: 'Problem', note: 'Note', daysWorked: 'Days worked' };
 const TNA_COLS: Record<string, string[]> = {
   timesheet: ['date', 'name', 'employeeNo', 'shift', 'firstIn', 'lastOut', 'workedHours', 'normalHours', 'overtimeHours', 'lateMin', 'earlyMin', 'status', 'note'],
@@ -195,6 +199,8 @@ const TNA_COLS: Record<string, string[]> = {
   late: ['date', 'name', 'employeeNo', 'shift', 'firstIn', 'lateMin'], early: ['date', 'name', 'employeeNo', 'shift', 'lastOut', 'earlyMin'], absent: ['date', 'name', 'employeeNo', 'shift'],
   present: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'workedHours'], overtime: ['date', 'name', 'employeeNo', 'dayType', 'overtimeHours', 'sundayHours', 'holidayHours'],
   firstinlastout: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'workedHours', 'status'], incomplete: ['date', 'name', 'employeeNo', 'firstIn', 'lastOut', 'problem'],
+  scheduled: ['date', 'name', 'employeeNo', 'shift', 'scheduledHours', 'workedHours', 'varianceMin', 'firstIn', 'lastOut', 'outcome'], unscheduled: ['date', 'name', 'employeeNo', 'dayType', 'firstIn', 'lastOut', 'workedHours', 'status'],
+  breaks: ['date', 'name', 'employeeNo', 'shift', 'breaksTaken', 'awayMin', 'allowedMin', 'overMin', 'finding'],
 };
 /** The masterfile has too many columns for a page; a PDF of it carries these. The CSV has them all. */
 const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind', 'status', 'company', 'department', 'position', 'phone', 'groups', 'expiresAt'];

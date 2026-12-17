@@ -88,6 +88,8 @@ export interface DayRow {
   normalMin: number; overtimeMin: number; sundayMin: number; holidayMin: number; lateMin: number; earlyMin: number;
   status: DayStatus; edited: boolean; note?: string;
   /** The shift was chosen from where the clockings fell, by automatic shift recognition. */ recognised?: boolean;
+  /** The day's clockings were generated: the person is on the list of people who do not clock. */ virtual?: boolean;
+  /** How many times the person clocked out and back in during the day, and the break the shift allows (paid and unpaid together). */ breaks?: number; breakAllowedMin?: number;
   /** Minutes inside the night allowance window. Present only when the allowance is set. */ nightMin?: number;
   /** Set when the day has been approved: who by and when. An approved day is kept exactly as it was approved, whatever arrives or changes afterwards. */ approvedBy?: string; approvedAt?: string;
   /** Authorisation in levels: who signed which level, in order. The first signature keeps the day as it stood; the last one seals it. */ signs?: Sign[];
@@ -105,7 +107,7 @@ export interface AuthGroup { id: string; name: string; departments: string[]; br
 export interface AuthSettings { enabled: boolean; levels: AuthLevel[]; groups: AuthGroup[]; /** A full administrator may reopen a sealed timesheet, with a reason. */ reopen: boolean }
 export interface Adjustment { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string; by: string; at: string }
 
-const DAY = 86_400_000, MIN = 60_000, MANUAL = '(by hand)';
+const DAY = 86_400_000, MIN = 60_000, MANUAL = '(by hand)', VIRTUAL = '(virtual)';
 /** The months, YYYY-MM, from one date to another. */
 const monthsOf = (from: string, to: string) => { const out: string[] = []; for (let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7)); `${y}-${String(m).padStart(2, '0')}` <= to.slice(0, 7); m === 12 ? (y++, m = 1) : m++) out.push(`${y}-${String(m).padStart(2, '0')}`); return out; };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -472,6 +474,8 @@ export class TnaService {
       .filter(e => e.type === 'access_granted' && e.userId); // every reader counts unless it is excluded: one with no direction (or 'both') is a T&A clock
     // Clockings left out by hand, and clockings added by hand. A day touched this way is marked as edited.
     const months = monthsOf(addDays(from, -back), addDays(to, 2)), ignored = new Set(months.flatMap(m => this.ignoredIn(tenant, m)).map(i => i.key)), touchedAt: { personId: string; t: number }[] = months.flatMap(m => this.ignoredIn(tenant, m)).map(i => ({ personId: i.personId, t: Date.parse(i.time) }));
+    const dirs = new Map(months.flatMap(m => this.dirIn(tenant, m)).map(x => { touchedAt.push({ personId: x.personId, t: Date.parse(x.time) }); return [x.key, x.direction] as const; }));   // clockings whose direction was changed by hand
+    const virt = this.virtualFor(tenant);
     const manual: AccessEvent[] = months.flatMap(m => this.manualIn(tenant, m)).map(p => { touchedAt.push({ personId: p.personId, t: Date.parse(p.time) }); return { deviceId: MANUAL, deviceEventId: p.id, time: p.time, type: 'access_granted', userId: p.personId, ...(p.kind === 'clock' ? {} : { direction: p.kind }) } as AccessEvent; });
     // Readers an admin has marked as not for attendance (an internal door, say) are left out.
     const excluded = new Set(this.store.listDevices(tenant).filter(d => d.excludeFromTna).map(d => d.id));
@@ -481,7 +485,7 @@ export class TnaService {
       const key = e.userId + '|' + e.deviceId, t = Date.parse(e.time), prev = lastAt.get(key);
       if (gap && prev !== undefined && t - prev < gap) continue; // a double tap: the first one counts
       lastAt.set(key, t);
-      const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
+      const turned = dirs.get(e.deviceId + '|' + e.deviceEventId), l = byPerson.get(e.userId!) ?? []; l.push(turned ? { ...e, direction: turned } : e); byPerson.set(e.userId!, l);
     }
     const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId), auth = this.authSettings(tenant), otAuth = this.otAuths(tenant, from, to, personId);
     const onLeave = this.roster?.leaveBetween?.(tenant, from, to), live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
@@ -500,8 +504,14 @@ export class TnaService {
         const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
       }
       const dayOfT = (t: number) => { const local = t + off * MIN, minutes = Math.floor((local % DAY + DAY) % DAY / MIN), d0 = new Date(local).toISOString().slice(0, 10); return minutes < 12 * 60 && nightOn(addDays(d0, -1)) ? addDays(d0, -1) : d0; }, byHand = new Set(touchedAt.filter(x => x.personId === p.id).map(x => dayOfT(x.t)));
-      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today, own?.get(p.id)); if (o.rostered && !o.shift) row.shift = '(rostered off)'; if (o.recognised) row.recognised = true;
-        if (byHand.has(d)) { row.edited = true; row.note = row.note ?? 'clockings changed by hand'; } trace?.(p.id, d, perDay.get(d) ?? []);
+      const noClock = virt?.(p);
+      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d); let evsOfDay = perDay.get(d) ?? [], made = false;
+        // Virtual clockings: someone on the list of people who do not clock gets a clock-in at the start and a clock-out at the end of each shift that is over, where they have no clocking, correction or leave that day.
+        if (noClock && !evsOfDay.length && o.shift && o.shift.days.includes(dow(d)) && !adjusts.has(p.id + '|' + d) && !onLeave?.get(p.id + '|' + d) && (noClock.holidays || !(rules.holidays.includes(d) || this.svc.holidays.is(tenant, d, 'tna')))) {
+          const a = localToMs(d, hm(o.shift.start), off), b = localToMs(d, hm(o.shift.end), off) + (hm(o.shift.end) <= hm(o.shift.start) ? DAY : 0);
+          if (b <= now) { evsOfDay = [{ deviceId: VIRTUAL, deviceEventId: d + '-in', time: new Date(a).toISOString(), type: 'access_granted', userId: p.id, direction: 'in' }, { deviceId: VIRTUAL, deviceEventId: d + '-out', time: new Date(b).toISOString(), type: 'access_granted', userId: p.id, direction: 'out' }] as AccessEvent[]; made = true; } }
+        const row = this.day(p, o.shift, d, evsOfDay, adjusts.get(p.id + '|' + d), rules, today, own?.get(p.id)); if (o.rostered && !o.shift) row.shift = '(rostered off)'; if (o.recognised) row.recognised = true; if (made) { row.virtual = true; row.note = row.note ?? 'virtual clockings: this person does not clock'; }
+        if (byHand.has(d)) { row.edited = true; row.note = row.note ?? 'clockings changed by hand'; } trace?.(p.id, d, evsOfDay);
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
         this.otPolicy(row, o.shift, otAuth.get(p.id + '|' + d), off);
         const k = kept.get(p.id + '|' + d); rows.push(k ? { ...k, ...(this.sealedAt(k, auth) ? { sealedAt: this.sealedAt(k, auth) } : {}) } : row); }
@@ -554,11 +564,11 @@ export class TnaService {
     if (shift?.countFromStart && sStart !== undefined && cFirst < sStart) cFirst = sStart;   // clocked in early: the day starts with the shift
     const span = Math.max(0, Math.round((cLast - cFirst) / MIN));
     // Time away: each clock-out that is followed by a clock-in before the day's last clock-out.
-    let away = 0, outAt: number | undefined;
+    let away = 0, nBreaks = 0, outAt: number | undefined;
     for (const m of [...ins.map(t => ({ t: snap(t, false), k: 'in' })), ...outs.map(t => ({ t: snap(t, true), k: 'out' }))].filter(m => m.t > bFirst && m.t < bLast).sort((a, b) => a.t - b.t)) {
-      if (m.k === 'out') outAt ??= m.t; else if (outAt !== undefined) { away += m.t - outAt; outAt = undefined; }
+      if (m.k === 'out') outAt ??= m.t; else if (outAt !== undefined) { away += m.t - outAt; outAt = undefined; nBreaks++; }
     }
-    row.awayMin = Math.round(away / MIN);
+    row.awayMin = Math.round(away / MIN); if (shift) { row.breaks = nBreaks; row.breakAllowedMin = shift.breakMinutes + paidBreakMinutes(shift); }
     const breakMin = Math.max(0, (shift && span >= 300 ? shift.breakMinutes : 0) - (own?.bonusBreakMin ?? 0));   // bonus break time: that much of the unpaid break is paid to this person
     // Unpaid breaks come off the hours; paid breaks do not. Where time off site is deducted, time away up to the paid breaks is allowed first.
     row.workedMin = Math.max(0, span - ((own?.count ? own.count === 'pairs' : rules.deductTimeOffSite) ? Math.max(breakMin, row.awayMin - paidBreakMinutes(shift)) : breakMin));
@@ -601,8 +611,35 @@ export class TnaService {
   // ---- single clockings: added by hand, or left out
   private manualIn(tenant: string, m: string): ManualPunch[] { try { return JSON.parse(this.store.getSetting(tenant, 'tna.punch.' + m) ?? '[]'); } catch { return []; } }
   private ignoredIn(tenant: string, m: string): IgnoredPunch[] { try { return JSON.parse(this.store.getSetting(tenant, 'tna.ignore.' + m) ?? '[]'); } catch { return []; } }
+  private dirIn(tenant: string, m: string): { key: string; personId: string; time: string; direction: 'in' | 'out'; note: string; by: string; at: string }[] { try { return JSON.parse(this.store.getSetting(tenant, 'tna.dir.' + m) ?? '[]'); } catch { return []; } }
+  /** Virtual clockings: the people who do not clock, by name, department or branch. Their days are filled in from their shift. */
+  virtualSettings(tenant: string): { enabled: boolean; holidays: boolean; people: string[]; departments: string[]; branches: string[] } {
+    let v: any = {}; try { v = JSON.parse(this.store.getSetting(tenant, 'tna.virtual') ?? '{}'); } catch { /* none */ }
+    const list = (x: unknown) => Array.isArray(x) ? x.map(String).filter(Boolean) : []; return { enabled: !!v.enabled, holidays: !!v.holidays, people: list(v.people), departments: list(v.departments), branches: list(v.branches) };
+  }
+  setVirtual(tenant: string, input: any, actor: string) {
+    const uniq = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map(v => String(v ?? '').trim()).filter(Boolean))], people = uniq(input?.people), known = new Set(this.store.listPeople(tenant).map(p => p.id));
+    if (people.some(id => !known.has(id))) throw new HttpError(400, 'a person on the list is not known'); if (people.length > 5000) throw new HttpError(400, 'at most 5000 people by name; use departments or branches for more');
+    const s = { enabled: !!input?.enabled, holidays: !!input?.holidays, people, departments: uniq(input?.departments).slice(0, 500), branches: uniq(input?.branches).slice(0, 500) };
+    this.store.setSetting(tenant, 'tna.virtual', JSON.stringify(s)); this.store.audit(tenant, actor, 'tna.virtual', { enabled: s.enabled, people: people.length, departments: s.departments.length, branches: s.branches.length, holidays: s.holidays });
+    return this.virtualSettings(tenant);
+  }
+  private virtualFor(tenant: string) { const v = this.virtualSettings(tenant); if (!v.enabled || !(v.people.length + v.departments.length + v.branches.length)) return undefined; const ids = new Set(v.people), deps = new Set(v.departments), brs = new Set(v.branches);
+    return (p: Person) => ids.has(p.id) || (!!p.department && deps.has(p.department)) || (!!p.branch && brs.has(p.branch)) ? { holidays: v.holidays } : undefined; }
+  /** Clocking colours by time of day, and short time in red, for the timesheet on screen. */
+  zones(tenant: string): { enabled: boolean; variance: boolean; zones: { from: string; to: string; colour: string; on: 'in' | 'out' | 'both'; label?: string }[] } {
+    let v: any = {}; try { v = JSON.parse(this.store.getSetting(tenant, 'tna.zones') ?? '{}'); } catch { /* none */ } return { enabled: !!v.enabled, variance: !!v.variance, zones: Array.isArray(v.zones) ? v.zones : [] };
+  }
+  setZones(tenant: string, input: any, actor: string) {
+    const HM = /^([01]\d|2[0-3]):[0-5]\d$/, zones = (Array.isArray(input?.zones) ? input.zones : []).map((z: any) => { const from = String(z?.from ?? ''), to = String(z?.to ?? ''), colour = String(z?.colour ?? '').toLowerCase(), on = z?.on === 'in' || z?.on === 'out' ? z.on : 'both', label = String(z?.label ?? '').trim().slice(0, 40);
+      if (!HM.test(from) || !HM.test(to)) throw new HttpError(400, 'a colour zone runs from one time of day to another, as HH:MM'); if (from === to) throw new HttpError(400, 'a colour zone needs a start and an end that differ'); if (!/^#[0-9a-f]{6}$/.test(colour)) throw new HttpError(400, 'choose a colour for each zone');
+      return { from, to, colour, on, ...(label ? { label } : {}) }; });
+    if (zones.length > 10) throw new HttpError(400, 'at most 10 colour zones');
+    const s = { enabled: !!input?.enabled, variance: !!input?.variance, zones }; this.store.setSetting(tenant, 'tna.zones', JSON.stringify(s)); this.store.audit(tenant, actor, 'tna.zones', { enabled: s.enabled, variance: s.variance, zones: zones.length });
+    return this.zones(tenant);
+  }
   private handMonths(tenant: string): string[] { try { return JSON.parse(this.store.getSetting(tenant, 'tna.hand.index') ?? '[]'); } catch { return []; } }
-  private putHand(tenant: string, key: 'punch' | 'ignore', m: string, list: unknown[]) { this.store.setSetting(tenant, `tna.${key}.${m}`, JSON.stringify(list)); const idx = this.handMonths(tenant); if (!idx.includes(m)) { idx.push(m); idx.sort(); this.store.setSetting(tenant, 'tna.hand.index', JSON.stringify(idx)); } }
+  private putHand(tenant: string, key: 'punch' | 'ignore' | 'dir', m: string, list: unknown[]) { this.store.setSetting(tenant, `tna.${key}.${m}`, JSON.stringify(list)); const idx = this.handMonths(tenant); if (!idx.includes(m)) { idx.push(m); idx.sort(); this.store.setSetting(tenant, 'tna.hand.index', JSON.stringify(idx)); } }
   private locked(tenant: string, personId: string, date: string, now: number) { const r = this.timesheet(tenant, date, date, personId, now)[0]; if (r && (r.approvedAt || r.sealedAt || (r.signs && r.signs.length))) throw new HttpError(409, `${date} is approved or signed for this person: take the approval off, or send the timesheet back, before changing its clockings`); }
 
   /** The clockings that count towards a person's day, with those left out by hand, for the screen where they are corrected. */
@@ -610,10 +647,11 @@ export class TnaService {
     if (!DATE.test(date)) throw new HttpError(400, 'the date must be YYYY-MM-DD'); const p = this.store.getPerson(tenant, personId); if (!p) throw new HttpError(404, 'no such person');
     const names = new Map(this.store.listDevices(tenant).map(d => [d.id, d.name])), off = this.rules(tenant).tzOffsetMinutes; let evs: AccessEvent[] = [];
     const row = this.timesheet(tenant, date, date, personId, now, (_p, d, e) => { if (d === date) evs = e; })[0];
-    const list = evs.map(e => ({ key: e.deviceId + '|' + e.deviceEventId, time: e.time, terminal: e.deviceId === MANUAL ? 'Added by hand' : names.get(e.deviceId) ?? e.deviceId, direction: e.direction === 'in' || e.direction === 'out' ? e.direction : 'clock', manual: e.deviceId === MANUAL, ignored: false, note: '' }));
+    const list = evs.map(e => ({ key: e.deviceId + '|' + e.deviceEventId, time: e.time, terminal: e.deviceId === MANUAL ? 'Added by hand' : e.deviceId === VIRTUAL ? 'Virtual: this person does not clock' : names.get(e.deviceId) ?? e.deviceId, direction: e.direction === 'in' || e.direction === 'out' ? e.direction : 'clock', manual: e.deviceId === MANUAL, virtual: e.deviceId === VIRTUAL, turned: false, ignored: false, note: '' }));
     const months = monthsOf(addDays(date, -1), addDays(date, 2)), lo = localToMs(date, 0, off), hi = localToMs(addDays(date, 1), 12 * 60, off);
     for (const m of months) for (const mp of this.manualIn(tenant, m)) { const x = list.find(l => l.key === MANUAL + '|' + mp.id); if (x) x.note = `${mp.note} (${mp.by})`; }
-    for (const m of months) for (const i of this.ignoredIn(tenant, m)) { const t = Date.parse(i.time); if (i.personId === personId && t >= lo && t < hi) list.push({ key: i.key, time: i.time, terminal: names.get(i.key.split('|')[0]) ?? i.key.split('|')[0], direction: 'clock', manual: false, ignored: true, note: `${i.note} (${i.by})` }); }
+    for (const m of months) for (const dc of this.dirIn(tenant, m)) { const x = list.find(l => l.key === dc.key); if (x) { x.turned = true; x.note = `${dc.note} (${dc.by})`; } }
+    for (const m of months) for (const i of this.ignoredIn(tenant, m)) { const t = Date.parse(i.time); if (i.personId === personId && t >= lo && t < hi) list.push({ key: i.key, time: i.time, terminal: names.get(i.key.split('|')[0]) ?? i.key.split('|')[0], direction: 'clock', manual: false, virtual: false, turned: false, ignored: true, note: `${i.note} (${i.by})` }); }
     // Where a time clock was used that day, the clock decides the hours and the entry and exit readers are not used for them.
     const byClock = list.some(l => !l.ignored && l.direction === 'clock');
     return { personId, date, row, clockings: list.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0).map(l => ({ ...l, usedForHours: !l.ignored && (!byClock || l.direction === 'clock') })) };
@@ -633,6 +671,15 @@ export class TnaService {
     const personId = String(input?.personId ?? ''), key = String(input?.key ?? ''), date = String(input?.date ?? ''); if (!DATE.test(date)) throw new HttpError(400, 'the date must be YYYY-MM-DD');
     const cur = this.clockings(tenant, personId, date, now), c = cur.clockings.find(x => x.key === key); if (!c) throw new HttpError(404, 'no such clocking on that day');
     this.locked(tenant, personId, date, now); const m = c.time.slice(0, 7);
+    if ((c as any).virtual) throw new HttpError(400, 'a virtual clocking is not a real one: correct the day, or take the person off the list of people who do not clock');
+    if (input?.direction !== undefined) {                                   // the clocking counts as a clock-in or a clock-out, whatever the terminal said; 'reset' gives it back to the terminal
+      const d = input.direction; if (d !== 'in' && d !== 'out' && d !== 'reset') throw new HttpError(400, 'a clocking counts as a clock-in or a clock-out');
+      if (c.ignored) throw new HttpError(400, 'this clocking is left out of the hours: count it again first');
+      const note = String(input?.note ?? '').trim().slice(0, 200); if (d !== 'reset' && note.length < 3) throw new HttpError(400, 'give the reason for changing the direction');
+      if (c.manual) { const list = this.manualIn(tenant, m), x = list.find(p => MANUAL + '|' + p.id === key); if (x && d !== 'reset') { x.kind = d; x.note = `${x.note}; direction changed: ${note}`.slice(0, 200); this.putHand(tenant, 'punch', m, list); } }
+      else { const list = this.dirIn(tenant, m).filter(x => x.key !== key); if (d !== 'reset') list.push({ key, personId, time: c.time, direction: d, note, by: actor, at: new Date(now).toISOString() }); this.putHand(tenant, 'dir', m, list); }
+      this.store.audit(tenant, actor, 'tna.clocking.direction', { id: personId, time: c.time, direction: d, ...(note ? { note } : {}) }); return { direction: d };
+    }
     if (c.manual) { this.putHand(tenant, 'punch', m, this.manualIn(tenant, m).filter(x => MANUAL + '|' + x.id !== key)); this.store.audit(tenant, actor, 'tna.clocking.remove', { id: personId, time: c.time }); return { removed: true }; }
     const list = this.ignoredIn(tenant, m).filter(x => x.key !== key);
     if (input?.ignore !== false) { const note = String(input?.note ?? '').trim().slice(0, 200); if (note.length < 3) throw new HttpError(400, 'give the reason for leaving the clocking out'); list.push({ key, personId, time: c.time, note, by: actor, at: new Date(now).toISOString() }); }
@@ -640,8 +687,8 @@ export class TnaService {
     return { ignored: input?.ignore !== false };
   }
   /** Privacy: the clockings added or left out by hand for a person, and their removal. */
-  handClockingsOf(tenant: string, personId: string) { const out: unknown[] = []; for (const m of this.handMonths(tenant)) out.push(...this.manualIn(tenant, m).filter(x => x.personId === personId).map(x => ({ time: x.time, kind: x.kind, note: x.note, by: x.by }))); return out; }
-  eraseHandClockings(tenant: string, personId: string) { let n = 0; for (const pre of ['tna.punch.', 'tna.ignore.']) for (const k of this.handMonths(tenant).map(m => pre + m)) { const list: any[] = JSON.parse(this.store.getSetting(tenant, k) ?? '[]'), keep = list.filter(x => x.personId !== personId); if (keep.length !== list.length) { n += list.length - keep.length; this.store.setSetting(tenant, k, JSON.stringify(keep)); } } return n; }
+  handClockingsOf(tenant: string, personId: string) { const out: unknown[] = []; for (const m of this.handMonths(tenant)) out.push(...this.dirIn(tenant, m).filter(x => x.personId === personId).map(x => ({ time: x.time, directionChangedTo: x.direction, note: x.note, by: x.by })), ...this.manualIn(tenant, m).filter(x => x.personId === personId).map(x => ({ time: x.time, kind: x.kind, note: x.note, by: x.by }))); return out; }
+  eraseHandClockings(tenant: string, personId: string) { let n = 0; for (const pre of ['tna.punch.', 'tna.ignore.', 'tna.dir.']) for (const k of this.handMonths(tenant).map(m => pre + m)) { const list: any[] = JSON.parse(this.store.getSetting(tenant, k) ?? '[]'), keep = list.filter(x => x.personId !== personId); if (keep.length !== list.length) { n += list.length - keep.length; this.store.setSetting(tenant, k, JSON.stringify(keep)); } } return n; }
 
   /** One line per person for the period: the basis of the payroll export. */
   summary(tenant: string, from: string, to: string, personId?: string, now = Date.now()) {
@@ -684,6 +731,9 @@ export class TnaService {
       case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin + (r.otPendingMin ?? 0) + (r.otIgnoredMin ?? 0) > 0).map(r => ({ ...(r.otPlannedMin || r.otUnplannedMin || r.otPendingMin || r.otIgnoredMin || r.otAuthorisedMin ? { plannedMin: short(r.otPlannedMin ?? 0), unplannedMin: short(r.otUnplannedMin ?? 0), notAuthorisedMin: short(r.otPendingMin ?? 0), ignoredMin: short(r.otIgnoredMin ?? 0) } : {}), date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));
       case 'firstinlastout': return pick(r => !!r.firstIn).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut ?? '', workedHours: hours(r.workedMin), status: r.status }));
       case 'incomplete': return pick(r => r.status === 'incomplete').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', problem: r.note }));
+      case 'scheduled': return pick(r => r.scheduledMin > 0 && r.status !== 'future').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, scheduledHours: hours(r.scheduledMin), workedHours: hours(r.workedMin), varianceMin: short(r.workedMin - r.scheduledMin), firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', outcome: r.status === 'present' ? (r.workedMin < r.scheduledMin ? 'worked short' : 'worked') : r.status === 'absent' ? 'absent' : r.status === 'incomplete' ? 'missing a clocking' : /^on leave/.test(r.note ?? '') ? r.note : r.status }));
+      case 'unscheduled': return pick(r => r.scheduledMin === 0 && (!!r.firstIn || r.workedMin > 0)).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType === 'holiday' ? 'public holiday' : r.dayType === 'sunday' ? 'Sunday' : r.shift === '(rostered off)' ? 'rostered off' : 'day off', firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', workedHours: hours(r.workedMin), status: r.status === 'incomplete' ? 'missing a clocking' : 'worked' }));
+      case 'breaks': return pick(r => !!r.firstIn && r.breaks !== undefined && (r.breaks > 0 || (r.breakAllowedMin ?? 0) > 0) && r.status !== 'future').map(r => { const over = r.awayMin - (r.breakAllowedMin ?? 0); return { date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, breaksTaken: r.breaks, awayMin: short(r.awayMin), allowedMin: short(r.breakAllowedMin ?? 0), overMin: short(Math.max(0, over)), finding: r.breaks === 0 ? 'no break clocked' : over > 0 ? 'over the allowed break' : 'within the allowed break' }; });
       case 'hours': return this.summary(tenant, from, to, f.personId, now).filter(s => !f.only || f.only.has(s.personId)).map(s => ({ name: s.name, employeeNo: s.employeeNo, daysWorked: s.daysWorked, normalHours: hours(s.normalMin), overtimeHours: hours(s.overtimeMin), sundayHours: hours(s.sundayMin), holidayHours: hours(s.holidayMin) }));
       default: throw new HttpError(404, 'unknown report');
     }

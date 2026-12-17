@@ -700,7 +700,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'shifts' && c && m === 'DELETE') { need('admin'); wrap(() => tna.deleteShift(tenant, c, actor)); return send(200, { ok: true }); }
         if (b === 'rules' && m === 'GET') return send(200, tna.rules(tenant));
         if (b === 'rules' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.setRules(tenant, body, actor))); }
-        if (b === 'timesheet' && m === 'GET') return out(mine(wrap(() => tna.timesheet(tenant, from, to, q('personId')))));
+        if (b === 'timesheet' && m === 'GET') { const rows = mine(wrap(() => tna.timesheet(tenant, from, to, q('personId'))));
+          // the employee notes of each day (sick, AWOL and so on) are shown with it
+          if (opts.notes && opts.notes.types(tenant).length) { const by = new Map<string, string[]>(); for (const n of wrap(() => opts.notes!.list(tenant, from, to, q('personId') ? { personId: q('personId')! } : {}, scope?.personIds))) { const k = n.personId + '|' + n.date; by.set(k, [...(by.get(k) ?? []), n.code + (n.text ? ': ' + n.text : '')]); }
+            if (by.size) return out(rows.map(r => { const l = by.get(r.personId + '|' + r.date); return l ? { ...r, dayNotes: l.join('; ') } : r; })); }
+          return out(rows); }
+        if (b === 'zones' && m === 'GET') return send(200, tna.zones(tenant));
+        if (b === 'zones' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => tna.setZones(tenant, body, actor))); }
+        if (b === 'virtual') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); if (m === 'GET') return send(200, tna.virtualSettings(tenant)); if (m === 'POST') return send(200, wrap(() => tna.setVirtual(tenant, body, actor))); }
         if (b === 'summary' && m === 'GET') return out(mine(wrap(() => tna.summary(tenant, from, to, q('personId')))));
         if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to, Date.now(), { only: scope?.personIds })));
         if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
