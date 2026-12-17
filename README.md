@@ -1171,6 +1171,18 @@ The first stage of bringing Time Register Business 7 (the Visual Basic product) 
 - Still to come from the legacy product: automatic shift recognition, per-employee overtime categories by day of the week, break times of day, leave hours and note types with ratings, activity codes and job costing, the named payroll formats, and an import from a legacy database.
 - Checked by automated tests (`test/payperiods.test.ts`) and in a browser on the demo data. **Not yet tried on a live site or compared day for day against the legacy program, and the rules are not legal advice: check them against your policies and the BCEA.**
 
+**Hour categories (Time Register, v0.93.0)**
+
+The client's own list of the kinds of hours it pays or records, in place of a fixed set such as Normal, OT1, OT2, OT3 and Other. With no categories set up, nothing changes.
+
+- **No limit on how many.** Settings, Time Register, Hour categories: each has a code (unique, as it goes to payroll), a name, a rate as a multiple of the hourly rate, an optional payroll code, and a Retired tick. The list has a search box, and "Add many at once" takes a pasted list, one category a line: `code, name, rate, payroll code`. The whole list is saved in one go, which the server's 1 MB limit on a request caps at several thousand categories; nothing else limits the number. Tested with 250, and in a browser with 150.
+- **What time goes to which category.** Normal time, overtime, Sunday time, public holiday time and the night allowance each go to a category you choose, and overtime can go to a different category by the day of the week it was worked on (Saturday at one rate, say). A pay group can have its own choices over the general ones. Time with no category chosen is listed under its own name (NORMAL, OVERTIME, SUNDAY, HOLIDAY, NIGHT), so nothing is lost.
+- **Hours added by hand** (Time Register screen, "Hours by category"): choose people, a category, a run of days, the days of the week and hours a day, with a note. For leave, sick leave, bulk hours, allowances and the like. They are added to the time worked and never taken from it. A day that is approved or signed takes no more, and is counted as left out. Each can be removed. Adding and removing are on the audit trail.
+- **Totals.** "Show hours by category" lists, for the dates at the top of the screen, each person's hours per category: worked, added and total, with a CSV. On the Pay period card, "By category" does the same for a pay period with the pay group's allocation and its period overtime applied: time moved to overtime goes to the overtime category, and back-fill is taken from the overtime categories with the lowest rate first. "Payroll by category (CSV)" is one line per person and category with the payroll code, rate and hours, refused on the same grounds as the payroll export.
+- **Removing a category** that has time allocated to it, or hours added by hand, is refused: retire it instead. A retired category takes no new hours and still shows in earlier periods.
+- What it does not do yet: allocation per employee (it is general or per pay group); allocation per shift; a balance for leave categories; hours taken off a category; and the ordinary timesheet, summary and payroll export by dates still show the built-in kinds of time.
+- Checked by automated tests (`test/hourcats.test.ts`) and in a browser on the demo data. **Not yet tried on a live site.**
+
 **Overtime: what a shift allows, authorisation, limits and who is approaching them (Time Register, v0.91.0)**
 
 - **Each shift says what happens to overtime** (Settings, Time Register, Shifts). This covers time past the shift and work on a rest day, a Sunday or a public holiday.
