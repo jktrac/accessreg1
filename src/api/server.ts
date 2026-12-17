@@ -37,6 +37,7 @@ import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 import type { PayPeriodService } from '../payperiods.ts';
 import type { HourCategoryService } from '../hourcats.ts';
+import type { NoteService } from '../notes.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
@@ -68,6 +69,7 @@ export interface ApiOptions {
   tna?: TnaService;
   /** Pay groups and pay periods (Time Register). */ pay?: PayPeriodService;
   /** The client's own hour categories, their allocation, and hours added by hand. */ hours?: HourCategoryService;
+  /** Employee notes, note types and the rating. */ notes?: NoteService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -644,7 +646,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' || b === 'hours' ? b + '-' + c : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : b === 'hours' ? `Hours by category ${c}` : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' || b === 'hours' ? b + '-' + c : b === 'notes' ? (c === 'ratings' ? 'ratings' : 'notes') : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : b === 'hours' ? `Hours by category ${c}` : b === 'notes' ? (c === 'ratings' ? 'Employee rating' : 'Employee notes') : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           const flat = rows.map(r => { const o: any = { ...r }; if (Array.isArray(o.signs)) o.signs = o.signs.map((x: any) => `${x.level}: ${x.by}`).join('; '); if (Array.isArray(o.notes)) o.notes = o.notes.map((x: any) => `${x.by}: ${x.text}`).join(' | '); return o; });
           const shown = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? flat : showTimes(flat, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; the payroll file the way chosen for payroll
           const chosen = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
@@ -703,6 +705,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c === 'payroll' && m === 'GET' && opts.pay) { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); const per = String(q('period') ?? ''); wrap(() => opts.pay!.payroll(tenant, per));   // refused on the same grounds as the period's payroll export
             const r = wrap(() => hrs.periodTotals(tenant, per)), pf = tna.rules(tenant).payrollTimeFormat ?? 'decimal';
             return out(r.rows.map(x => ({ payGroup: r.group.name, payPeriod: r.period.name, from: r.period.from, to: r.period.to, employeeNo: x.employeeNo, name: x.name, code: x.code, category: x.category, payrollCode: x.payrollCode, rate: x.rate, hours: showTime(x.totalMin, pf) }))); }
+        }
+        if (b === 'notes' && opts.notes) {                                  // employee notes, note types and the rating
+          const nt = opts.notes, only = scope?.personIds, plain = (rows: any[]) => rows.map(({ id: _i, personId: _p, ...r }) => r);
+          if (c === 'types' && m === 'GET') return send(200, { types: nt.types(tenant) });
+          if (c === 'types' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, { types: wrap(() => nt.setTypes(tenant, body, actor)) }); }
+          if (!c && m === 'GET') { const rows = wrap(() => nt.list(tenant, from, to, { personId: q('personId'), typeId: q('typeId') }, only)); return q('format') === 'csv' ? out(plain(rows)) : send(200, { rows }); }
+          if (!c && m === 'POST') return send(200, wrap(() => nt.add(tenant, body ?? {}, actor, Date.now(), only)));
+          if (c === 'document' && m === 'POST') return send(200, wrap(() => nt.setDocument(tenant, body ?? {}, actor, only)));
+          if (c === 'remove' && m === 'POST') { need('admin'); return send(200, wrap(() => nt.remove(tenant, body ?? {}, actor, only))); }
+          if (c === 'ratings' && m === 'GET') { const rows = wrap(() => nt.ratings(tenant, only)); return q('format') === 'csv' ? out(rows.map(({ personId: _p, ...r }) => r)) : send(200, { rows }); }
+          if (c === 'reset' && m === 'POST') { need('admin'); return send(200, wrap(() => nt.reset(tenant, body ?? {}, actor, Date.now(), only))); }
         }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }

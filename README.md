@@ -1171,6 +1171,16 @@ The first stage of bringing Time Register Business 7 (the Visual Basic product) 
 - Still to come from the legacy product: automatic shift recognition, per-employee overtime categories by day of the week, break times of day, leave hours and note types with ratings, activity codes and job costing, the named payroll formats, and an import from a legacy database.
 - Checked by automated tests (`test/payperiods.test.ts`) and in a browser on the demo data. **Not yet tried on a live site or compared day for day against the legacy program, and the rules are not legal advice: check them against your policies and the BCEA.**
 
+**Employee notes, note types and the rating (Time Register, v0.94.0)**
+
+- **Note types** (Settings, Time Register). The client's own kinds of note: sick, absent without leave, late, a warning, a commendation. No limit on how many. Each has a code, a name and points (negative for a mark against the person, positive for one in their favour), and can: reset the rating; expect a document such as a sick note; and be linked to an hour category. "Add the usual ones" puts in leave, sick leave, absent without leave, late, warning, commendation and rating reset, to change as you like.
+- **Writing a note** (Time Register screen, "Employee notes and rating"): people, a type, the day and the text. A type that expects a document records whether it was received, with its reference, who issued it and a practice number; a note whose document is outstanding shows a button to mark it received. With a type linked to an hour category, hours given with the note are added to that category for the day as well. Operators may write notes, for the people they may see; removing a note, and resetting, are for administrators.
+- **The rating.** A person's rating is the sum of the points of their notes, in date order, since the last note of a type that resets it. The rating report lists everyone on time and attendance, lowest first, with the number of notes, the last note and the date the rating counts from. "Reset ratings" writes a reset note for everyone whose rating is not nought; earlier notes are kept.
+- **Reports.** Notes for the dates at the top of the screen, and the rating, each on screen and as CSV.
+- **Privacy.** A person's notes and the hours added for them by hand are in the copy of their information, and are removed when the person is erased; an erased person is also taken out of any pay group that names them. Notes can say something about a person's health (a sick note, who issued it): keep the text to what is needed, and check your retention policy.
+- What it does not do yet: notes do not show on the timesheet or change a day's status (an absence with a note is still listed as absent); there are no leave balances (what leave pays, and the balance, stay with payroll); and no document is stored, only that it was received.
+- Checked by automated tests (`test/notes.test.ts`) and in a browser on the demo data, as an administrator and as an operator limited to a region. **Not yet tried on a live site.**
+
 **Hour categories (Time Register, v0.93.0)**
 
 The client's own list of the kinds of hours it pays or records, in place of a fixed set such as Normal, OT1, OT2, OT3 and Other. With no categories set up, nothing changes.

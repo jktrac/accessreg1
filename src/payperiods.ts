@@ -123,6 +123,9 @@ export class PayPeriodService {
       daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate, ...(r.nightFrom && r.nightTo ? { nightAllowanceHours: hours(x.nightMin ?? 0), nightAllowanceRate: r.nightRate ?? 0 } : {}) }));
   }
 
+  /** Privacy: an erased person is taken out of the pay groups that name them. */
+  forget(tenant: string, personId: string) { const s = this.settings(tenant); let n = 0; for (const g of s.groups) if (g.people.includes(personId)) { g.people = g.people.filter(x => x !== personId); n++; } if (n) this.save(tenant, s); return n; }
+
   /** Who is in which pay group, for the set-up screen: a count per group, and the people in none. */
   membership(tenant: string) {
     const s = this.settings(tenant), counts: Record<string, number> = {}; let none = 0;

@@ -28,6 +28,8 @@ export class PrivacyService {
   /** Forget the person in the departments' manager and supervisor lists. */ unlead?: (tenant: string, personId: string) => void;
   constructor(svc: AccessService) { this.svc = svc; }
 
+  /** Other parts of the system that hold something about a person: each gives a copy for the person's own request, and removes it on erasure. */
+  more?: { key: string; copy: (tenant: string, personId: string) => unknown[]; erase: (tenant: string, personId: string) => number }[];
   settings(tenant: string): PrivacySettings {
     try { const v = JSON.parse(this.svc.store.getSetting(tenant, 'privacy.settings') ?? '{}'); return { dueDays: Number.isInteger(v.dueDays) ? v.dueDays : 30, officer: v.officer || undefined, officerEmail: v.officerEmail || undefined }; } catch { return { dueDays: 30 }; }
   }
@@ -93,7 +95,7 @@ export class PrivacyService {
       record: { ...record, accessGroups: p.accessGroupIds.map(id => groups.get(id) ?? id), photosFromTerminals: Array.isArray(terminalFaces) ? terminalFaces.length : 0 },
       photoOnFile: p.photoAt ? { savedAt: p.photoAt, jpegBase64: this.svc.getPhoto(tenant, personId) } : null,
       credentials: creds, certificatesAndPermits: p.permits ?? [], plannedSuspensions: p.suspensions ?? [],
-      attendanceAdjustments: store.adjustsOfPerson(tenant, personId), visits, accessEvents: events,
+      attendanceAdjustments: store.adjustsOfPerson(tenant, personId), ...Object.fromEntries((this.more ?? []).map(m => [m.key, m.copy(tenant, personId)])), visits, accessEvents: events,
       changesMadeToTheRecord: store.auditOfPerson(tenant, personId).map(a => ({ at: a.at, by: a.actor, action: a.action })),
       userAccounts: this.accountsOf?.(tenant, personId) ?? [],
     };
@@ -128,6 +130,7 @@ export class PrivacyService {
     this.svc.engine.personChanged(tenant, personId, true);              // first: the terminals are told to delete the person (those that are offline are told when they come back)
     removed.eventsAnonymised = store.scrubEvents(tenant, personId);
     removed.attendanceAdjustments = store.deleteAdjustsOf(tenant, personId);
+    for (const m of this.more ?? []) removed[m.key] = m.erase(tenant, personId);   // hours added by hand, employee notes and the like
     let visits = 0, hosted = 0;
     for (const v of store.listVisits(tenant) as any[]) {
       if (v.personId === personId) { Object.assign(v, { personId: undefined, visitorName: 'Erased', company: undefined, anonymisedAt: new Date(now).toISOString() }); store.saveVisit(tenant, v); visits++; }

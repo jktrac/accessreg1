@@ -134,6 +134,10 @@ export class HourCategoryService {
     return { removed };
   }
 
+  // ---- privacy: what is held about a person, and its removal
+  copyOf(tenant: string, personId: string) { const cats = new Map(this.settings(tenant).categories.map(c => [c.id, c])); return this.allEntries(tenant).filter(e => e.personId === personId).map(e => ({ date: e.date, category: cats.get(e.categoryId)?.name ?? '', minutes: e.minutes, note: e.note, by: e.by, at: e.at })); }
+  eraseOf(tenant: string, personId: string) { let n = 0; for (const m of this.months(tenant)) { const list = this.month(tenant, m), keep = list.filter(e => e.personId !== personId); if (keep.length !== list.length) { n += list.length - keep.length; this.putMonth(tenant, m, keep); } } return n; }
+
   /** The allocation in force for a pay group: its own choices over the general ones. */
   allocationFor(s: HourSettings, groupId?: string): Allocation { const g = groupId ? s.groupAllocation[groupId] : undefined; return g ? { ...s.allocation, ...g, overtimeByDay: { ...(s.allocation.overtimeByDay ?? {}), ...(g.overtimeByDay ?? {}) } } : s.allocation; }
 
