@@ -59,3 +59,7 @@ test('API: the WFM dashboard gives Time Register and Shift Register figures, and
   const d2 = await a.get('/api/tna/dashboard'); assert.equal(d2.roster.nextWeek.drafts, 1); assert.equal(d2.roster.nextWeek.days[0].people, 1); assert.equal(d2.roster.nextWeek.publishedAt, null);
   assert.equal((await (await serve({})).get('/api/tna/dashboard')).roster, null);
 });
+
+test('each sub dashboard takes its drawing helpers before it draws a panel', () => {
+  for (const v of ['wfmdash', 'visdash', 'evdash']) { const body = ui.slice(ui.indexOf(`async ${v}() {`)), kit = body.indexOf('= dashKit()'), first = body.indexOf('panel('); assert.ok(kit > 0 && kit < first, v); }
+});

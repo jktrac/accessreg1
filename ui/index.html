@@ -2322,6 +2322,7 @@ const views = {
   /* The WFM dashboard: Time Register and Shift Register at a glance. It sits first under WFM. */
   async wfmdash() {
     const d = await api('GET', 'tna/dashboard'), tf = d.timeFormat, T = m => tf === 'minutes' ? `${m} min` : tf === 'decimal' ? `${(Math.round(m / 60 * 100) / 100).toFixed(2)} h` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, H = m => Math.round(m / 6) / 10;
+    const { open, shortDate, hbar, leg, stack, three, cols, panel, C, grid, head } = dashKit();
     // ---- Time Register
     const a = d.attendance, hl = d.hotlist, hotTop = Object.entries(hl.counts).sort((x, y) => y[1] - x[1]).slice(0, 4), hotMax = Math.max(1, ...hotTop.map(x => x[1])), ap = d.approve, ot = d.overtime, otAll = ot.plannedMin + ot.unplannedMin + ot.pendingMin;
     const week7 = { n: d.days.reduce((t, x) => t + x.normalMin, 0), o: d.days.reduce((t, x) => t + x.overtimeMin, 0), x: d.days.reduce((t, x) => t + x.otherMin, 0) };
@@ -2353,7 +2354,6 @@ const views = {
         panel('wd-next', `Next week, from ${shortDate(n.start)}`, 1, n.blocks > 0, [three([[ntot('people'), 'shifts rostered'], [n.drafts, 'drafts not published', true], [ntot('open'), 'open places']]), h('div', { class: 'mute', style: 'font-size:12px' }, n.version ? `Published (version ${n.version}).` + (n.drafts ? ' Changes since are waiting.' : '') : ntot('people') || n.drafts ? 'Not published yet: employees cannot see it.' : 'Nothing rostered yet.'), ntot('short') ? h('div', { class: 'bad', style: 'font-size:12px' }, `${ntot('short')} places short of demand.`) : ''], open('shiftreg', 'Open')),
         ...(w.cost ? [panel('wd-cost', 'Roster cost this week', 1, w.cost.over > 0, [h('div', { class: 'db-n' + (w.cost.over > 0 ? ' bad' : '') }, `${w.cost.currency} ${Math.round(w.cost.total).toLocaleString()}`, h('small', {}, 'forecast')), w.cost.budget ? hbar('Against budget', w.cost.total, Math.max(w.cost.budget, w.cost.total), w.cost.over > 0 ? 'bad' : '', `${Math.round(w.cost.total / w.cost.budget * 100)}%`) : h('div', { class: 'mute', style: 'font-size:12px' }, 'No budget set for the week.'),
           h('div', { class: 'mute', style: 'font-size:12px' }, (w.cost.budget ? (w.cost.over > 0 ? `${w.cost.currency} ${Math.round(w.cost.over).toLocaleString()} over the budget. ` : `${w.cost.currency} ${Math.round(-w.cost.over).toLocaleString()} under the budget. `) : '') + (w.cost.unpriced ? `${w.cost.unpriced} people have no rate and are left out.` : 'Planned shifts only: no overtime or allowances.'))], open('shiftreg', 'Open'))] : [])); }
-    const { open, shortDate, hbar, leg, stack, three, cols, panel, C, grid, head } = dashKit();
     return [h('div', { class: 'db-top' }, h('span', { class: 'mute', id: 'wd-at' }, `Updated ${new Date(d.at).toLocaleTimeString()}. ${d.people} people on time and attendance.`), h('button', { id: 'wd-refresh', onclick: () => render() }, 'Refresh')),
       head('Time Register', 'attendance, timesheets, overtime and pay'), grid('wd-tr', tr),
       ...(R ? [head('Shift Register', 'the roster for this week and next'), grid('wd-sr', sr)] : [])];
