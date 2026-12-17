@@ -1371,6 +1371,22 @@ For timesheets that several people must authorise in turn, such as a supervisor,
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
 
 
+### Rules for one person (v0.101.0)
+
+From the legacy Time Register's employee record: where one person's time is worked out differently from everyone else's. Set under **Settings, Time Register, Rules for one person**, for one person or for several at once. Every part is optional; a person with no rule, or a part left empty, follows the site's rules, their shift and their pay group exactly as before.
+
+- **How the day is counted**: first clocking to last (time off site is paid), or only the time between clocking in and out. This takes the place of the site's own setting for that person, either way round. (Legacy "CalcFirstLast".)
+- **Bonus break time**: so many minutes of the shift's unpaid break are paid to this person.
+- **Normal time up to** so many hours on a day of the week; the rest of that day's normal time is overtime. (Legacy "pay overtime after".) It applies on working days of the shift, and shows everywhere: timesheet, payroll, reports.
+- **Normal time counts as** another hour category on a day of the week or on a public holiday: a Saturday's normal time as "Saturday time", say. (Legacy "normal as".)
+- **Overtime goes to** an hour category of this person's own, in general or by the day of the week; and likewise their Sunday, public holiday and night time.
+- **A limit on normal time in a pay period** of this person's own, in place of the pay group's. (Legacy "personal spill-over".)
+- **Leave reduces the limit**: an hour category can be marked "Reduces the period limit" (Settings, Hour categories). Hours added by hand in such a category take that much off the person's limit for that pay period, so a 40-hour week with a day's leave turns to overtime after 32 hours worked. (Legacy "ReduceMax".)
+
+The category parts act on hours by category, the pay period card's "By category", job costing and the payroll file formats; they need hour categories to exist. A change applies to days not yet approved: an approved day stays as it was approved. A person's rule is in the copy of their personal information and goes with their erasure, and every change is audited.
+
+API: `GET /api/tna/personrules` (everyone's, or `?personId=`), `POST /api/tna/personrules` with `personIds` and `rule` (an empty rule takes it off).
+
 ### Job costing (v0.100.0)
 
 From the legacy Time Register's "activity mode": it says what each day's hours were for, so they can be costed to a job. It is off until switched on under **Settings, Time Register, Job costing**, and it never changes anyone's hours.

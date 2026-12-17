@@ -45,6 +45,8 @@ export function periodOvertime(normalMin: number, overtimeMin: number, g: Pick<P
 
 export class PayPeriodService {
   private svc: AccessService; private tna: TnaService;
+  /** A person's own limit on normal time in a period, where they have one or where leave reduces it. Unset: the pay group's limit. */
+  limitFor?: (tenant: string, personId: string, group: Pick<PayGroup, 'normalLimitMin'>, from: string, to: string) => number | undefined;
   constructor(svc: AccessService, tna: TnaService) { this.svc = svc; this.tna = tna; }
   private get store() { return this.svc.store; }
 
@@ -109,7 +111,7 @@ export class PayPeriodService {
   summary(tenant: string, periodId: string, now = Date.now(), only?: Set<string>) {
     const { s, period, group } = this.find(tenant, periodId), people = new Map(this.store.listPeople(tenant).map(p => [p.id, p]));
     const rows = this.tna.summary(tenant, period.from, period.to, undefined, now).filter((r: any) => { const p = people.get(r.personId); return !!p && this.groupOf(p, s.groups)?.id === group.id && (!only || only.has(r.personId)); });
-    return { period, group, rows: rows.map((r: any) => { const a = periodOvertime(r.normalMin, r.overtimeMin, group); return { ...r, workedNormalMin: r.normalMin, workedOvertimeMin: r.overtimeMin, ...a }; }) };
+    return { period, group, rows: rows.map((r: any) => { const limit = this.limitFor ? this.limitFor(tenant, r.personId, group, period.from, period.to) : group.normalLimitMin, a = periodOvertime(r.normalMin, r.overtimeMin, { ...group, normalLimitMin: limit }); return { ...r, workedNormalMin: r.normalMin, workedOvertimeMin: r.overtimeMin, ...a, ...(limit !== group.normalLimitMin ? { normalLimitMin: limit } : {}) }; }) };
   }
 
   /** Payroll rows for a pay period, refused on the same grounds as the ordinary payroll export: a missing clocking, or days not approved or sealed where that is required. */

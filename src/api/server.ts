@@ -42,6 +42,7 @@ import type { NoteService } from '../notes.ts';
 import type { RecognitionService } from '../recognise.ts';
 import type { PayFormatService } from '../payformats.ts';
 import type { JobCostService } from '../jobcost.ts';
+import type { PersonRuleService } from '../personrules.ts';
 import { COST_COLUMNS } from '../jobcost.ts';
 import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
@@ -79,6 +80,7 @@ export interface ApiOptions {
   /** Automatic shift recognition. */ recognise?: RecognitionService;
   /** The legacy payroll file formats. */ payformats?: PayFormatService;
   /** Job costing: activities, projects, and what each day's hours were for. */ jobcost?: JobCostService;
+  /** Time rules for one person where they differ from everyone else's. */ personRules?: PersonRuleService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -767,6 +769,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (!c && m === 'GET') return send(200, view());
           if (!c && m === 'POST') { wrap(() => pf.set(tenant, body, actor)); return send(200, view()); }
           if (c === 'file' && m === 'GET') return send(200, wrap(() => pf.file(tenant, String(q('format') ?? ''), String(q('period') ?? ''), actor, Date.now(), { week: q('week') ?? undefined })));
+        }
+        if (b === 'personrules' && opts.personRules) {                       // time rules for one person where they differ from everyone else's
+          const pr = opts.personRules;
+          if (!c && m === 'GET') { const pid = q('personId'); if (pid) { if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person'); return send(200, { rule: pr.of(tenant, pid) }); } return send(200, { rows: pr.list(tenant, scope?.personIds) }); }
+          if (!c && m === 'POST') { need('admin'); const ids: string[] = Array.isArray(body?.personIds) ? body.personIds : [body?.personId]; if (scope && ids.some(id => !scope.hasPerson(String(id)))) throw new HttpError(404, 'no such person'); return send(200, wrap(() => pr.set(tenant, body ?? {}, actor))); }
         }
         if (b === 'jobcost' && opts.jobcost) {                               // job costing: activities, projects, and what each day's hours were for
           const jc = opts.jobcost, only = scope?.personIds;
