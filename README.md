@@ -1171,6 +1171,17 @@ The first stage of bringing Time Register Business 7 (the Visual Basic product) 
 - Still to come from the legacy product: automatic shift recognition, per-employee overtime categories by day of the week, break times of day, leave hours and note types with ratings, activity codes and job costing, the named payroll formats, and an import from a legacy database.
 - Checked by automated tests (`test/payperiods.test.ts`) and in a browser on the demo data. **Not yet tried on a live site or compared day for day against the legacy program, and the rules are not legal advice: check them against your policies and the BCEA.**
 
+**Single clockings by hand, and break times of day (Time Register, v0.95.0)**
+
+- **Clockings of a day** (Time Register screen, administrators). Choose a person and a day to see every clocking that counts towards it: the time, the terminal, whether it is a clock-in, a clock-out or a plain clocking, and whether it is used for the hours. Where a time clock was used that day the clock decides the hours, and the entry and exit readers are listed as not used.
+  - *Add a clocking* that is missing, at a time, as a clock-in, a clock-out or a plain clocking that takes its turn with the others, with a reason. For a night shift, tick "the next day" for a time after midnight.
+  - *Leave out* a clocking made by mistake, with a reason; *Count again* puts it back. A terminal's clocking is never deleted: it stays in the door history and in this list.
+  - *Remove* a clocking that was added by hand.
+  - A day changed this way shows as edited on the timesheet. A day that is approved or signed refuses changes until the approval is taken off or the timesheet is sent back. Every change is on the audit trail. "Correct a day" (first-in and last-out) still works as before and wins over the clockings where both are used.
+- **Break times of day** (each shift, under "Counting the day"). Up to 8, each from a time to a time, at most 4 hours. A clock-out inside one counts as made at its start, and a clock-in inside one as made at its end, so nobody gains or loses by clocking a few minutes into a break. It applies to the first clock-in, the last clock-out and the time away in between; the clockings shown stay as they were made. This is separate from the shift's breaks in minutes, which still say what is paid and unpaid.
+- **Privacy.** Clockings added or left out by hand for a person are in the copy of their information and are removed when the person is erased.
+- Checked by automated tests (`test/clockings.test.ts`) and in a browser on the demo data. **Not yet tried on a live site.**
+
 **Employee notes, note types and the rating (Time Register, v0.94.0)**
 
 - **Note types** (Settings, Time Register). The client's own kinds of note: sick, absent without leave, late, a warning, a commendation. No limit on how many. Each has a code, a name and points (negative for a mark against the person, positive for one in their favour), and can: reset the rating; expect a document such as a sick note; and be linked to an hour category. "Add the usual ones" puts in leave, sick leave, absent without leave, late, warning, commendation and rating reset, to change as you like.

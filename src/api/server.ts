@@ -717,6 +717,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c === 'ratings' && m === 'GET') { const rows = wrap(() => nt.ratings(tenant, only)); return q('format') === 'csv' ? out(rows.map(({ personId: _p, ...r }) => r)) : send(200, { rows }); }
           if (c === 'reset' && m === 'POST') { need('admin'); return send(200, wrap(() => nt.reset(tenant, body ?? {}, actor, Date.now(), only))); }
         }
+        if (b === 'clockings') {                                             // the clockings of one person's day, and changing them by hand
+          const pid = String(q('personId') ?? body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person');
+          if (!c && m === 'GET') return send(200, wrap(() => tna.clockings(tenant, pid, String(q('date') ?? today))));
+          if (!c && m === 'POST') { need('admin'); return send(200, wrap(() => tna.addClocking(tenant, body ?? {}, actor))); }
+          if (c === 'set' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.setClocking(tenant, body ?? {}, actor))); }
+        }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }
