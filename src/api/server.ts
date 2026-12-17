@@ -35,7 +35,7 @@ import { TENANT_TYPES, PLATFORM_TYPES } from '../usertypes.ts';
 import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
-import { showTimes, TIME_UNIT } from '../tna.ts';
+import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
 import { INVITE_STATES, type StaffInviteService } from '../invites.ts';
@@ -656,6 +656,8 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to, Date.now(), { only: scope?.personIds })));
         if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
         if ((b === 'approve' || b === 'unapprove') && m === 'POST') { need('admin'); const only = scope?.personIds; return send(200, wrap(() => b === 'approve' ? tna.approve(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, Date.now(), only) : tna.unapprove(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, only))); }
+        if (b === 'hotlist' && m === 'GET') { const r = wrap(() => tna.hotlist(tenant, from, to, actor, { own: q('own') !== '0', type: q('type'), personId: q('personId') }, Date.now(), scope?.personIds));
+          return q('format') === 'csv' ? out(r.rows.map((x: any) => ({ date: x.date, name: x.name, employeeNo: x.employeeNo, department: x.department, group: x.group, shift: x.shift, firstIn: x.firstIn ?? '', lastOut: x.lastOut ?? '', scheduledMin: x.scheduledMin, workedMin: x.workedMin, issues: x.issues.map((i: any) => i.label + (i.minutes ? ` (${showTime(i.minutes, tna.rules(tenant).timeFormat ?? 'minutes')}${tna.rules(tenant).timeFormat ? '' : ' min'})` : '')).join('; ') }))) : send(200, r); }
         if (b === 'auth') {                                             // authorisation in levels: the users named for a level sign it, whatever their user type
           const full = me.role === 'admin' && !me.access, only = scope?.personIds, per = { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds };
           if (c === 'settings' && m === 'GET') { need('admin'); return send(200, tna.authSettings(tenant)); }

@@ -31,6 +31,8 @@ export interface TnaRules {
   payrollNeedsApproval?: boolean;
   /** How the payroll export writes time. Unset: hours and decimals, as before. */
   payrollTimeFormat?: TimeFormat;
+  /** Hotlist: paid time this many minutes or more below the shift is short time. Unset: 15. */
+  hotlistShortMinutes?: number;
   /** How lengths of time are shown on timesheets and reports. Absent: as before the choice existed (hours as decimals on reports, late and early and the timesheet in minutes). The payroll export is always in hours and decimals. */
   timeFormat?: TimeFormat;
   /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
@@ -77,6 +79,8 @@ export function joined(parts: Shift[]): Shift {
 export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
 /** How a length of time is shown: whole minutes (510), hours and minutes (8:30), or hours with decimals (8.5). */
 export type TimeFormat = 'minutes' | 'hm' | 'decimal';
+/** What puts a day on the hotlist, in the order they are listed. */
+export const HOT_TYPES: Record<string, string> = { missing: 'Missing clocking', noshift: 'No shift', absent: 'Absent', short: 'Short time', overtime: 'Overtime', restday: 'Rest day, Sunday or holiday', late: 'Late', early: 'Left early', corrected: 'Corrected by hand' };
 export const TIME_FORMATS: Record<TimeFormat, string> = { minutes: 'Minutes (510)', hm: 'Hours and minutes (8:30)', decimal: 'Hours and decimals (8.50)' };
 export const TIME_UNIT: Record<TimeFormat, string> = { minutes: 'min', hm: 'h:mm', decimal: 'h' };
 export function showTime(min: number, f: TimeFormat = 'decimal'): number | string {
@@ -104,6 +108,7 @@ export class TnaService {
     const r = { ...this.rules(tenant), ...input };
     if ((r.timeFormat as any) === '' || r.timeFormat === null) delete r.timeFormat;
     if (r.timeFormat !== undefined && !(r.timeFormat in TIME_FORMATS)) throw new HttpError(400, 'show time as minutes, hours and minutes, or hours and decimals');
+    if (r.hotlistShortMinutes !== undefined) { r.hotlistShortMinutes = Number(r.hotlistShortMinutes); if (!Number.isInteger(r.hotlistShortMinutes) || r.hotlistShortMinutes < 1 || r.hotlistShortMinutes > 240) throw new HttpError(400, 'short time on the hotlist starts at 1 to 240 minutes'); }
     if ((r.payrollTimeFormat as any) === '' || r.payrollTimeFormat === null) delete r.payrollTimeFormat;
     if (r.payrollTimeFormat !== undefined && !(r.payrollTimeFormat in TIME_FORMATS)) throw new HttpError(400, 'the payroll export shows time as minutes, hours and minutes, or hours and decimals');
     r.nightFrom = r.nightFrom || ''; r.nightTo = r.nightTo || ''; if (!!r.nightFrom !== !!r.nightTo) throw new HttpError(400, 'the night allowance needs both a start and an end time, or neither');
@@ -257,6 +262,38 @@ export class TnaService {
     const p = this.people(tenant).get(pid); if (!p || (only && !only.has(pid))) throw new HttpError(404, 'person not found'); if (!this.mayTouch(this.groupOf(p, this.authSettings(tenant)), actor, admin)) throw new HttpError(403, 'You are not named to authorise timesheets for this person.');
     const month = date.slice(0, 7), doc = this.apprDoc(tenant, month, pid), day = doc[date]; if (!day) throw new HttpError(409, 'This day has not been authorised yet. Until it is, use a correction; a note is for a day whose hours can no longer change.');
     day.notes = [...(day.notes ?? []), { by: actor, at: new Date(now).toISOString(), text }].slice(-50); this.store.setSetting(tenant, `tna.appr.${month}.${pid}`, JSON.stringify(doc)); this.store.audit(tenant, actor, 'tna.auth.note', { personId: pid, date }); return { notes: day.notes };
+  }
+
+  // ---- the hotlist: only the days that need someone to look, for the people this user looks after
+  /** The people a user looks after: those in the authorisation groups that name the user at any level. A user named nowhere has no list of their own. */
+  private lookedAfter(tenant: string, actor: string): Set<string> | undefined {
+    const a = this.authSettings(tenant), me = actor.toLowerCase(), mine = a.groups.filter(g => Object.values(g.signers).some(u => u.includes(me))); if (!mine.length) return undefined;
+    return new Set(this.store.listPeople(tenant).filter(p => { const g = this.groupOf(p, a); return !!g && mine.includes(g); }).map(p => p.id));
+  }
+  /** Days that have passed, are not sealed, and where the hours cannot be taken as correct without a look: a missing clocking, an absence, late or early, short time, overtime, work on a rest day, Sunday or public holiday, no shift to measure against, or a correction made by hand. With `own`, only the people this user is named for. */
+  hotlist(tenant: string, from: string, to: string, actor: string, q: { own?: boolean; type?: string; personId?: string } = {}, now = Date.now(), only?: Set<string>) {
+    if (!DATE.test(from) || !DATE.test(to) || to < from) throw new HttpError(400, 'from and to must be YYYY-MM-DD, in order');
+    const rules = this.rules(tenant), today = ymd(now, rules.tzOffsetMinutes), short = rules.hotlistShortMinutes ?? 15, a = this.authSettings(tenant), people = this.people(tenant), own = this.lookedAfter(tenant, actor), useOwn = q.own !== false && !!own;
+    const counts: Record<string, number> = {}, rows: any[] = [], hot = new Set<string>(), seen = new Set<string>(); let days = 0;
+    for (const r of this.timesheet(tenant, from, to, q.personId, now)) { if (r.date >= today || r.status === 'future' || r.sealedAt || (only && !only.has(r.personId)) || (useOwn && !own!.has(r.personId))) continue;
+      seen.add(r.personId); if (r.status === 'rest') continue; days++;
+      const issues: { type: string; label: string; minutes?: number }[] = [], add = (type: string, label: string, minutes?: number) => issues.push({ type, label, ...(minutes ? { minutes } : {}) });
+      if (r.status === 'incomplete') add('missing', r.note || 'A clock-in or clock-out is missing');
+      if (r.status === 'absent') add('absent', 'Absent, with no leave on record');
+      if (!r.shift && r.status !== 'absent') add('noshift', 'No shift to measure the hours against');
+      if (r.lateMin > 0) add('late', 'Late', r.lateMin);
+      if (r.earlyMin > 0) add('early', 'Left early', r.earlyMin);
+      if (r.status === 'present' && r.scheduledMin > 0 && r.scheduledMin - r.normalMin >= short) add('short', 'Short time', r.scheduledMin - r.normalMin);
+      if (r.overtimeMin > 0) add('overtime', 'Overtime', r.overtimeMin);
+      if (r.status === 'worked_rest' || r.sundayMin > 0 || r.holidayMin > 0) add('restday', r.holidayMin > 0 ? 'Worked on a public holiday' : r.sundayMin > 0 ? 'Worked on a Sunday' : 'Worked on a rest day', r.sundayMin + r.holidayMin || r.workedMin);
+      if (r.edited) add('corrected', 'Corrected by hand' + (r.note ? `: ${r.note}` : ''));
+      if (!issues.length) continue; for (const t of new Set(issues.map(i => i.type))) counts[t] = (counts[t] ?? 0) + 1; hot.add(r.personId);
+      if (q.type && !issues.some(i => i.type === q.type)) continue;
+      const p = people.get(r.personId), level = a.enabled ? a.levels[r.signs?.length ?? 0]?.name : undefined;
+      rows.push({ personId: r.personId, name: r.name, employeeNo: r.employeeNo, department: p?.department ?? '', group: (p && this.groupOf(p, a)?.name) || '', date: r.date, shift: r.shift, firstIn: r.firstIn, lastOut: r.lastOut, scheduledMin: r.scheduledMin, workedMin: r.workedMin, issues, ...(a.enabled ? { waitingFor: level ?? '' } : {}), signed: !!r.approvedAt }); }
+    const weight: Record<string, number> = { missing: 0, noshift: 1, absent: 2, short: 3, overtime: 4, restday: 5, late: 6, early: 7, corrected: 8 }, top = (x: any) => Math.min(...x.issues.map((i: any) => weight[i.type] ?? 9));
+    rows.sort((x, y) => top(x) - top(y) || x.name.localeCompare(y.name) || x.date.localeCompare(y.date));
+    return { from, to, own: useOwn, hasOwn: !!own, shortMinutes: short, people: seen.size, peopleHot: hot.size, peopleClear: seen.size - hot.size, days, counts, types: HOT_TYPES, rows };
   }
   /** Take approval off the days of a period, so they can be corrected and are worked out afresh. */
   unapprove(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, only?: Set<string>, levels = false) {

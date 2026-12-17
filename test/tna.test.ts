@@ -361,3 +361,28 @@ test('authorisation in levels: a missing clocking holds a person back, a signed 
   tna.setRules(T, { payrollTimeFormat: 'hm' }); assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER)[0].normalHours, '8:00');
   tna.setRules(T, { payrollTimeFormat: 'minutes' }); assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER)[0].normalHours, 480);
 });
+
+test('the hotlist: only days that need a look, for the people a user is named for', () => {
+  const { tna, person, punch } = setup();
+  const ok = person('Ann', { department: 'Stores' }), late = person('Bob', { department: 'Stores' }), miss = person('Cy', { department: 'Stores' }), ot = person('Dee', { department: 'Admin' }), gone = person('Eve', { department: 'Admin' });
+  punch(ok, 'in', '2026-11-02T07:58'); punch(ok, 'out', '2026-11-02T17:01');
+  punch(late, 'in', '2026-11-02T08:40'); punch(late, 'out', '2026-11-02T16:00');     // 40 late, 60 early: 100 minutes short
+  punch(miss, 'in', '2026-11-02T08:00');
+  punch(ot, 'in', '2026-11-02T08:00'); punch(ot, 'out', '2026-11-02T19:00'); punch(ot, 'in', '2026-11-08T08:00'); punch(ot, 'out', '2026-11-08T12:00');   // overtime, then a Sunday
+  const set = tna.setAuthSettings(T, { levels: [{ name: 'Supervisor' }], groups: [] }, 'boss'), l = set.levels[0].id;
+  tna.setAuthSettings(T, { groups: [{ name: 'Stores', departments: ['Stores'], signers: { [l]: ['sue'] } }, { name: 'Office', departments: ['Admin'], signers: { [l]: ['olga'] } }] }, 'boss');
+  const list = (who: string, q: any = {}, from = '2026-11-02', to = '2026-11-02') => tna.hotlist(T, from, to, who, q, NOW_AFTER), types = (r: any) => r.issues.map((i: any) => i.type + (i.minutes ? ':' + i.minutes : ''));
+  // Sue sees her own group, worst first; Ann worked her hours and is not listed
+  const sue = list('sue'); assert.deepEqual([sue.own, sue.people, sue.peopleHot, sue.peopleClear, sue.days], [true, 3, 2, 1, 3]);
+  assert.deepEqual(sue.rows.map((r: any) => [r.name, types(r)]), [['Cy T', ['missing']], ['Bob T', ['late:40', 'early:60', 'short:100']]]); assert.deepEqual(sue.counts, { missing: 1, late: 1, early: 1, short: 1 });
+  assert.deepEqual(list('sue', { type: 'late' }).rows.map((r: any) => r.name), ['Bob T']); assert.equal(list('sue', { type: 'late' }).counts.missing, 1, 'the counts stay whole while one kind is shown');
+  // Olga: overtime and an absence; over the week also work on a Sunday
+  assert.deepEqual(list('olga').rows.map((r: any) => [r.name, types(r)]), [['Eve T', ['absent']], ['Dee T', ['overtime:120']]]);
+  assert.ok(list('olga', {}, '2026-11-02', '2026-11-08').rows.some((r: any) => r.name === 'Dee T' && r.date === '2026-11-08' && types(r).some((t: string) => t.startsWith('restday'))));
+  // someone named nowhere (an administrator) sees everyone; so does Sue when she asks for everyone
+  assert.deepEqual([list('boss').own, list('boss').rows.length, list('sue', { own: false }).rows.length], [false, 4, 4]);
+  // short time starts where the client sets it; a correction shows as corrected; a sealed day leaves the list
+  tna.setRules(T, { hotlistShortMinutes: 120 }); assert.deepEqual(types(list('sue').rows[1]), ['late:40', 'early:60']); tna.setRules(T, { hotlistShortMinutes: 15 });
+  tna.adjust(T, { personId: miss.id, date: '2026-11-02', lastOut: utc('2026-11-02T17:00'), note: 'forgot to clock out' }, 'boss'); assert.deepEqual(types(list('sue').rows.find((r: any) => r.name === 'Cy T')), ['corrected']);
+  tna.approve(T, { from: '2026-11-02', to: '2026-11-02' }, 'boss', NOW_AFTER); assert.equal(list('boss').rows.length, 0);
+});

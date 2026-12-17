@@ -1154,6 +1154,17 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
 - One step of approval by an administrator, for everyone in the period at once, unless authorisation in levels (below) is switched on. Not yet: the employee confirming their own time, or disputes.
 
+**Timesheet hotlist (Time Register, v0.90.0)**
+
+Managing by exception: the hotlist at the top of the Time Register screen lists only the days that need someone to look, so a clean timesheet takes nobody's time.
+
+- **What puts a day on it.** A missing clock-in or clock-out; an absence with no leave on record; no shift to measure the hours against; late; left early; short time (paid time below the shift by a set number of minutes, 15 unless changed under Pay rules); overtime; work on a rest day, a Sunday or a public holiday; and a correction made by hand. Each day shows every reason, with the time involved.
+- **Whose days.** A user named in a timesheet authorisation group, at any level, sees the people of those groups, and can switch to everyone they may see. A user named nowhere sees everyone they may see. The groups work for this whether or not authorisation in levels is switched on.
+- **Working through it.** The heading says how many people need a look and how many are clear. Buttons show one kind at a time, with a count on each. An administrator's **Correct** fills in the correction form for that person and day. Where authorisation in levels is on, each day shows the level it is waiting for. A sealed day leaves the list; days that have not ended are not on it.
+- **File.** Download CSV gives the list as shown, with time in the format chosen under Pay rules.
+- It lists what the clockings and the shift show. It does not know about arrangements made by word of mouth, and overtime is listed whenever the pay rules count any, not only when it was not agreed beforehand: there is no record of agreed overtime to check against yet.
+- Checked by automated tests and in a browser on the demo data. **Not yet tried on a live site.**
+
 **Timesheet authorisation in levels (Time Register, v0.89.0)**
 
 For timesheets that several people must authorise in turn, such as a supervisor, a manager, a regional manager and HR. It is set up under **Settings, Time Register**, and is off until an administrator switches it on; while it is on it takes the place of the one-step Approve.
