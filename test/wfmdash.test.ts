@@ -15,7 +15,7 @@ const ui = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8')
 
 test('the dashboard is the first screen under WFM, before Time Register and Shift Register', () => {
   assert.match(ui, /wfm: \['wfmdash', 'tna', 'shiftreg'\]/);
-  assert.match(ui, /k === 'wfmdash' \|\| k === 'visdash' \|\| k === 'evdash' \? 'Dashboard'/);
+  assert.match(ui, /k === 'wfmdash' \|\| k === 'visdash' \|\| k === 'evdash' \|\| k === 'accdash' \? 'Dashboard'/);
   assert.match(ui, /async wfmdash\(\)/);
 });
 test('it is open to whoever may open Time Register, and to no one else', () => {
