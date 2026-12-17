@@ -29,6 +29,8 @@ export interface TnaRules {
   nightFrom?: string; nightTo?: string;
   /** When on, the payroll export refuses while any day in the period that has passed is not approved. */
   payrollNeedsApproval?: boolean;
+  /** How the payroll export writes time. Unset: hours and decimals, as before. */
+  payrollTimeFormat?: TimeFormat;
   /** How lengths of time are shown on timesheets and reports. Absent: as before the choice existed (hours as decimals on reports, late and early and the timesheet in minutes). The payroll export is always in hours and decimals. */
   timeFormat?: TimeFormat;
   /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
@@ -48,7 +50,15 @@ export interface DayRow {
   status: DayStatus; edited: boolean; note?: string;
   /** Minutes inside the night allowance window. Present only when the allowance is set. */ nightMin?: number;
   /** Set when the day has been approved: who by and when. An approved day is kept exactly as it was approved, whatever arrives or changes afterwards. */ approvedBy?: string; approvedAt?: string;
+  /** Authorisation in levels: who signed which level, in order. The first signature keeps the day as it stood; the last one seals it. */ signs?: Sign[];
+  /** Set when the day is sealed: its hours can no longer change, only notes be added. With one step of approval, an approved day is sealed. */ sealedAt?: string;
+  /** Notes added to an authorised day. They never change the hours. */ notes?: { by: string; at: string; text: string }[];
 }
+export interface Sign { levelId: string; level: string; by: string; at: string }
+export interface AuthLevel { id: string; name: string }
+/** People whose timesheets are authorised together, and who may sign each level for them. A person belongs to the first group that names them, else the first that has their department or branch. */
+export interface AuthGroup { id: string; name: string; departments: string[]; branches: string[]; people: string[]; signers: Record<string, string[]> }
+export interface AuthSettings { enabled: boolean; levels: AuthLevel[]; groups: AuthGroup[]; /** A full administrator may reopen a sealed timesheet, with a reason. */ reopen: boolean }
 export interface Adjustment { personId: string; date: string; firstIn?: string; lastOut?: string; absent?: boolean; note: string; by: string; at: string }
 
 const DAY = 86_400_000, MIN = 60_000;
@@ -94,6 +104,8 @@ export class TnaService {
     const r = { ...this.rules(tenant), ...input };
     if ((r.timeFormat as any) === '' || r.timeFormat === null) delete r.timeFormat;
     if (r.timeFormat !== undefined && !(r.timeFormat in TIME_FORMATS)) throw new HttpError(400, 'show time as minutes, hours and minutes, or hours and decimals');
+    if ((r.payrollTimeFormat as any) === '' || r.payrollTimeFormat === null) delete r.payrollTimeFormat;
+    if (r.payrollTimeFormat !== undefined && !(r.payrollTimeFormat in TIME_FORMATS)) throw new HttpError(400, 'the payroll export shows time as minutes, hours and minutes, or hours and decimals');
     r.nightFrom = r.nightFrom || ''; r.nightTo = r.nightTo || ''; if (!!r.nightFrom !== !!r.nightTo) throw new HttpError(400, 'the night allowance needs both a start and an end time, or neither');
     if (r.nightFrom && (!HHMM.test(r.nightFrom) || !HHMM.test(r.nightTo) || r.nightFrom === r.nightTo)) throw new HttpError(400, 'the night allowance times must be HH:MM, and different');
     r.nightRate = r.nightRate === undefined || (r.nightRate as any) === '' ? 0 : Number(r.nightRate); if (!Number.isFinite(r.nightRate) || r.nightRate < 0 || r.nightRate > 5) throw new HttpError(400, 'the night allowance rate must be 0 to 5 (0.1 is 10% more)');
@@ -155,8 +167,8 @@ export class TnaService {
   // ---- computation
   /** Daily timesheet rows for everyone linked to T&A (or one person) between two local dates, inclusive. */
   // ---- approval: a day, once approved, is kept as it was and cannot be corrected until the approval is taken off
-  private apprIndex(tenant: string): Record<string, string[]> { try { return JSON.parse(this.store.getSetting(tenant, 'tna.appr.index') ?? '{}'); } catch { return {}; } }
-  private apprDoc(tenant: string, month: string, personId: string): Record<string, DayRow> { try { return JSON.parse(this.store.getSetting(tenant, `tna.appr.${month}.${personId}`) ?? '{}'); } catch { return {}; } }
+  apprIndex(tenant: string): Record<string, string[]> { try { return JSON.parse(this.store.getSetting(tenant, 'tna.appr.index') ?? '{}'); } catch { return {}; } }
+  apprDoc(tenant: string, month: string, personId: string): Record<string, DayRow> { try { return JSON.parse(this.store.getSetting(tenant, `tna.appr.${month}.${personId}`) ?? '{}'); } catch { return {}; } }
   /** The approved days in a period, as they were approved ("personId|date"). */
   private approved(tenant: string, from: string, to: string, personId?: string): Map<string, DayRow> {
     const out = new Map<string, DayRow>(), idx = this.apprIndex(tenant);
@@ -165,6 +177,7 @@ export class TnaService {
   }
   /** Approve the days of a period that have passed, for some people or for everyone. A person with a missing clock-in or clock-out on any of those days is left out whole, and named, until it is corrected. Days already approved are left as they are. */
   approve(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, now = Date.now(), only?: Set<string>) {
+    if (this.authSettings(tenant).enabled) throw new HttpError(409, 'Timesheets are authorised in levels here. Use Authorise on the Time Register screen.');
     const today = ymd(now, this.rules(tenant).tzOffsetMinutes), want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined;
     const all = this.timesheet(tenant, String(input.from), String(input.to), undefined, now).filter(r => r.date < today && !r.approvedAt && (!want || want.has(r.personId)) && (!only || only.has(r.personId)));
     const bad = new Map(all.filter(r => r.status === 'incomplete').map(r => [r.personId, r.name])), rows = all.filter(r => !bad.has(r.personId));
@@ -173,8 +186,81 @@ export class TnaService {
     for (const [key, doc] of docs) this.store.setSetting(tenant, 'tna.appr.' + key, JSON.stringify(doc)); if (rows.length) this.store.setSetting(tenant, 'tna.appr.index', JSON.stringify(idx));
     this.store.audit(tenant, actor, 'tna.approve', { from: input.from, to: input.to, people: people.size, days: rows.length, skipped: bad.size }); return { people: people.size, days: rows.length, skipped: [...bad.values()].sort() };
   }
+
+  // ---- authorisation in levels: groups of employees, each level signed in order by the users named for it, and a seal after the last
+  /** When a kept day counts as sealed: after its last level, or, with one step of approval (or a day approved before levels were switched on), once approved. */
+  private sealedAt(r: DayRow, a: AuthSettings): string | undefined { return r.sealedAt ?? (r.approvedAt && (!a.enabled || !r.signs) ? r.approvedAt : undefined); }
+  authSettings(tenant: string): AuthSettings {
+    try { const v = JSON.parse(this.store.getSetting(tenant, 'tna.auth') ?? '{}'); return { enabled: v.enabled === true, levels: Array.isArray(v.levels) ? v.levels : [], groups: Array.isArray(v.groups) ? v.groups : [], reopen: v.reopen === true }; } catch { return { enabled: false, levels: [], groups: [], reopen: false }; }
+  }
+  setAuthSettings(tenant: string, input: any, actor: string): AuthSettings {
+    const old = this.authSettings(tenant), bad = (m: string) => new HttpError(400, m), text = (v: unknown, what: string, max = 60) => { const t = String(v ?? '').trim(); if (!t || t.length > max) throw bad(`${what} needs a name of at most ${max} characters`); return t; };
+    const list = (v: unknown, what: string, max: number) => { if (v === undefined) return []; if (!Array.isArray(v) || v.length > max || !v.every(x => typeof x === 'string' && x.length <= 120)) throw bad(`${what} is not a valid list`); return [...new Set((v as string[]).map(x => x.trim()).filter(Boolean))]; };
+    const rawLevels = input?.levels === undefined ? old.levels : input.levels; if (!Array.isArray(rawLevels) || rawLevels.length > 6) throw bad('there can be at most 6 levels of authorisation');
+    const levels: AuthLevel[] = rawLevels.map((l: any) => ({ id: typeof l?.id === 'string' && /^[\w-]{1,40}$/.test(l.id) ? l.id : randomUUID().slice(0, 8), name: text(l?.name, 'each level', 40) }));
+    if (new Set(levels.map(l => l.name.toLowerCase())).size !== levels.length || new Set(levels.map(l => l.id)).size !== levels.length) throw bad('two levels have the same name');
+    const rawGroups = input?.groups === undefined ? old.groups : input.groups; if (!Array.isArray(rawGroups) || rawGroups.length > 200) throw bad('there can be at most 200 groups');
+    const groups: AuthGroup[] = rawGroups.map((g: any) => { const signers: Record<string, string[]> = {}; for (const l of levels) signers[l.id] = list(g?.signers?.[l.id], 'the users of a level', 50).map(u => u.toLowerCase());
+      return { id: typeof g?.id === 'string' && /^[\w-]{1,40}$/.test(g.id) ? g.id : randomUUID().slice(0, 8), name: text(g?.name, 'each group'), departments: list(g?.departments, 'the departments', 200), branches: list(g?.branches, 'the branches', 200), people: list(g?.people, 'the people', 5000), signers }; });
+    if (new Set(groups.map(g => g.name.toLowerCase())).size !== groups.length) throw bad('two groups have the same name');
+    const enabled = input?.enabled === undefined ? old.enabled : input.enabled === true; if (enabled && !levels.length) throw bad('add at least one level before switching authorisation in levels on');
+    const next: AuthSettings = { enabled, levels, groups, reopen: input?.reopen === undefined ? old.reopen : input.reopen === true };
+    this.store.setSetting(tenant, 'tna.auth', JSON.stringify(next)); this.store.audit(tenant, actor, 'tna.auth.settings', { enabled, levels: levels.map(l => l.name), groups: groups.length, reopen: next.reopen }); return next;
+  }
+  private groupOf(p: { id: string; department?: string; branch?: string }, a: AuthSettings): AuthGroup | undefined { return a.groups.find(g => g.people.includes(p.id)) ?? a.groups.find(g => (!!p.department && g.departments.includes(p.department)) || (!!p.branch && g.branches.includes(p.branch))); }
+  /** Whether this user may sign a level for a person: a full administrator may sign any level; otherwise the user must be named for that level in the person's group. */
+  private maySign(g: AuthGroup | undefined, levelId: string, actor: string, admin: boolean) { return admin || !!g?.signers[levelId]?.includes(actor.toLowerCase()); }
+  private mayTouch(g: AuthGroup | undefined, actor: string, admin: boolean) { return admin || Object.values(g?.signers ?? {}).some(u => u.includes(actor.toLowerCase())); }
+  private people(tenant: string) { return new Map(this.store.listPeople(tenant).map(p => [p.id, p])); }
+  /** Sign the next level of each day that has passed, for the people asked for, where this user may sign that level. The first signature keeps the day exactly as it stands; the last seals it. A person with a missing clocking in the period is left out whole and named. */
+  sign(tenant: string, input: { from: string; to: string; personIds?: string[]; all?: boolean }, actor: string, admin: boolean, now = Date.now(), only?: Set<string>) {
+    const a = this.authSettings(tenant); if (!a.enabled) throw new HttpError(409, 'Authorisation in levels is not switched on.');
+    const today = ymd(now, this.rules(tenant).tzOffsetMinutes), want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined, people = this.people(tenant);
+    const all = this.timesheet(tenant, String(input.from), String(input.to), undefined, now).filter(r => r.date < today && !r.sealedAt && r.status !== 'future' && r.status !== 'rest' && (!want || want.has(r.personId)) && (!only || only.has(r.personId)));
+    const bad = new Map(all.filter(r => r.status === 'incomplete' && !r.approvedAt).map(r => [r.personId, r.name]));
+    const idx = this.apprIndex(tenant), at = new Date(now).toISOString(), docs = new Map<string, Record<string, DayRow>>(), done = new Set<string>(); let signed = 0, sealed = 0, notMine = 0;
+    for (const r of all) { if (bad.has(r.personId)) continue; const p = people.get(r.personId), g = p ? this.groupOf(p, a) : undefined, signs = [...(r.signs ?? [])]; let did = false;
+      while (signs.length < a.levels.length) { const l = a.levels[signs.length]; if (!this.maySign(g, l.id, actor, admin)) break; signs.push({ levelId: l.id, level: l.name, by: actor, at }); did = true; if (!input.all) break; }
+      if (!did) { notMine++; continue; }
+      const full = signs.length >= a.levels.length, month = r.date.slice(0, 7), key = `${month}.${r.personId}`, doc = docs.get(key) ?? this.apprDoc(tenant, month, r.personId);
+      doc[r.date] = { ...r, approvedBy: r.approvedBy ?? actor, approvedAt: r.approvedAt ?? at, signs, ...(full ? { sealedAt: at } : {}) }; docs.set(key, doc); done.add(r.personId); signed++; if (full) sealed++;
+      if (!(idx[month] ??= []).includes(r.personId)) idx[month].push(r.personId); }
+    for (const [key, doc] of docs) this.store.setSetting(tenant, 'tna.appr.' + key, JSON.stringify(doc)); if (signed) this.store.setSetting(tenant, 'tna.appr.index', JSON.stringify(idx));
+    this.store.audit(tenant, actor, 'tna.auth.sign', { from: input.from, to: input.to, people: done.size, days: signed, sealed, skipped: bad.size });
+    return { people: done.size, days: signed, sealed, notMine, skipped: [...bad.values()].sort() };
+  }
+  /** Where each person's timesheet stands in a period: how many days each level has signed, how many are sealed, and what this user may sign next. */
+  authStatus(tenant: string, from: string, to: string, actor: string, admin: boolean, now = Date.now(), only?: Set<string>) {
+    const a = this.authSettings(tenant), today = ymd(now, this.rules(tenant).tzOffsetMinutes), people = this.people(tenant), m = new Map<string, any>();
+    for (const r of this.timesheet(tenant, from, to, undefined, now)) { if (r.date >= today || r.status === 'future' || r.status === 'rest' || (only && !only.has(r.personId))) continue;
+      const p = people.get(r.personId), g = p ? this.groupOf(p, a) : undefined, s = m.get(r.personId) ?? { personId: r.personId, name: r.name, employeeNo: r.employeeNo, group: g?.name ?? '', days: 0, levels: a.levels.map(() => 0), sealed: 0, incomplete: 0, mine: 0, canSendBack: this.mayTouch(g, actor, admin) };
+      s.days++; if (r.sealedAt) s.sealed++; if (r.status === 'incomplete' && !r.approvedAt) s.incomplete++;
+      const n = r.sealedAt && !r.signs ? a.levels.length : r.signs?.length ?? 0; for (let i = 0; i < n && i < s.levels.length; i++) s.levels[i]++;
+      if (!r.sealedAt && n < a.levels.length && this.maySign(g, a.levels[n].id, actor, admin)) s.mine++; m.set(r.personId, s); }
+    return { enabled: a.enabled, levels: a.levels.map(l => l.name), reopen: a.reopen && admin, rows: [...m.values()].sort((x, y) => (x.group ? 0 : 1) - (y.group ? 0 : 1) || x.group.localeCompare(y.group) || x.name.localeCompare(y.name)) };
+  }
+  /** Send timesheets back: the signatures come off, so the days can be corrected and are worked out afresh. A reason is required. A sealed day stays sealed, unless reopening is allowed and a full administrator does it. */
+  sendBack(tenant: string, input: { from: string; to: string; personIds?: string[]; reason?: string }, actor: string, admin: boolean, only?: Set<string>) {
+    const a = this.authSettings(tenant); if (!a.enabled) throw new HttpError(409, 'Authorisation in levels is not switched on.');
+    const reason = String(input.reason ?? '').trim(); if (reason.length < 3 || reason.length > 300) throw new HttpError(400, 'give the reason for sending the timesheets back (3 to 300 characters)');
+    const from = String(input.from), to = String(input.to); if (!DATE.test(from) || !DATE.test(to) || to < from) throw new HttpError(400, 'from and to must be YYYY-MM-DD, in order');
+    const want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined, people = this.people(tenant), idx = this.apprIndex(tenant), who = new Set<string>(); let days = 0, sealedKept = 0, reopened = 0;
+    for (const month of Object.keys(idx)) { if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue;
+      idx[month] = idx[month].filter(pid => { if ((want && !want.has(pid)) || (only && !only.has(pid))) return true; const p = people.get(pid); if (!this.mayTouch(p ? this.groupOf(p, a) : undefined, actor, admin)) return true;
+        const doc = this.apprDoc(tenant, month, pid); let n = 0; for (const d of Object.keys(doc)) { if (d < from || d > to) continue; if (this.sealedAt(doc[d], a)) { if (!(a.reopen && admin)) { sealedKept++; continue; } reopened++; } delete doc[d]; n++; }
+        if (n) { days += n; who.add(pid); this.store.setSetting(tenant, `tna.appr.${month}.${pid}`, JSON.stringify(doc)); } return Object.keys(doc).length > 0; }); if (!idx[month].length) delete idx[month]; }
+    this.store.setSetting(tenant, 'tna.appr.index', JSON.stringify(idx)); this.store.audit(tenant, actor, 'tna.auth.sendback', { from, to, people: who.size, days, reopened, reason }); return { people: who.size, days, sealedKept, reopened };
+  }
+  /** Add a note to an authorised day. The hours stay as they are. */
+  addNote(tenant: string, input: { personId?: string; date?: string; text?: string }, actor: string, admin: boolean, now = Date.now(), only?: Set<string>) {
+    const pid = String(input.personId ?? ''), date = String(input.date ?? ''), text = String(input.text ?? '').trim(); if (!DATE.test(date)) throw new HttpError(400, 'the date must be YYYY-MM-DD'); if (!text || text.length > 500) throw new HttpError(400, 'a note needs 1 to 500 characters');
+    const p = this.people(tenant).get(pid); if (!p || (only && !only.has(pid))) throw new HttpError(404, 'person not found'); if (!this.mayTouch(this.groupOf(p, this.authSettings(tenant)), actor, admin)) throw new HttpError(403, 'You are not named to authorise timesheets for this person.');
+    const month = date.slice(0, 7), doc = this.apprDoc(tenant, month, pid), day = doc[date]; if (!day) throw new HttpError(409, 'This day has not been authorised yet. Until it is, use a correction; a note is for a day whose hours can no longer change.');
+    day.notes = [...(day.notes ?? []), { by: actor, at: new Date(now).toISOString(), text }].slice(-50); this.store.setSetting(tenant, `tna.appr.${month}.${pid}`, JSON.stringify(doc)); this.store.audit(tenant, actor, 'tna.auth.note', { personId: pid, date }); return { notes: day.notes };
+  }
   /** Take approval off the days of a period, so they can be corrected and are worked out afresh. */
-  unapprove(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, only?: Set<string>) {
+  unapprove(tenant: string, input: { from: string; to: string; personIds?: string[] }, actor: string, only?: Set<string>, levels = false) {
+    if (!levels && this.authSettings(tenant).enabled) throw new HttpError(409, 'Timesheets are authorised in levels here. Use Send back on the Time Register screen.');
     const from = String(input.from), to = String(input.to); if (!DATE.test(from) || !DATE.test(to) || to < from) throw new HttpError(400, 'from and to must be YYYY-MM-DD, in order');
     const want = input.personIds?.length ? new Set(input.personIds.map(String)) : undefined, idx = this.apprIndex(tenant); let days = 0; const people = new Set<string>();
     for (const month of Object.keys(idx)) { if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue; idx[month] = idx[month].filter(pid => { if ((want && !want.has(pid)) || (only && !only.has(pid))) return true; const doc = this.apprDoc(tenant, month, pid); let n = 0; for (const d of Object.keys(doc)) if (d >= from && d <= to) { delete doc[d]; n++; }
@@ -202,7 +288,7 @@ export class TnaService {
       lastAt.set(key, t);
       const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
     }
-    const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId);
+    const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId), auth = this.authSettings(tenant);
     const onLeave = this.roster?.leaveBetween?.(tenant, from, to), live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
@@ -218,7 +304,7 @@ export class TnaService {
       }
       for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)';
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
-        rows.push(kept.get(p.id + '|' + d) ?? row); }
+        const k = kept.get(p.id + '|' + d); rows.push(k ? { ...k, ...(this.sealedAt(k, auth) ? { sealedAt: this.sealedAt(k, auth) } : {}) } : row); }
     }
     return rows;
   }
@@ -297,7 +383,8 @@ export class TnaService {
   summary(tenant: string, from: string, to: string, personId?: string, now = Date.now()) {
     const m = new Map<string, any>();
     for (const r of this.timesheet(tenant, from, to, personId, now)) {
-      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, ...(r.nightMin !== undefined ? { nightMin: 0 } : {}), approvedDays: 0, toApprove: 0 };
+      const s = m.get(r.personId) ?? { personId: r.personId, employeeNo: r.employeeNo, name: r.name, daysWorked: 0, daysAbsent: 0, incompleteDays: 0, lateCount: 0, lateMin: 0, normalMin: 0, overtimeMin: 0, sundayMin: 0, holidayMin: 0, ...(r.nightMin !== undefined ? { nightMin: 0 } : {}), approvedDays: 0, toApprove: 0, sealedDays: 0 };
+      if (r.sealedAt) s.sealedDays++;
       if (r.approvedAt) s.approvedDays++; else if (r.status !== 'future' && r.status !== 'rest') s.toApprove++;   // days with something to approve: worked, absent or incomplete
       if (r.status === 'present' || r.status === 'worked_rest') s.daysWorked++;
       if (r.status === 'absent') s.daysAbsent++;
@@ -314,7 +401,9 @@ export class TnaService {
     const rows = this.summary(tenant, from, to, undefined, now), bad = rows.filter(r => r.incompleteDays > 0);
     if (bad.length) throw new HttpError(409, `${bad.length} person(s) have days with a missing clock-in or clock-out (${bad.slice(0, 3).map(b => b.name).join(', ')}${bad.length > 3 ? ', …' : ''}). Fix them on the timesheet first.`);
     const r = this.rules(tenant);
-    if (r.payrollNeedsApproval) { const open = rows.filter(x => x.toApprove > 0); if (open.length) throw new HttpError(409, `${open.length} person(s) have days in this period that are not approved yet (${open.slice(0, 3).map(b => b.name).join(', ')}${open.length > 3 ? ', …' : ''}). Approve the period first.`); }
+    if (this.authSettings(tenant).enabled) { const open = rows.filter(x => x.toApprove > 0 || x.sealedDays < x.approvedDays); if (open.length) throw new HttpError(409, `${open.length} person(s) have timesheets in this period that are not sealed yet (${open.slice(0, 3).map(b => b.name).join(', ')}${open.length > 3 ? ', …' : ''}). Every level must authorise them first.`); }
+    else if (r.payrollNeedsApproval) { const open = rows.filter(x => x.toApprove > 0); if (open.length) throw new HttpError(409, `${open.length} person(s) have days in this period that are not approved yet (${open.slice(0, 3).map(b => b.name).join(', ')}${open.length > 3 ? ', …' : ''}). Approve the period first.`); }
+    const pf = r.payrollTimeFormat ?? 'decimal', hours = (min: number) => showTime(min, pf);   /* the payroll file writes time the way chosen for it; hours and decimals unless changed */
     return rows.map(x => ({ employeeNo: x.employeeNo, name: x.name, normalHours: hours(x.normalMin), overtimeHours: hours(x.overtimeMin), sundayHours: hours(x.sundayMin), holidayHours: hours(x.holidayMin),
       daysWorked: x.daysWorked, daysAbsent: x.daysAbsent, lateCount: x.lateCount, overtimeRate: r.overtimeRate, sundayRate: r.sundayRate, holidayRate: r.holidayRate, ...(r.nightFrom && r.nightTo ? { nightAllowanceHours: hours(x.nightMin ?? 0), nightAllowanceRate: r.nightRate ?? 0 } : {}) }));
   }

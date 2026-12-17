@@ -510,6 +510,9 @@ step(`${users.length} user accounts`);
       io.addAlert(T, user, 'admin', { personId: waitFor.id, kind: 'granted' }, () => true, NOW); } });
   // ---- how time is shown on timesheets and reports: hours and minutes
   quietly('the time format', () => tna.setRules(T, { ...tna.rules(T), timeFormat: 'hm' }, 'demo-data'));
+  // ---- timesheet authorisation in levels: three levels and two groups, set up but left switched off, so the one-step Approve in the demonstration still works; tick the box under Settings, Time Register to try it
+  quietly('timesheet authorisation', () => { const made = tna.setAuthSettings(T, { enabled: false, levels: [{ name: 'Supervisor' }, { name: 'Manager' }, { name: 'HR' }], groups: [] }, 'demo-data'), [l1, l2, l3] = made.levels.map(l => l.id), deps = [...new Set(store.listPeople(T).map(p => p.department).filter(Boolean))].sort() as string[], half = Math.ceil(deps.length / 2);
+    tna.setAuthSettings(T, { groups: [{ name: 'Operations', departments: deps.slice(0, half), signers: { [l1]: ['oper.johan', 'oper.lindiwe'], [l2]: ['sipho.admin'], [l3]: ['hr.nomsa', 'hr.pieter'] } }, { name: 'Office and support', departments: deps.slice(half), signers: { [l1]: ['support.ayanda', 'support.riaan'], [l2]: ['thandi.admin'], [l3]: ['hr.nomsa', 'hr.pieter'] } }] }, 'demo-data'); });
   // ---- staff invitations: hosts invite colleagues into their own visitor areas (one in force, one planned, one used up, one cancelled)
   const inv = new StaffInviteService(svc); inv.standardGroup = t => visits.getVisitorGroup(t); let nInv = 0;
   const pairs: [number, number, number, number, number | undefined, string][] = [[0, 0, -1, 3, undefined, 'Budget planning meeting'], [1, 1, 20, 22, 2, 'Supplier review'], [2, 2, -2, 2, 1, 'Sign-off of the new racking'], [3, 3, 26, 28, undefined, 'Training on the new scanners']];

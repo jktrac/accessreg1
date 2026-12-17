@@ -1144,7 +1144,7 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 
 - **Paid and unpaid breaks.** A shift lists its breaks one by one, each with a name, its minutes and whether it is paid. A paid break, such as a tea break, stays in the paid hours; an unpaid break, such as lunch, is taken off them (on a day of five hours or more, as before). Two paid teas of 15 minutes and an unpaid lunch hour on 08:00 to 17:00 is 8 paid hours; one press sets exactly that. Where "do not pay time off site" is on, time away up to the paid breaks is allowed before anything more is deducted. Existing shifts keep their single unpaid break until changed, with the new **Change** button.
 - **Night shift allowance.** Under Pay rules, set the two times the allowance runs between, and what it adds. Time worked inside that window is counted on the timesheet (`nightMin`), in the period summary, and in the payroll export as `nightAllowanceHours` with `nightAllowanceRate`. The window is its own: a night shift from 18:00 to 06:00 with an allowance from 22:00 earns it for 8 hours, not 12. It counts the time between first clock-in and last clock-out that lies in the window, never more than the hours worked; it does not know when in the shift an unpaid meal was taken. With both times empty there is no allowance and nothing changes.
-- **How time is shown.** Under Pay rules, choose how time worked, overtime, late and early are shown: minutes (510), hours and minutes (8:30) or hours and decimals (8.50). It applies to the timesheet and summary on screen, the Time Register reports, and their CSV, Excel and PDF files, and the column headings name the unit. Left on Standard, nothing changes: reports show hours as decimals and late and early in minutes. The payroll export is always in hours and decimals, because payroll programs expect that.
+- **How time is shown.** Under Pay rules, choose how time worked, overtime, late and early are shown: minutes (510), hours and minutes (8:30) or hours and decimals (8.50). It applies to the timesheet and summary on screen, the Time Register reports, and their CSV, Excel and PDF files, and the column headings name the unit. Left on Standard, nothing changes: reports show hours as decimals and late and early in minutes. The payroll export has its own setting beside it, and stays in hours and decimals unless changed.
 
 **Approving timesheets (Time Register)**
 
@@ -1152,7 +1152,23 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Kept as approved.** An approved day is stored exactly as it stood: a late clocking, a change of shift, roster or pay rule afterwards does not move it. It shows who approved it and when.
 - **Locked.** An approved day cannot be corrected until **Take approval off** is used for it; it is then worked out afresh.
 - **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
-- One step of approval by an administrator, for everyone in the period at once. Not yet: approval per department or by a line manager, the employee confirming their own time, or disputes.
+- One step of approval by an administrator, for everyone in the period at once, unless authorisation in levels (below) is switched on. Not yet: the employee confirming their own time, or disputes.
+
+**Timesheet authorisation in levels (Time Register, v0.89.0)**
+
+For timesheets that several people must authorise in turn, such as a supervisor, a manager, a regional manager and HR. It is set up under **Settings, Time Register**, and is off until an administrator switches it on; while it is on it takes the place of the one-step Approve.
+
+- **Levels.** Up to six, named by the client, in the order they sign.
+- **Groups of employees.** A group is a set of departments and branches. For each level, the group names the users who may sign it; any one of them is enough, so several supervisors or HR officers can share the work. A person belongs to the first group that has their department or branch. Someone in no group can be authorised by a full administrator only.
+- **Signing.** On the Time Register screen, "Timesheet authorisation" lists each person with the days each level has signed. **Authorise the days waiting for me** signs the next level of every day that is waiting for that user, for the people ticked or for everyone listed. Levels go in order: a manager cannot sign a day before a supervisor has. A user named for a level can sign whatever their user type, including a view-only one. A full administrator may sign any level, and all remaining levels at once.
+- **Kept, then sealed.** The first signature keeps the day exactly as it stands: a late clocking, a change of shift or a correction no longer moves it. The last signature **seals** it. A sealed day's hours cannot be changed; only notes can be added, by the people named for that group, and they show on the timesheet with who wrote them.
+- **Sending back.** Until a day is sealed, anyone named for the group can send it back with a reason: the signatures come off and the day can be corrected and is worked out afresh. A sealed day stays sealed, unless "A full administrator may reopen a sealed timesheet, with a reason" is ticked.
+- **Payroll waits for the seal.** While levels are on, the payroll export is refused, naming people, until every worked, absent or incomplete day in the period is sealed. Days approved in one step before levels were switched on count as sealed.
+- **A missing clocking holds a person back.** As with one-step approval, a person with a missing clock-in or clock-out in the period is left out whole and named, until it is corrected.
+- **Time format in the payroll export.** Under Pay rules, "In the payroll export" sets hours and decimals (as before), hours and minutes, or minutes; the column headings then name the unit.
+- Every signature, send-back, note and change of the set-up is on the audit trail.
+- Not yet: the same person being stopped from signing two levels of one day, an email to the next level when a timesheet is waiting, a deadline per level, and the employee's own confirmation.
+- Checked by automated tests and in a browser on the demo data. **Not yet tried on a live site.**
 
 **Employee self-service (off until an administrator switches it on)**
 

@@ -163,6 +163,9 @@ test('API: payroll CSV is audited, neutralises formulas, and refuses when days a
   const csv = await ok.text();
   assert.ok(csv.startsWith('employeeNo,name,normalHours,overtimeHours')); assert.ok(csv.includes("'=Evil T"));
   assert.ok(JSON.stringify(store.auditLog(T)).includes('tna.export'));
+  // the payroll file in hours and minutes: the column headings name the unit
+  tna.setRules(T, { payrollTimeFormat: 'hm' }); const hm = await (await get('/api/tna/payroll?from=2026-10-19&to=2026-10-19&format=csv')).text();
+  assert.ok(hm.startsWith('employeeNo,name,normal (h:mm),overtime (h:mm)'), hm.slice(0, 80)); assert.ok(hm.includes(',8:00,0:00,')); tna.setRules(T, { payrollTimeFormat: '' as any });
   punch(a, 'in', '2026-10-20T08:00');
   const bad = await get('/api/tna/payroll?from=2026-10-19&to=2026-10-20');
   assert.equal(bad.status, 409); assert.match(((await bad.json()) as any).error, /missing clock/);
@@ -301,4 +304,60 @@ test('time can be shown as minutes, hours and minutes, or hours and decimals', a
   const svc = new AccessService(new Store(), { async driverFor() { throw new Error('none'); } } as any, [1]), tna = new TnaService(svc);
   assert.equal(tna.rules('t').timeFormat, undefined); assert.equal(tna.setRules('t', { timeFormat: 'hm' }).timeFormat, 'hm');
   assert.throws(() => tna.setRules('t', { timeFormat: 'seconds' as any }), (e: any) => e instanceof HttpError && /minutes, hours and minutes, or hours and decimals/.test(e.message));
+});
+
+test('authorisation in levels: groups, signing in order, the seal, sending back, notes and the payroll gate', () => {
+  const { tna, person, punch, day } = setup(), fails = (f: () => unknown, status: number, like: RegExp) => assert.throws(f, (e: any) => e instanceof HttpError && e.status === status && like.test(e.message));
+  const a = person('Ann', { department: 'Stores' }), b = person('Bob', { department: 'Admin' }), c = person('Cy', { department: 'Yard' });
+  for (const p of [a, b, c]) for (const d of ['02', '03']) { punch(p, 'in', `2026-11-${d}T08:00`); punch(p, 'out', `2026-11-${d}T17:00`); }
+  const per = { from: '2026-11-02', to: '2026-11-03' }, sheet = () => tna.timesheet(T, per.from, per.to, undefined, NOW_AFTER);
+  fails(() => tna.setAuthSettings(T, { enabled: true, levels: [] }, 'boss'), 400, /at least one level/);
+  fails(() => tna.sign(T, per, 'sue', false, NOW_AFTER), 409, /not switched on/);
+  const set = tna.setAuthSettings(T, { enabled: true, levels: [{ name: 'Supervisor' }, { name: 'Manager' }, { name: 'HR' }], groups: [] }, 'boss'), [sup, man, hr] = set.levels.map(l => l.id);
+  tna.setAuthSettings(T, { groups: [{ name: 'Stores', departments: ['Stores'], signers: { [sup]: ['Sue', 'sam'], [man]: ['mo'], [hr]: ['hana'] } }, { name: 'Office', departments: ['Admin'], people: [], signers: { [sup]: ['olga'], [man]: ['mo'], [hr]: ['hana'] } }] }, 'boss');
+  // one step of approval is off while levels are on
+  fails(() => tna.approve(T, per, 'boss', NOW_AFTER), 409, /authorised in levels/); fails(() => tna.unapprove(T, per, 'boss'), 409, /Send back/);
+  // levels go in order: the manager cannot sign before a supervisor has, and a supervisor signs only their own group
+  assert.deepEqual(tna.sign(T, per, 'mo', false, NOW_AFTER), { people: 0, days: 0, sealed: 0, notMine: 6, skipped: [] });
+  assert.deepEqual(tna.sign(T, per, 'sue', false, NOW_AFTER), { people: 1, days: 2, sealed: 0, notMine: 4, skipped: [] }, 'Sue signs the Stores group only (names are matched whatever the capitals)');
+  const mon = () => day(sheet(), a.id, '2026-11-02'); assert.deepEqual([mon().signs.map((s: any) => `${s.level}:${s.by}`), mon().sealedAt, mon().approvedBy], [['Supervisor:sue'], undefined, 'sue']);
+  assert.equal(tna.sign(T, per, 'sam', false, NOW_AFTER).days, 0, 'the level is signed: a second supervisor adds nothing');
+  // from the first signature the hours are kept: a late clocking and a correction change nothing
+  punch(a, 'out', '2026-11-02T19:30'); assert.equal(mon().normalMin, 480); fails(() => tna.adjust(T, { personId: a.id, date: '2026-11-02', lastOut: '18:00', note: 'x' }, 'boss'), 409, /approved/);
+  // where each timesheet stands, and what this user may sign next
+  let st = tna.authStatus(T, per.from, per.to, 'mo', false, NOW_AFTER); assert.deepEqual(st.levels, ['Supervisor', 'Manager', 'HR']);
+  assert.deepEqual(st.rows.map(r => [r.name, r.group, r.days, r.levels, r.sealed, r.mine]), [['Bob T', 'Office', 2, [0, 0, 0], 0, 0], ['Ann T', 'Stores', 2, [2, 0, 0], 0, 2], ['Cy T', '', 2, [0, 0, 0], 0, 0]]);
+  // the manager, then HR: the last level seals
+  assert.equal(tna.sign(T, per, 'mo', false, NOW_AFTER).days, 2); assert.equal(mon().sealedAt, undefined);
+  assert.deepEqual(tna.sign(T, per, 'hana', false, NOW_AFTER), { people: 1, days: 2, sealed: 2, notMine: 4, skipped: [] }); assert.ok(mon().sealedAt); assert.equal(mon().signs.length, 3);
+  // payroll waits until everyone in the period is sealed; a full administrator may sign any level, and all of them at once
+  fails(() => tna.payroll(T, per.from, per.to, NOW_AFTER), 409, /not sealed yet \(Bob T, Cy T\)/);
+  assert.deepEqual(tna.sign(T, { ...per, all: true }, 'boss', true, NOW_AFTER), { people: 2, days: 4, sealed: 4, notMine: 0, skipped: [] }, 'Cy is in no group: only a full administrator can authorise him');
+  assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER).length, 3);
+  // sealed: it cannot be sent back, only noted
+  fails(() => tna.sendBack(T, per, 'mo', false), 400, /reason/);
+  assert.deepEqual(tna.sendBack(T, { ...per, reason: 'wrong shift' }, 'boss', true), { people: 0, days: 0, sealedKept: 6, reopened: 0 });
+  assert.equal(tna.addNote(T, { personId: a.id, date: '2026-11-02', text: 'Left at 19:30, overtime to be paid next period' }, 'hana', false, NOW_AFTER).notes.length, 1);
+  fails(() => tna.addNote(T, { personId: b.id, date: '2026-11-02', text: 'x' }, 'sue', false), 403, /not named/); assert.equal(mon().normalMin, 480); assert.equal(mon().notes[0].by, 'hana');
+  // reopening, where the client allows it: a full administrator only, with a reason
+  tna.setAuthSettings(T, { reopen: true }, 'boss'); assert.equal(tna.sendBack(T, { ...per, reason: 'wrong shift', personIds: [a.id] }, 'mo', false).sealedKept, 2);
+  assert.deepEqual(tna.sendBack(T, { ...per, reason: 'wrong shift', personIds: [a.id] }, 'boss', true), { people: 1, days: 2, sealedKept: 0, reopened: 2 }); assert.equal(mon().signs, undefined); assert.equal(mon().overtimeMin > 0, true, 'worked out afresh, with the late clocking');
+});
+
+test('authorisation in levels: a missing clocking holds a person back, a signed level can be sent back, and old approvals count as sealed', () => {
+  const { tna, person, punch, day } = setup(), a = person('Ann', { department: 'Stores' }), b = person('Bob', { department: 'Stores' });
+  punch(a, 'in', '2026-11-02T08:00'); punch(a, 'out', '2026-11-02T17:00'); punch(b, 'in', '2026-11-02T08:00');
+  const per = { from: '2026-11-02', to: '2026-11-02' };
+  tna.approve(T, { ...per, personIds: [a.id] }, 'boss', NOW_AFTER);   // approved in one step, before levels were switched on
+  const set = tna.setAuthSettings(T, { enabled: true, levels: [{ name: 'Supervisor' }, { name: 'HR' }], groups: [] }, 'boss');
+  tna.setAuthSettings(T, { groups: [{ name: 'Stores', departments: ['Stores'], signers: { [set.levels[0].id]: ['sue'], [set.levels[1].id]: ['hana'] } }] }, 'boss');
+  assert.ok(day(tna.timesheet(T, per.from, per.to, undefined, NOW_AFTER), a.id, '2026-11-02').sealedAt, 'a day approved before levels were switched on is sealed');
+  assert.deepEqual(tna.sign(T, per, 'sue', false, NOW_AFTER), { people: 0, days: 0, sealed: 0, notMine: 0, skipped: ['Bob T'] });
+  tna.adjust(T, { personId: b.id, date: '2026-11-02', lastOut: utc('2026-11-02T17:00'), note: 'forgot to clock out' }, 'boss'); assert.equal(tna.sign(T, per, 'sue', false, NOW_AFTER).days, 1);
+  assert.deepEqual(tna.sendBack(T, { ...per, reason: 'clock-out was 16:00' }, 'hana', false), { people: 1, days: 1, sealedKept: 1, reopened: 0 }, 'anyone named for the group can send an unsealed day back');
+  assert.equal(day(tna.timesheet(T, per.from, per.to, undefined, NOW_AFTER), b.id, '2026-11-02').signs, undefined);
+  // the payroll file writes time the way chosen for it
+  tna.sign(T, { ...per, all: true }, 'boss', true, NOW_AFTER); assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER)[0].normalHours, 8);
+  tna.setRules(T, { payrollTimeFormat: 'hm' }); assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER)[0].normalHours, '8:00');
+  tna.setRules(T, { payrollTimeFormat: 'minutes' }); assert.equal(tna.payroll(T, per.from, per.to, NOW_AFTER)[0].normalHours, 480);
 });

@@ -291,7 +291,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
       if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
-      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings')) need('operator');   // in an emergency anyone who can sign in may tick people off
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && b === 'auth' && c !== 'settings')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
       if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
@@ -641,9 +641,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
           res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b}`, REPORT_DEFS['tna.' + b]?.label ?? `Time and attendance ${b}`) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
-          const shown = b === 'payroll' ? rows : showTimes(rows, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; payroll stays in hours and decimals
-          const chosen = b === 'payroll' ? undefined : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
-          return res.end(toCsv(shown, Object.keys(shown[0] ?? { info: '' }).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : k })) as any));
+          const flat = rows.map(r => { const o: any = { ...r }; if (Array.isArray(o.signs)) o.signs = o.signs.map((x: any) => `${x.level}: ${x.by}`).join('; '); if (Array.isArray(o.notes)) o.notes = o.notes.map((x: any) => `${x.by}: ${x.text}`).join(' | '); return o; });
+          const shown = b === 'payroll' ? flat : showTimes(flat, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; the payroll file the way chosen for payroll
+          const chosen = b === 'payroll' ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
+          return res.end(toCsv(shown, [...new Set(shown.flatMap(r => Object.keys(r)))].concat(shown.length ? [] : ['info']).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : unit && b === 'payroll' && /Hours$/.test(k) ? `${k.slice(0, -5)} (${unit})` : k })) as any));
         };
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
         if (b === 'shifts' && !c && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, wrap(() => tna.saveShift(tenant, safe, actor))); }
@@ -655,6 +656,16 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'report' && c && m === 'GET') return out(wrap(() => tna.report(tenant, c, from, to, Date.now(), { only: scope?.personIds })));
         if (b === 'payroll' && m === 'GET') { need('admin'); return out(wrap(() => tna.payroll(tenant, from, to))); }
         if ((b === 'approve' || b === 'unapprove') && m === 'POST') { need('admin'); const only = scope?.personIds; return send(200, wrap(() => b === 'approve' ? tna.approve(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, Date.now(), only) : tna.unapprove(tenant, { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds }, actor, only))); }
+        if (b === 'auth') {                                             // authorisation in levels: the users named for a level sign it, whatever their user type
+          const full = me.role === 'admin' && !me.access, only = scope?.personIds, per = { from: String(body?.from ?? from), to: String(body?.to ?? to), personIds: body?.personIds };
+          if (c === 'settings' && m === 'GET') { need('admin'); return send(200, tna.authSettings(tenant)); }
+          if (c === 'settings' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => tna.setAuthSettings(tenant, body, actor))); }
+          if (c === 'status' && m === 'GET') return send(200, wrap(() => tna.authStatus(tenant, from, to, actor, full, Date.now(), only)));
+          if (m === 'POST' && me.supplier) throw new HttpError(403, 'not available while looking into a client account');
+          if (c === 'sign' && m === 'POST') return send(200, wrap(() => tna.sign(tenant, { ...per, all: body?.all === true }, actor, full, Date.now(), only)));
+          if (c === 'return' && m === 'POST') return send(200, wrap(() => tna.sendBack(tenant, { ...per, reason: body?.reason }, actor, full, only)));
+          if (c === 'note' && m === 'POST') return send(200, wrap(() => tna.addNote(tenant, body ?? {}, actor, full, Date.now(), only)));
+        }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
       }
