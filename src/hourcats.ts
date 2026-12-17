@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AccessService } from './service.ts';
+import type { AccessEvent } from './types.ts';
 import { HttpError } from './service.ts';
 import type { TnaService, DayRow } from './tna.ts';
 import type { PayPeriodService, PayGroup } from './payperiods.ts';
@@ -173,6 +174,24 @@ export class HourCategoryService {
         out.push({ personId: x.who.personId, employeeNo: x.who.employeeNo, name: x.who.name, categoryId: c?.id ?? '', code: c?.code ?? BUILT_IN[b!].code, category: c?.name ?? BUILT_IN[b!].name, payrollCode: c?.payrollCode ?? '', rate: c?.rate ?? builtRate[b!], workedMin, addedMin, totalMin: workedMin + addedMin }); }
     }
     return out;
+  }
+
+  /**
+   * Minutes per person and day, by category id (or "=normal", "=overtime" and so on for time with no category): the time worked,
+   * allocated as the settings say, plus the hours added by hand on that day. Period overtime is not applied: that is worked out on
+   * a whole period and belongs to no single day. Job costing shares these out between activities.
+   */
+  daily(tenant: string, from: string, to: string, opts: { group?: PayGroup; groups?: PayGroup[]; only?: Set<string>; now?: number; trace?: (personId: string, date: string, evs: AccessEvent[]) => void } = {}) {
+    const s = this.settings(tenant), a = this.allocationFor(s, opts.group?.id), people = new Map(this.store.listPeople(tenant).map(p => [p.id, p]));
+    const inGroup = (pid: string) => { if (!opts.group) return true; const p = people.get(pid); return !!p && this.pay?.groupOf(p, opts.groups ?? [])?.id === opts.group.id; };
+    const key = (b: Bucket, date?: string) => (b === 'overtime' && date !== undefined ? a.overtimeByDay?.[String(dow(date))] : undefined) ?? a[b] ?? '=' + b;
+    const out = new Map<string, { personId: string; name: string; employeeNo: string; date: string; mins: Record<string, number> }>(), put = (m: Record<string, number>, k: string, n: number) => { if (n) m[k] = (m[k] ?? 0) + n; };
+    for (const r of this.tna.timesheet(tenant, from, to, undefined, opts.now ?? Date.now(), opts.trace)) { if ((opts.only && !opts.only.has(r.personId)) || !inGroup(r.personId)) continue;
+      const mins: Record<string, number> = {}; put(mins, key('normal'), r.normalMin); put(mins, key('overtime', r.date), r.overtimeMin); put(mins, key('sunday'), r.sundayMin); put(mins, key('holiday'), r.holidayMin); put(mins, key('night'), r.nightMin ?? 0);
+      out.set(r.personId + '|' + r.date, { personId: r.personId, name: r.name, employeeNo: r.employeeNo, date: r.date, mins }); }
+    for (const e of this.entries(tenant, from, to, undefined, opts.only)) { if (!inGroup(e.personId)) continue; const p = people.get(e.personId); if (!p) continue; const k = e.personId + '|' + e.date; let x = out.get(k);
+      if (!x) { x = { personId: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', date: e.date, mins: {} }; out.set(k, x); } put(x.mins, e.categoryId, e.minutes); }
+    return [...out.values()];
   }
 
   /** The totals for a pay period, for the people of its pay group. */

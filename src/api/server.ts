@@ -41,6 +41,8 @@ import type { HourCategoryService } from '../hourcats.ts';
 import type { NoteService } from '../notes.ts';
 import type { RecognitionService } from '../recognise.ts';
 import type { PayFormatService } from '../payformats.ts';
+import type { JobCostService } from '../jobcost.ts';
+import { COST_COLUMNS } from '../jobcost.ts';
 import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
@@ -76,6 +78,7 @@ export interface ApiOptions {
   /** Employee notes, note types and the rating. */ notes?: NoteService;
   /** Automatic shift recognition. */ recognise?: RecognitionService;
   /** The legacy payroll file formats. */ payformats?: PayFormatService;
+  /** Job costing: activities, projects, and what each day's hours were for. */ jobcost?: JobCostService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -665,7 +668,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' || b === 'hours' ? b + '-' + c : b === 'notes' ? (c === 'ratings' ? 'ratings' : 'notes') : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : b === 'hours' ? `Hours by category ${c}` : b === 'notes' ? (c === 'ratings' ? 'Employee rating' : 'Employee notes') : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' || b === 'hours' ? b + '-' + c : b === 'notes' ? (c === 'ratings' ? 'ratings' : 'notes') : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : b === 'hours' ? `Hours by category ${c}` : b === 'notes' ? (c === 'ratings' ? 'Employee rating' : 'Employee notes') : b === 'jobcost' ? 'Job costing' : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           const flat = rows.map(r => { const o: any = { ...r }; if (Array.isArray(o.signs)) o.signs = o.signs.map((x: any) => `${x.level}: ${x.by}`).join('; '); if (Array.isArray(o.notes)) o.notes = o.notes.map((x: any) => `${x.by}: ${x.text}`).join(' | '); return o; });
           const shown = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? flat : showTimes(flat, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; the payroll file the way chosen for payroll
           const chosen = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
@@ -763,7 +766,26 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           need('admin'); if (scope) throw new HttpError(403, 'forbidden'); const pf = opts.payformats, view = () => ({ settings: pf.settings(tenant), formats: Object.entries(FORMATS).map(([id, f]) => ({ id, ...f })), columns: COLUMNS.map(c => ({ id: c, name: COLUMN_NAMES[c] })) });
           if (!c && m === 'GET') return send(200, view());
           if (!c && m === 'POST') { wrap(() => pf.set(tenant, body, actor)); return send(200, view()); }
-          if (c === 'file' && m === 'GET') return send(200, wrap(() => pf.file(tenant, String(q('format') ?? ''), String(q('period') ?? ''), actor)));
+          if (c === 'file' && m === 'GET') return send(200, wrap(() => pf.file(tenant, String(q('format') ?? ''), String(q('period') ?? ''), actor, Date.now(), { week: q('week') ?? undefined })));
+        }
+        if (b === 'jobcost' && opts.jobcost) {                               // job costing: activities, projects, and what each day's hours were for
+          const jc = opts.jobcost, only = scope?.personIds;
+          const view = () => { const s2 = jc.settings(tenant); return me.role === 'admin' && !scope ? { ...s2, devices: svc.store.listDevices(tenant).map(d => ({ id: d.id, name: d.name })).sort((x, y) => x.name.localeCompare(y.name)) } : { enabled: s2.enabled, activities: s2.activities }; };
+          if (!c && m === 'GET') return send(200, view());
+          if (!c && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); wrap(() => jc.set(tenant, body, actor)); return send(200, view()); }
+          if (c === 'day') { const pid = String(q('personId') ?? body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person');
+            if (m === 'GET') { const date = String(q('date') ?? today), d = wrap(() => jc.days(tenant, date, date, { only: new Set([pid]) }))[0] ?? null; return send(200, { date, usualActivityId: jc.usual(tenant)[pid] ?? '', day: d, byHand: jc.byHand(tenant, date, date, pid)[0] ?? null }); }
+            if (m === 'POST') { need('admin'); return send(200, wrap(() => jc.setDays(tenant, body ?? {}, actor))); } }
+          if (c === 'usual' && m === 'POST') { need('admin'); const pid = String(body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person'); wrap(() => jc.setUsual(tenant, pid, String(body?.activityId ?? ''), actor)); return send(200, { ok: true }); }
+          if (c === 'report' && m === 'GET') {
+            const period = q('period'), from = String(q('from') ?? today), to = String(q('to') ?? from), by = String(q('by') ?? 'person'), rows = wrap(() => period ? jc.periodCost(tenant, period, Date.now(), only).rows : jc.cost(tenant, from, to, { only }));
+            const key = (r: typeof rows[number]) => by === 'activity' ? r.activityId : by === 'project' ? r.project : r.personId + '|' + r.activityId + '|' + r.project, grouped = new Map<string, any>();
+            for (const r of rows) { let g = grouped.get(key(r)); if (!g) { g = { ...(by === 'person' ? { employeeNo: r.employeeNo, name: r.name } : {}), ...(by !== 'project' ? { activityCode: r.activityCode, activity: r.activity || '(no activity)', jobReference: r.jobReference } : {}), ...(by !== 'activity' ? { project: r.project || (by === 'project' ? '(no project)' : '') } : {}), people: new Set<string>(), days: 0, ...Object.fromEntries(COST_COLUMNS.map(k => [k + 'Min', 0])), notInAColumnMin: 0, totalMin: 0 }; grouped.set(key(r), g); }
+              g.people.add(r.personId); g.days += r.days; for (const k of COST_COLUMNS) g[k + 'Min'] += r.col[k]; g.notInAColumnMin += r.leftMin; g.totalMin += r.totalMin; }
+            const list = [...grouped.values()].map(g => { const { people, ...rest } = g; return by === 'person' ? rest : { ...rest, people: people.size }; });
+            if (by !== 'person') list.sort((x, y) => y.totalMin - x.totalMin);
+            return out(list);
+          }
         }
         if (b === 'clockings') {                                             // the clockings of one person's day, and changing them by hand
           const pid = String(q('personId') ?? body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person');
