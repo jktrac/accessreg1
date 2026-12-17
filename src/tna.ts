@@ -6,7 +6,18 @@ import { HttpError } from './service.ts';
 /** A break in a shift. A paid break (a tea break) stays in the paid hours; an unpaid one (lunch) is taken off them. */
 export interface ShiftBreak { name: string; minutes: number; paid: boolean }
 /** `breakMinutes` is the unpaid break time in total: the sum of the unpaid `breaks` when the shift lists its breaks. */
-export interface Shift { id: string; tenantId: string; name: string; start: string; end: string; breakMinutes: number; graceLateMinutes: number; graceEarlyMinutes: number; days: number[]; breaks?: ShiftBreak[] }
+export interface Shift { id: string; tenantId: string; name: string; start: string; end: string; breakMinutes: number; graceLateMinutes: number; graceEarlyMinutes: number; days: number[]; breaks?: ShiftBreak[];
+  /** What happens to time beyond the shift, and to work on a rest day, a Sunday or a public holiday. `auto` (or unset): counted as the pay rules say. `none`: not allowed, so ignored. `pre`: counted only as far as it was authorised no later than the day itself. `post`: counted as far as it is authorised, before or afterwards. */
+  overtime?: OvertimeMode;
+  /** Overtime starts after this many paid minutes worked in the day (480 = after 8 hours). Unset: after the shift's own paid time. */
+  overtimeAfterMinutes?: number }
+export type OvertimeMode = 'auto' | 'none' | 'pre' | 'post';
+export const OVERTIME_MODES: Record<OvertimeMode, string> = { auto: 'Counted automatically', none: 'Not allowed: ignored', pre: 'Must be authorised beforehand', post: 'Authorised afterwards' };
+/** Overtime authorised for one person on one day: so many minutes, by whom and when. Given by the end of that day it is planned overtime; given later, unplanned. */
+export interface OtAuth { minutes: number; by: string; at: string; note?: string }
+/** A limit on overtime in a week or a month, for one person, the people on a shift, an authorisation group, the people a user looks after, or everyone. */
+export interface OtLimit { id: string; scope: 'person' | 'shift' | 'group' | 'user' | 'all'; key: string; period: 'week' | 'month'; plannedMin?: number; unplannedMin?: number }
+export interface OtSettings { limits: OtLimit[]; /** From this share of a limit, or of the normal week, a person is listed as approaching. */ approachPercent: number; /** The normal working week in hours, for the approaching report only. */ weeklyHours: number }
 /** The paid break time of a shift, in minutes. */
 export const paidBreakMinutes = (s?: Shift) => (s?.breaks ?? []).filter(b => b.paid).reduce((t, b) => t + b.minutes, 0);
 export interface TnaRules {
@@ -54,6 +65,10 @@ export interface DayRow {
   /** Set when the day has been approved: who by and when. An approved day is kept exactly as it was approved, whatever arrives or changes afterwards. */ approvedBy?: string; approvedAt?: string;
   /** Authorisation in levels: who signed which level, in order. The first signature keeps the day as it stood; the last one seals it. */ signs?: Sign[];
   /** Set when the day is sealed: its hours can no longer change, only notes be added. With one step of approval, an approved day is sealed. */ sealedAt?: string;
+  /** Overtime, Sunday and public holiday time that counts, split by when it was authorised: by the end of the day itself (planned) or not (unplanned). */ otPlannedMin?: number; otUnplannedMin?: number;
+  /** Worked beyond the shift but not counted: waiting for authorisation, or more than was authorised. */ otPendingMin?: number;
+  /** Worked beyond a shift that allows no overtime: ignored. */ otIgnoredMin?: number;
+  /** What was authorised for the day. */ otAuthorisedMin?: number;
   /** Notes added to an authorised day. They never change the hours. */ notes?: { by: string; at: string; text: string }[];
 }
 export interface Sign { levelId: string; level: string; by: string; at: string }
@@ -80,7 +95,7 @@ export const hours = (min: number) => Math.round((min / 60) * 100) / 100;
 /** How a length of time is shown: whole minutes (510), hours and minutes (8:30), or hours with decimals (8.5). */
 export type TimeFormat = 'minutes' | 'hm' | 'decimal';
 /** What puts a day on the hotlist, in the order they are listed. */
-export const HOT_TYPES: Record<string, string> = { missing: 'Missing clocking', noshift: 'No shift', absent: 'Absent', short: 'Short time', overtime: 'Overtime', restday: 'Rest day, Sunday or holiday', late: 'Late', early: 'Left early', corrected: 'Corrected by hand' };
+export const HOT_TYPES: Record<string, string> = { missing: 'Missing clocking', noshift: 'No shift', absent: 'Absent', short: 'Short time', otpending: 'Overtime not authorised', otignored: 'Past a shift with no overtime', overtime: 'Overtime', restday: 'Rest day, Sunday or holiday', late: 'Late', early: 'Left early', corrected: 'Corrected by hand' };
 export const TIME_FORMATS: Record<TimeFormat, string> = { minutes: 'Minutes (510)', hm: 'Hours and minutes (8:30)', decimal: 'Hours and decimals (8.50)' };
 export const TIME_UNIT: Record<TimeFormat, string> = { minutes: 'min', hm: 'h:mm', decimal: 'h' };
 export function showTime(min: number, f: TimeFormat = 'decimal'): number | string {
@@ -135,6 +150,8 @@ export class TnaService {
       s.breaks = input.breaks.map((b: any) => { const name = String(b?.name ?? '').trim().slice(0, 40) || 'Break', minutes = Number(b?.minutes); if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) throw new HttpError(400, `${name}: 1 to 240 minutes`); return { name, minutes, paid: b?.paid === true }; });
       s.breakMinutes = s.breaks.filter(b => !b.paid).reduce((t, b) => t + b.minutes, 0); if (!s.breaks.length) delete s.breaks;
     }
+    if ((s.overtime as any) === '' || s.overtime === null || s.overtime === 'auto') delete s.overtime; if (s.overtime !== undefined && !(s.overtime in OVERTIME_MODES)) throw new HttpError(400, 'overtime on a shift is counted automatically, not allowed, authorised beforehand or authorised afterwards');
+    if ((s.overtimeAfterMinutes as any) === '' || s.overtimeAfterMinutes === null) delete s.overtimeAfterMinutes; if (s.overtimeAfterMinutes !== undefined) { s.overtimeAfterMinutes = Number(s.overtimeAfterMinutes); if (!Number.isInteger(s.overtimeAfterMinutes) || s.overtimeAfterMinutes < 60 || s.overtimeAfterMinutes > 960) throw new HttpError(400, 'overtime starts after 1 to 16 hours worked'); }
     if (!Array.isArray(s.days) || !s.days.length || !s.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6)) throw new HttpError(400, 'days must be 0 (Sunday) to 6');
     for (const k of ['breakMinutes', 'graceLateMinutes', 'graceEarlyMinutes'] as const) if (!Number.isInteger(s[k]) || s[k] < 0 || s[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
     const len = (hm(s.end) - hm(s.start) + 1440) % 1440;
@@ -264,6 +281,93 @@ export class TnaService {
     day.notes = [...(day.notes ?? []), { by: actor, at: new Date(now).toISOString(), text }].slice(-50); this.store.setSetting(tenant, `tna.appr.${month}.${pid}`, JSON.stringify(doc)); this.store.audit(tenant, actor, 'tna.auth.note', { personId: pid, date }); return { notes: day.notes };
   }
 
+
+  // ---- overtime: what a shift allows, authorisation before or after the work, limits, and who is approaching them
+  /** Apply the shift's overtime rule to a day as worked out, and split what counts into planned and unplanned. */
+  private otPolicy(row: DayRow, shift: Shift | undefined, a: OtAuth | undefined, off: number) {
+    const bucket = row.holidayMin ? 'holidayMin' : row.sundayMin ? 'sundayMin' : 'overtimeMin', extra = row[bucket], mode = shift?.overtime ?? 'auto';
+    if (a) row.otAuthorisedMin = a.minutes; if (!extra) return;
+    if (mode === 'none') { row.otIgnoredMin = extra; row[bucket] = 0; return; }
+    const paid = mode === 'auto' ? extra : Math.min(extra, a?.minutes ?? 0); if (paid < extra) { row.otPendingMin = extra - paid; row[bucket] = paid; }
+    const planned = a && Date.parse(a.at) < localToMs(addDays(row.date, 1), 0, off) ? Math.min(paid, a.minutes) : 0;
+    if (planned) row.otPlannedMin = planned; if (paid - planned) row.otUnplannedMin = paid - planned;
+  }
+  private otIndex(tenant: string): Record<string, string[]> { try { return JSON.parse(this.store.getSetting(tenant, 'tna.ot.index') ?? '{}'); } catch { return {}; } }
+  private otDoc(tenant: string, month: string, pid: string): Record<string, OtAuth> { try { return JSON.parse(this.store.getSetting(tenant, `tna.ot.${month}.${pid}`) ?? '{}'); } catch { return {}; } }
+  otAuths(tenant: string, from: string, to: string, personId?: string): Map<string, OtAuth> {
+    const out = new Map<string, OtAuth>(), idx = this.otIndex(tenant);
+    for (const month of Object.keys(idx)) { if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue; for (const pid of idx[month]) { if (personId && pid !== personId) continue; for (const [d, x] of Object.entries(this.otDoc(tenant, month, pid))) if (d >= from && d <= to) out.set(pid + '|' + d, x); } }
+    return out;
+  }
+  otSettings(tenant: string): OtSettings { try { const v = JSON.parse(this.store.getSetting(tenant, 'tna.ot.settings') ?? '{}'); return { limits: Array.isArray(v.limits) ? v.limits : [], approachPercent: v.approachPercent ?? 80, weeklyHours: v.weeklyHours ?? 45 }; } catch { return { limits: [], approachPercent: 80, weeklyHours: 45 }; } }
+  setOtSettings(tenant: string, input: any, actor: string): OtSettings {
+    const old = this.otSettings(tenant), bad = (m: string) => new HttpError(400, m), raw = input?.limits === undefined ? old.limits : input.limits; if (!Array.isArray(raw) || raw.length > 500) throw bad('there can be at most 500 overtime limits');
+    const mins = (v: unknown, what: string) => { if (v === undefined || v === null || v === '') return undefined; const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 60000) throw bad(`${what} must be 0 to 1,000 hours`); return n; };
+    const limits: OtLimit[] = raw.map((l: any) => { if (!['person', 'shift', 'group', 'user', 'all'].includes(l?.scope)) throw bad('a limit is for a person, a shift, a group, a user or everyone'); if (!['week', 'month'].includes(l?.period)) throw bad('a limit runs per week or per month');
+      const key = l.scope === 'all' ? '' : String(l?.key ?? '').trim(); if (l.scope !== 'all' && (!key || key.length > 120)) throw bad('choose who or what each limit is for'); const plannedMin = mins(l.plannedMin, 'planned overtime'), unplannedMin = mins(l.unplannedMin, 'unplanned overtime');
+      if (plannedMin === undefined && unplannedMin === undefined) throw bad('each limit needs hours for planned overtime, unplanned overtime or both');
+      return { id: typeof l?.id === 'string' && /^[\w-]{1,40}$/.test(l.id) ? l.id : randomUUID().slice(0, 8), scope: l.scope, key: l.scope === 'user' ? key.toLowerCase() : key, period: l.period, ...(plannedMin !== undefined ? { plannedMin } : {}), ...(unplannedMin !== undefined ? { unplannedMin } : {}) }; });
+    const pct = input?.approachPercent === undefined ? old.approachPercent : Number(input.approachPercent), wk = input?.weeklyHours === undefined ? old.weeklyHours : Number(input.weeklyHours);
+    if (!Number.isInteger(pct) || pct < 10 || pct > 100) throw bad('approaching starts at 10 to 100 percent'); if (!(wk >= 1 && wk <= 84)) throw bad('the normal week is 1 to 84 hours');
+    const next = { limits, approachPercent: pct, weeklyHours: wk }; this.store.setSetting(tenant, 'tna.ot.settings', JSON.stringify(next)); this.store.audit(tenant, actor, 'tna.overtime.settings', { limits: limits.length, approachPercent: pct, weeklyHours: wk }); return next;
+  }
+  private otPeriod(l: { period: 'week' | 'month' }, date: string): [string, string] { if (l.period === 'week') { const m = addDays(date, -((dow(date) + 6) % 7)); return [m, addDays(m, 6)]; } const first = date.slice(0, 8) + '01', next = addDays(first, 32).slice(0, 8) + '01'; return [first, addDays(next, -1)]; }
+  /** The people a limit covers. */
+  private otScope(tenant: string, l: OtLimit, a = this.authSettings(tenant)): Set<string> { const all = this.store.listPeople(tenant);
+    return l.scope === 'user' ? this.lookedAfter(tenant, l.key) ?? new Set() : new Set(all.filter(p => l.scope === 'all' || (l.scope === 'person' && p.id === l.key) || (l.scope === 'shift' && p.shiftId === l.key) || (l.scope === 'group' && this.groupOf(p, a)?.id === l.key)).map(p => p.id)); }
+  private otLabel(tenant: string, l: OtLimit, a = this.authSettings(tenant)) { return l.scope === 'all' ? 'Everyone' : l.scope === 'person' ? (() => { const p = this.store.getPerson(tenant, l.key); return p ? `${p.firstName} ${p.lastName}` : 'A person no longer on file'; })() : l.scope === 'shift' ? `Shift: ${this.store.listShifts(tenant).find(x => x.id === l.key)?.name ?? '(removed)'}` : l.scope === 'group' ? `Group: ${a.groups.find(g => g.id === l.key)?.name ?? '(removed)'}` : `Employees of ${l.key}`; }
+  /** Planned and unplanned overtime of some people between two dates: what counted on days that have passed, plus what is authorised for today and the days ahead (planned). */
+  private otUsed(tenant: string, who: Set<string>, from: string, to: string, now: number, cache: Map<string, DayRow[]>) {
+    const key = from + to, rows = cache.get(key) ?? this.timesheet(tenant, from, to, undefined, now); cache.set(key, rows); const today = ymd(now, this.rules(tenant).tzOffsetMinutes); let planned = 0, unplanned = 0, pending = 0;
+    for (const r of rows) { if (!who.has(r.personId)) continue; if (r.date < today) { planned += r.otPlannedMin ?? 0; unplanned += r.otUnplannedMin ?? 0; pending += r.otPendingMin ?? 0; } else planned += r.otAuthorisedMin ?? 0; }
+    return { planned, unplanned, pending };
+  }
+  /** Authorise overtime for people on one day or a run of days: so many minutes a day (0 takes an authorisation away). Given by the end of the day it is planned overtime; later, unplanned. A day already signed or approved is left as it is. A limit that would be passed refuses the whole request, unless a full administrator says to go over it. */
+  authoriseOvertime(tenant: string, input: { personIds?: string[]; from?: string; to?: string; minutes?: number; note?: string; override?: boolean }, actor: string, admin: boolean, now = Date.now(), only?: Set<string>) {
+    const from = String(input.from ?? ''), to = String(input.to || input.from || ''), minutes = Number(input.minutes), note = String(input.note ?? '').trim().slice(0, 200);
+    if (!DATE.test(from) || !DATE.test(to) || to < from || addDays(from, 31) < to) throw new HttpError(400, 'give the day, or a first and last day at most a month apart');
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 960) throw new HttpError(400, 'authorise 0 to 16 hours a day');
+    const ids = [...new Set((input.personIds ?? []).map(String))]; if (!ids.length || ids.length > 500) throw new HttpError(400, 'choose the people to authorise overtime for');
+    const rules = this.rules(tenant), today = ymd(now, rules.tzOffsetMinutes), a = this.authSettings(tenant), people = this.people(tenant), shifts = new Map(this.store.listShifts(tenant).map(x => [x.id, x])), kept = this.approved(tenant, from, to), idx = this.otIndex(tenant), at = new Date(now).toISOString();
+    const before = new Map<string, string | undefined>(), docs = new Map<string, Record<string, OtAuth>>(), done = new Set<string>(); let days = 0, locked = 0, late = 0, notMine = 0;
+    for (const pid of ids) { const p = people.get(pid); if (!p || (only && !only.has(pid))) continue; if (!this.mayTouch(this.groupOf(p, a), actor, admin)) { notMine++; continue; }
+      const mode = (p.shiftId ? shifts.get(p.shiftId)?.overtime : undefined) ?? 'auto';
+      for (let d = from; d <= to; d = addDays(d, 1)) { if (kept.has(pid + '|' + d)) { locked++; continue; } if (mode === 'pre' && d < today && minutes > 0 && !admin) { late++; continue; }
+        const month = d.slice(0, 7), key = `${month}.${pid}`; if (!docs.has(key)) { before.set(key, this.store.getSetting(tenant, 'tna.ot.' + key) ?? undefined); docs.set(key, this.otDoc(tenant, month, pid)); }
+        const doc = docs.get(key)!; if (minutes) doc[d] = { minutes, by: actor, at, ...(note ? { note } : {}) }; else delete doc[d]; days++; done.add(pid); if (minutes && !(idx[month] ??= []).includes(pid)) idx[month].push(pid); } }
+    if (notMine && !done.size) throw new HttpError(403, 'You are not named to authorise for these people.');
+    if (late && !done.size) throw new HttpError(409, 'On this shift overtime must be authorised beforehand. Only a full administrator can authorise it after the day.');
+    const check = minutes > 0 && !(admin && input.override === true), twoPeriods = to.slice(0, 7) !== from.slice(0, 7) || this.otPeriod({ period: 'week' }, from)[0] !== this.otPeriod({ period: 'week' }, to)[0], limitsNow = () => this.otLimitRows(tenant, from, now).concat(twoPeriods ? this.otLimitRows(tenant, to, now) : []), was = check ? limitsNow() : [];
+    const oldIdx = this.store.getSetting(tenant, 'tna.ot.index') ?? undefined, write = (k: string, v: string | undefined) => this.store.setSetting(tenant, k, v ?? '{}');
+    for (const [key, doc] of docs) write('tna.ot.' + key, JSON.stringify(doc)); write('tna.ot.index', JSON.stringify(idx));
+    if (check) {   /* refused only where this authorisation itself takes a limit further over: overtime that was counted automatically may already be past it */
+      const hit = limitsNow().map((r, i) => ({ r, planned: r.plannedLimitMin !== undefined && r.plannedMin > r.plannedLimitMin && r.plannedMin > was[i].plannedMin, unplanned: r.unplannedLimitMin !== undefined && r.unplannedMin > r.unplannedLimitMin && r.unplannedMin > was[i].unplannedMin })).find(x => (x.planned || x.unplanned) && [...done].some(pid => x.r.who.has(pid)));
+      if (hit) { for (const key of docs.keys()) write('tna.ot.' + key, before.get(key)); write('tna.ot.index', oldIdx); const over = hit.r, planned = hit.planned;
+        throw new HttpError(409, `This would pass an overtime limit: ${over.limit}, ${over.period}. ${planned ? 'Planned' : 'Unplanned'} overtime would be ${showTime(planned ? over.plannedMin : over.unplannedMin, 'hm')} against a limit of ${showTime((planned ? over.plannedLimitMin : over.unplannedLimitMin) ?? 0, 'hm')} (hours:minutes).${admin ? ' As a full administrator you can authorise it over the limit.' : ' Authorise less, or ask an administrator.'}`); } }
+    this.store.audit(tenant, actor, 'tna.overtime.authorise', { from, to, people: done.size, days, minutes, ...(input.override ? { overLimit: true } : {}), ...(note ? { note } : {}) });
+    return { people: done.size, days, minutes, planned: to >= today, locked, late, notMine };
+  }
+  /** Every limit against what has been used in the week or month that holds a date. */
+  otLimitRows(tenant: string, date: string, now = Date.now(), only?: Set<string>) {
+    const s = this.otSettings(tenant), a = this.authSettings(tenant), cache = new Map<string, DayRow[]>();
+    return s.limits.map(l => { const [from, to] = this.otPeriod(l, date), who = this.otScope(tenant, l, a), u = this.otUsed(tenant, only ? new Set([...who].filter(x => only.has(x))) : who, from, to, now, cache);
+      const share = (used: number, lim?: number) => lim === undefined ? 0 : lim ? used / lim : used ? 9.99 : 0, pct = Math.max(share(u.planned, l.plannedMin), share(u.unplanned, l.unplannedMin)) * 100;
+      const kindOver = l.plannedMin !== undefined && u.planned > l.plannedMin ? 'planned' : l.unplannedMin !== undefined && u.unplanned > l.unplannedMin ? 'unplanned' : undefined;
+      return { id: l.id, limit: this.otLabel(tenant, l, a), scope: l.scope, period: `${l.period} ${from} to ${to}`, people: who.size, plannedMin: u.planned, plannedLimitMin: l.plannedMin, unplannedMin: u.unplanned, unplannedLimitMin: l.unplannedMin, pendingMin: u.pending, percent: Math.round(Math.min(pct, 999)), status: kindOver ? 'Over the limit' : pct >= 100 ? 'At the limit' : pct >= s.approachPercent ? 'Approaching' : 'Within the limit', over: !!kindOver, kindOver, who }; });
+  }
+  /** Who is approaching overtime in the week that holds a date: paid time so far against the normal week, overtime so far, and how far along the tightest limit that covers them is. Only people approaching, in overtime or over a limit, unless everyone is asked for. */
+  otApproaching(tenant: string, date: string, actor: string, q: { own?: boolean; all?: boolean } = {}, now = Date.now(), only?: Set<string>) {
+    if (!DATE.test(date)) throw new HttpError(400, 'the date must be YYYY-MM-DD');
+    const s = this.otSettings(tenant), [from, to] = this.otPeriod({ period: 'week' }, date), weekly = Math.round(s.weeklyHours * 60), own = this.lookedAfter(tenant, actor), useOwn = q.own !== false && !!own, limits = this.otLimitRows(tenant, date, now), m = new Map<string, any>(), ORDER = ['Over a limit', 'In overtime', 'Approaching', 'Clear'];
+    for (const r of this.timesheet(tenant, from, to, undefined, now)) { if ((only && !only.has(r.personId)) || (useOwn && !own!.has(r.personId))) continue;
+      const x = m.get(r.personId) ?? { personId: r.personId, name: r.name, employeeNo: r.employeeNo, paidMin: 0, plannedMin: 0, unplannedMin: 0, pendingMin: 0, authorisedAheadMin: 0 };
+      x.paidMin += r.normalMin + r.overtimeMin + r.sundayMin + r.holidayMin; x.plannedMin += r.otPlannedMin ?? 0; x.unplannedMin += r.otUnplannedMin ?? 0; x.pendingMin += r.otPendingMin ?? 0; if (r.status === 'future') x.authorisedAheadMin += r.otAuthorisedMin ?? 0; m.set(r.personId, x); }
+    const rows = [...m.values()].map(x => { const mine = limits.filter(l => l.who.has(x.personId)).sort((p, q2) => q2.percent - p.percent)[0], ot = x.plannedMin + x.unplannedMin;
+      const status = mine?.over && (mine.scope === 'person' || ot + x.pendingMin + x.authorisedAheadMin > 0) ? ORDER[0] :   /* a limit shared with others counts against a person only when they have overtime in it themselves */ ot > 0 || x.paidMin >= weekly ? ORDER[1] : (mine && mine.percent >= s.approachPercent) || x.paidMin >= weekly * s.approachPercent / 100 || x.pendingMin > 0 ? ORDER[2] : ORDER[3];
+      return { ...x, weekFrom: from, weekTo: to, weeklyMin: weekly, toGoMin: Math.max(0, weekly - x.paidMin), tightestLimit: mine ? `${mine.limit} (${mine.period.split(' ')[0]})` : '', limitPercent: mine?.percent ?? 0, status }; })
+      .filter(x => q.all || x.status !== 'Clear').sort((x, y) => ORDER.indexOf(x.status) - ORDER.indexOf(y.status) || y.paidMin - x.paidMin);
+    return { from, to, weeklyHours: s.weeklyHours, approachPercent: s.approachPercent, own: useOwn, rows };
+  }
   // ---- the hotlist: only the days that need someone to look, for the people this user looks after
   /** The people a user looks after: those in the authorisation groups that name the user at any level. A user named nowhere has no list of their own. */
   private lookedAfter(tenant: string, actor: string): Set<string> | undefined {
@@ -284,14 +388,16 @@ export class TnaService {
       if (r.lateMin > 0) add('late', 'Late', r.lateMin);
       if (r.earlyMin > 0) add('early', 'Left early', r.earlyMin);
       if (r.status === 'present' && r.scheduledMin > 0 && r.scheduledMin - r.normalMin >= short) add('short', 'Short time', r.scheduledMin - r.normalMin);
-      if (r.overtimeMin > 0) add('overtime', 'Overtime', r.overtimeMin);
+      if (r.otPendingMin) add('otpending', 'Overtime not authorised', r.otPendingMin);
+      if (r.otIgnoredMin) add('otignored', 'Worked past a shift with no overtime', r.otIgnoredMin);
+      if (r.overtimeMin > 0) add('overtime', r.otPlannedMin && !r.otUnplannedMin ? 'Planned overtime' : r.otPlannedMin ? 'Overtime, part unplanned' : 'Unplanned overtime', r.overtimeMin);
       if (r.status === 'worked_rest' || r.sundayMin > 0 || r.holidayMin > 0) add('restday', r.holidayMin > 0 ? 'Worked on a public holiday' : r.sundayMin > 0 ? 'Worked on a Sunday' : 'Worked on a rest day', r.sundayMin + r.holidayMin || r.workedMin);
       if (r.edited) add('corrected', 'Corrected by hand' + (r.note ? `: ${r.note}` : ''));
       if (!issues.length) continue; for (const t of new Set(issues.map(i => i.type))) counts[t] = (counts[t] ?? 0) + 1; hot.add(r.personId);
       if (q.type && !issues.some(i => i.type === q.type)) continue;
       const p = people.get(r.personId), level = a.enabled ? a.levels[r.signs?.length ?? 0]?.name : undefined;
       rows.push({ personId: r.personId, name: r.name, employeeNo: r.employeeNo, department: p?.department ?? '', group: (p && this.groupOf(p, a)?.name) || '', date: r.date, shift: r.shift, firstIn: r.firstIn, lastOut: r.lastOut, scheduledMin: r.scheduledMin, workedMin: r.workedMin, issues, ...(a.enabled ? { waitingFor: level ?? '' } : {}), signed: !!r.approvedAt }); }
-    const weight: Record<string, number> = { missing: 0, noshift: 1, absent: 2, short: 3, overtime: 4, restday: 5, late: 6, early: 7, corrected: 8 }, top = (x: any) => Math.min(...x.issues.map((i: any) => weight[i.type] ?? 9));
+    const weight: Record<string, number> = { missing: 0, noshift: 1, absent: 2, otpending: 2.5, short: 3, otignored: 3.5, overtime: 4, restday: 5, late: 6, early: 7, corrected: 8 }, top = (x: any) => Math.min(...x.issues.map((i: any) => weight[i.type] ?? 9));
     rows.sort((x, y) => top(x) - top(y) || x.name.localeCompare(y.name) || x.date.localeCompare(y.date));
     return { from, to, own: useOwn, hasOwn: !!own, shortMinutes: short, people: seen.size, peopleHot: hot.size, peopleClear: seen.size - hot.size, days, counts, types: HOT_TYPES, rows };
   }
@@ -325,7 +431,7 @@ export class TnaService {
       lastAt.set(key, t);
       const l = byPerson.get(e.userId!) ?? []; l.push(e); byPerson.set(e.userId!, l);
     }
-    const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId), auth = this.authSettings(tenant);
+    const today = ymd(now, off), rows: DayRow[] = [], kept = this.approved(tenant, from, to, personId), auth = this.authSettings(tenant), otAuth = this.otAuths(tenant, from, to, personId);
     const onLeave = this.roster?.leaveBetween?.(tenant, from, to), live = this.roster?.liveBetween(tenant, addDays(from, -1), to), monday = (d: string) => addDays(d, -((dow(d) + 6) % 7));
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
@@ -341,6 +447,7 @@ export class TnaService {
       }
       for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)';
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
+        this.otPolicy(row, o.shift, otAuth.get(p.id + '|' + d), off);
         const k = kept.get(p.id + '|' + d); rows.push(k ? { ...k, ...(this.sealedAt(k, auth) ? { sealedAt: this.sealedAt(k, auth) } : {}) } : row); }
     }
     return rows;
@@ -402,8 +509,9 @@ export class TnaService {
     else if (dayType === 'sunday') row.sundayMin = row.workedMin;
     else if (dayType === 'rest') row.overtimeMin = this.ot(row.workedMin, rules);
     else {
-      row.normalMin = Math.min(row.workedMin, scheduledMin);
-      row.overtimeMin = this.ot(row.workedMin - scheduledMin, rules);
+      const after = shift!.overtimeAfterMinutes ?? scheduledMin;   /* where overtime starts: after so many hours worked, or after the shift's own paid time */
+      row.normalMin = Math.min(row.workedMin, after);
+      row.overtimeMin = this.ot(row.workedMin - after, rules);
       const start = localToMs(date, hm(shift!.start), off), end = localToMs(date, hm(shift!.end), off) + (hm(shift!.end) <= hm(shift!.start) ? DAY : 0);
       const late = Math.round((first - start) / MIN), early = Math.round((end - last) / MIN);
       row.lateMin = late > shift!.graceLateMinutes ? late : 0;
@@ -427,6 +535,7 @@ export class TnaService {
       if (r.status === 'absent') s.daysAbsent++;
       if (r.status === 'incomplete') s.incompleteDays++;
       if (r.lateMin) { s.lateCount++; s.lateMin += r.lateMin; }
+      for (const k of ['otPlannedMin', 'otUnplannedMin', 'otPendingMin', 'otIgnoredMin'] as const) if (r[k]) (s as any)[k] = ((s as any)[k] ?? 0) + r[k]!;
       s.normalMin += r.normalMin; s.overtimeMin += r.overtimeMin; s.sundayMin += r.sundayMin; s.holidayMin += r.holidayMin; if (r.nightMin !== undefined) s.nightMin = (s.nightMin ?? 0) + r.nightMin;
       m.set(r.personId, s);
     }
@@ -453,7 +562,7 @@ export class TnaService {
       case 'early': return pick(r => r.earlyMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift, lastOut: r.lastOut, earlyMin: short(r.earlyMin) }));
       case 'absent': return pick(r => r.status === 'absent').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, shift: r.shift }));
       case 'present': return pick(r => r.status === 'present' || r.status === 'worked_rest').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut, workedHours: hours(r.workedMin) }));
-      case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin > 0).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));
+      case 'overtime': return pick(r => r.overtimeMin + r.sundayMin + r.holidayMin + (r.otPendingMin ?? 0) + (r.otIgnoredMin ?? 0) > 0).map(r => ({ ...(r.otPlannedMin || r.otUnplannedMin || r.otPendingMin || r.otIgnoredMin || r.otAuthorisedMin ? { plannedMin: short(r.otPlannedMin ?? 0), unplannedMin: short(r.otUnplannedMin ?? 0), notAuthorisedMin: short(r.otPendingMin ?? 0), ignoredMin: short(r.otIgnoredMin ?? 0) } : {}), date: r.date, name: r.name, employeeNo: r.employeeNo, dayType: r.dayType, overtimeHours: hours(r.overtimeMin), sundayHours: hours(r.sundayMin), holidayHours: hours(r.holidayMin) }));
       case 'firstinlastout': return pick(r => !!r.firstIn).map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn, lastOut: r.lastOut ?? '', workedHours: hours(r.workedMin), status: r.status }));
       case 'incomplete': return pick(r => r.status === 'incomplete').map(r => ({ date: r.date, name: r.name, employeeNo: r.employeeNo, firstIn: r.firstIn ?? '', lastOut: r.lastOut ?? '', problem: r.note }));
       case 'hours': return this.summary(tenant, from, to, f.personId, now).filter(s => !f.only || f.only.has(s.personId)).map(s => ({ name: s.name, employeeNo: s.employeeNo, daysWorked: s.daysWorked, normalHours: hours(s.normalMin), overtimeHours: hours(s.overtimeMin), sundayHours: hours(s.sundayMin), holidayHours: hours(s.holidayMin) }));

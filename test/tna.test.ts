@@ -386,3 +386,57 @@ test('the hotlist: only days that need a look, for the people a user is named fo
   tna.adjust(T, { personId: miss.id, date: '2026-11-02', lastOut: utc('2026-11-02T17:00'), note: 'forgot to clock out' }, 'boss'); assert.deepEqual(types(list('sue').rows.find((r: any) => r.name === 'Cy T')), ['corrected']);
   tna.approve(T, { from: '2026-11-02', to: '2026-11-02' }, 'boss', NOW_AFTER); assert.equal(list('boss').rows.length, 0);
 });
+
+test('overtime on a shift: counted, not allowed, authorised beforehand or afterwards; planned and unplanned; limits; who is approaching', () => {
+  const { tna, person, punch, day, store } = setup(), fails = (f: () => unknown, status: number, like: RegExp) => assert.throws(f, (e: any) => e instanceof HttpError && e.status === status && like.test(e.message));
+  const base = store.listShifts(T)[0], mk = (name: string, extra: any) => tna.saveShift(T, { name, start: base.start, end: base.end, breakMinutes: base.breakMinutes, days: base.days, ...extra });
+  const none = mk('No overtime', { overtime: 'none' }), pre = mk('Pre', { overtime: 'pre' }), post = mk('Post', { overtime: 'post' }), after9 = mk('After nine', { overtimeAfterMinutes: 540 });
+  fails(() => mk('Bad', { overtime: 'sometimes' }), 400, /counted automatically/); fails(() => mk('Bad', { overtimeAfterMinutes: 30 }), 400, /1 to 16 hours/);
+  const auto = person('Ann', { department: 'Stores' }), n = person('Ned', { shiftId: none.id }), pr = person('Pru', { shiftId: pre.id, department: 'Stores' }), po = person('Pat', { shiftId: post.id, department: 'Stores' }), a9 = person('Nia', { shiftId: after9.id });
+  // Monday 2 November: everyone works 08:00 to 19:00, two hours past the shift
+  for (const p of [auto, n, pr, po, a9]) { punch(p, 'in', '2026-11-02T08:00'); punch(p, 'out', '2026-11-02T19:00'); }
+  const D = '2026-11-02', row = (p: any, d = D) => day(tna.timesheet(T, d, d, undefined, NOW_AFTER), p.id, d), ot = (p: any, d = D) => { const r = row(p, d); return [r.normalMin, r.overtimeMin, r.otPlannedMin ?? 0, r.otUnplannedMin ?? 0, r.otPendingMin ?? 0, r.otIgnoredMin ?? 0]; };
+  assert.deepEqual(ot(auto), [480, 120, 0, 120, 0, 0], 'counted automatically: all of it, unplanned because nobody authorised it beforehand');
+  assert.deepEqual(ot(n), [480, 0, 0, 0, 0, 120], 'not allowed: ignored');
+  assert.deepEqual(ot(pr), [480, 0, 0, 0, 120, 0], 'to be authorised beforehand: nothing counts, two hours wait');
+  assert.deepEqual(ot(po), [480, 0, 0, 0, 120, 0]);
+  assert.deepEqual(ot(a9), [540, 60, 0, 60, 0, 0], 'overtime starts after nine hours worked');
+  // authorising afterwards: unplanned, and only as far as authorised. Beforehand-only shifts refuse it, except for a full administrator
+  const set = tna.setAuthSettings(T, { levels: [{ name: 'Supervisor' }], groups: [] }, 'boss'); tna.setAuthSettings(T, { groups: [{ name: 'Stores', departments: ['Stores'], signers: { [set.levels[0].id]: ['sue'] } }] }, 'boss'); const G = tna.authSettings(T).groups[0].id;
+  assert.deepEqual(tna.authoriseOvertime(T, { personIds: [po.id], from: D, minutes: 90, note: 'stock take' }, 'sue', false, NOW_AFTER), { people: 1, days: 1, minutes: 90, planned: false, locked: 0, late: 0, notMine: 0 });
+  assert.deepEqual(ot(po), [480, 90, 0, 90, 30, 0], '90 minutes count, 30 still wait');
+  fails(() => tna.authoriseOvertime(T, { personIds: [pr.id], from: D, minutes: 120 }, 'sue', false, NOW_AFTER), 409, /authorised beforehand/);
+  fails(() => tna.authoriseOvertime(T, { personIds: [n.id], from: D, minutes: 60 }, 'sue', false, NOW_AFTER), 403, /not named/);
+  tna.authoriseOvertime(T, { personIds: [pr.id], from: D, minutes: 120 }, 'boss', true, NOW_AFTER); assert.deepEqual(ot(pr), [480, 120, 0, 120, 0, 0]);
+  // authorising beforehand: planned. Tuesday 3 November is authorised on the Monday evening, then worked
+  const MON = Date.parse('2026-11-02T18:00:00Z'), TUE = '2026-11-03';
+  assert.equal(tna.authoriseOvertime(T, { personIds: [pr.id, auto.id], from: TUE, minutes: 60 }, 'sue', false, MON).planned, true);
+  for (const p of [pr, auto]) { punch(p, 'in', '2026-11-03T08:00'); punch(p, 'out', '2026-11-03T19:00'); }
+  assert.deepEqual(ot(pr, TUE), [480, 60, 60, 0, 60, 0], 'one hour planned counts; the second hour was not authorised'); assert.deepEqual(ot(auto, TUE), [480, 120, 60, 60, 0, 0], 'counted automatically: one hour planned, one unplanned');
+  // the hotlist names what needs a decision
+  const hot = tna.hotlist(T, D, TUE, 'boss', {}, NOW_AFTER); assert.deepEqual([hot.counts.otpending, hot.counts.otignored], [2, 1]);
+  assert.ok(hot.rows.find((r: any) => r.name === 'Pru T' && r.date === TUE).issues.some((i: any) => i.type === 'otpending' && i.minutes === 60));
+  // limits: per person, per group and per supervisor, planned and unplanned apart
+  fails(() => tna.setOtSettings(T, { limits: [{ scope: 'person', key: po.id, period: 'week' }] }, 'boss'), 400, /needs hours/);
+  tna.setOtSettings(T, { approachPercent: 80, weeklyHours: 45, limits: [{ scope: 'person', key: po.id, period: 'week', unplannedMin: 120 }, { scope: 'group', key: G, period: 'week', plannedMin: 260 }, { scope: 'user', key: 'Sue', period: 'month', plannedMin: 6000, unplannedMin: 6000 }] }, 'boss');
+  const lim = tna.otLimitRows(T, D, NOW_AFTER); assert.deepEqual(lim.map(l => [l.limit, l.people, l.plannedMin, l.unplannedMin, l.status]), [['Pat T', 1, 0, 90, 'Within the limit'], ['Group: Stores', 3, 120, 390, 'Within the limit'], ['Employees of sue', 3, 120, 390, 'Within the limit']]);
+  // Pat has 90 of 120 unplanned minutes: 30 more is the limit, 60 more is refused; an administrator may go over, and the report then says so
+  tna.authoriseOvertime(T, { personIds: [po.id], from: D, minutes: 120 }, 'sue', false, NOW_AFTER); assert.equal(tna.otLimitRows(T, D, NOW_AFTER)[0].status, 'At the limit');
+  punch(po, 'in', '2026-11-04T08:00'); punch(po, 'out', '2026-11-04T19:00');
+  fails(() => tna.authoriseOvertime(T, { personIds: [po.id], from: '2026-11-04', minutes: 60 }, 'sue', false, NOW_AFTER), 409, /pass an overtime limit: Pat T, week 2026-11-02 to 2026-11-08\. Unplanned overtime would be 3:00 against a limit of 2:00/);
+  assert.equal(row(po, '2026-11-04').otAuthorisedMin, undefined, 'a refused authorisation leaves nothing behind');
+  fails(() => tna.authoriseOvertime(T, { personIds: [po.id], from: '2026-11-04', minutes: 60 }, 'boss', true, NOW_AFTER), 409, /you can authorise it over the limit/);
+  tna.authoriseOvertime(T, { personIds: [po.id], from: '2026-11-04', minutes: 60, override: true }, 'boss', true, NOW_AFTER); assert.deepEqual([tna.otLimitRows(T, D, NOW_AFTER)[0].status, tna.otLimitRows(T, D, NOW_AFTER)[0].percent], ['Over the limit', 150]);
+  // planned overtime for days ahead counts against the planned limit at once: the group has 180 of 260 planned minutes, with Wednesday's hour
+  const WED = Date.parse('2026-11-04T05:00:00Z'); fails(() => tna.authoriseOvertime(T, { personIds: [pr.id, auto.id], from: '2026-11-05', to: '2026-11-06', minutes: 30 }, 'sue', false, WED), 409, /Group: Stores.*Planned overtime would be 5:00 against a limit of 4:20/);
+  assert.equal(tna.authoriseOvertime(T, { personIds: [pr.id], from: '2026-11-05', to: '2026-11-06', minutes: 30 }, 'sue', false, WED).days, 2);
+  // overtime that was counted automatically can be past a limit already: that does not stop an authorisation of the other kind
+  tna.setOtSettings(T, { limits: [...tna.otSettings(T).limits, { scope: 'person', key: auto.id, period: 'week', plannedMin: 600, unplannedMin: 60 }] }, 'boss'); assert.equal(tna.otLimitRows(T, D, NOW_AFTER)[3].status, 'Over the limit');
+  assert.equal(tna.authoriseOvertime(T, { personIds: [auto.id], from: '2026-11-06', minutes: 20 }, 'sue', false, WED).planned, true);
+  // who is approaching: the week so far against the normal week and the limits
+  const ap = tna.otApproaching(T, '2026-11-04', 'boss', { all: true }, NOW_AFTER), st = Object.fromEntries(ap.rows.map((r: any) => [r.name, r.status]));
+  assert.deepEqual([st['Pat T'], st['Nia T'], st['Ned T']], ['Over a limit', 'In overtime', 'Clear']); assert.ok(!tna.otApproaching(T, '2026-11-04', 'boss', {}, NOW_AFTER).rows.some((r: any) => r.name === 'Ned T'), 'people who are clear are left out unless asked for');
+  assert.deepEqual(tna.otApproaching(T, '2026-11-04', 'sue', {}, NOW_AFTER).rows.map((r: any) => r.name).sort(), ['Ann T', 'Pat T', 'Pru T'], 'a supervisor sees their own people');
+  // a day that is approved keeps its overtime: a later authorisation does not move it
+  tna.approve(T, { from: D, to: D, personIds: [po.id] }, 'boss', NOW_AFTER); assert.equal(tna.authoriseOvertime(T, { personIds: [po.id], from: D, minutes: 0 }, 'boss', true, NOW_AFTER).locked, 1); assert.equal(row(po).overtimeMin, 120);
+});

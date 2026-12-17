@@ -1154,6 +1154,23 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
 - One step of approval by an administrator, for everyone in the period at once, unless authorisation in levels (below) is switched on. Not yet: the employee confirming their own time, or disputes.
 
+**Overtime: what a shift allows, authorisation, limits and who is approaching them (Time Register, v0.91.0)**
+
+- **Each shift says what happens to overtime** (Settings, Time Register, Shifts). This covers time past the shift and work on a rest day, a Sunday or a public holiday.
+  - *Counted automatically*: as the pay rules say, as before. This is what every existing shift does until it is changed.
+  - *Not allowed: ignored*: the time is recorded as worked but not counted, and the day goes on the hotlist.
+  - *Must be authorised beforehand*: it counts only as far as it was authorised no later than the day itself. Afterwards only a full administrator can authorise it.
+  - *Authorised afterwards*: it counts as far as it is authorised, before or after the work. Until then it shows as not authorised.
+  - *Starts after so many hours worked*: for example 8. Left empty, overtime starts after the shift's own paid time.
+- **Authorising.** On the Time Register screen, **Overtime**: choose people, a day or a run of days, and hours a day, with an optional reason. Who may: a full administrator, and the users named for the person's timesheet authorisation group. 0 hours takes an authorisation off. A day that is already signed or approved is left as it is.
+- **Planned and unplanned.** Overtime authorised by the end of the day itself is **planned**; anything else that counts is **unplanned**, including overtime a shift counts automatically without an authorisation. The timesheet, the overtime report and the summary show both, with what was worked but not authorised and what was ignored.
+- **Limits** (Settings, Time Register, Overtime limits). Per week or per month, with separate hours for planned and unplanned overtime, for: one employee; a shift; a group (the timesheet authorisation groups serve as workgroups); the employees of a supervisor, manager or regional manager (the people in the groups that name that user); or everyone. An authorisation that would take a limit further over is refused, naming the limit; a full administrator can authorise over it, and that is on the audit trail. Planned overtime authorised for the days ahead counts against the planned limit at once.
+- **Overtime against limits** (report on the Overtime card, with CSV): each limit with its period, people, planned and unplanned time used against the limit, time not authorised, percent, and whether it is within the limit, approaching, at or over it.
+- **Who is approaching overtime** (report, with CSV): for the week of the date chosen, each person's paid time against the normal week (45 hours unless changed), the time to go before overtime, planned and unplanned overtime so far, overtime not authorised, overtime authorised ahead, and the tightest limit that covers them. It lists people at 80% or more (changeable) of the normal week or of a limit, people already in overtime, and people over a limit. A user named in authorisation groups sees their own people.
+- The hotlist has two more kinds: **Overtime not authorised** and **Past a shift with no overtime**.
+- What it does not do: overtime is still worked out per day, not per week, so the normal week is used by the approaching report only. A limit cannot stop overtime that a shift counts automatically; it reports it as over. The shift used to decide whether a late authorisation is allowed is the one on the person's record, not a rostered one. There is no request from the employee and no email to the authoriser.
+- Checked by automated tests and in a browser on the demo data. **Not yet tried on a live site, and the rules are not legal advice: check them against your policies and the BCEA.**
+
 **Timesheet hotlist (Time Register, v0.90.0)**
 
 Managing by exception: the hotlist at the top of the Time Register screen lists only the days that need someone to look, so a clean timesheet takes nobody's time.
