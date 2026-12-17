@@ -26,6 +26,8 @@ export interface HourCategory {
   payrollCode?: string;
   /** No longer used for new hours. Kept so that earlier periods still show it. */
   retired?: boolean;
+  /** Hours added by hand in this category (leave, say) take that much off the limit on normal time in the pay period. */
+  reducesPeriodLimit?: boolean;
 }
 /** Which category each kind of worked time goes to. Unset: it stays under its built-in name. */
 export interface Allocation {
@@ -49,6 +51,8 @@ export interface CategoryTotal { personId: string; employeeNo: string; name: str
 
 export class HourCategoryService {
   private svc: AccessService; private tna: TnaService; private pay?: PayPeriodService;
+  /** Rules for one person where they differ: their own categories, what normal time on a day counts as, and their limit on normal time in a pay period. */
+  personRules?: { all(tenant: string): Map<string, { allocation?: Allocation; normalByDay?: Record<string, string> }>; limitFor(tenant: string, personId: string, group: Pick<PayGroup, 'normalLimitMin'>, from: string, to: string): number | undefined };
   constructor(svc: AccessService, tna: TnaService, pay?: PayPeriodService) { this.svc = svc; this.tna = tna; this.pay = pay; }
   private get store() { return this.svc.store; }
 
@@ -72,7 +76,7 @@ export class HourCategoryService {
       const rate = c?.rate === undefined || c?.rate === null || c?.rate === '' ? 1 : Number(c.rate); if (!Number.isFinite(rate) || rate < 0 || rate > 10) throw new HttpError(400, `${at}: the rate is 0 to 10 (1.5 is time and a half)`);
       const id = typeof c.id === 'string' && known.has(c.id) && !seen.has(c.id) ? c.id : randomUUID(); seen.add(id);
       const payrollCode = String(c?.payrollCode ?? '').trim().slice(0, 40);
-      return { id, code, name, rate, ...(payrollCode ? { payrollCode } : {}), ...(c?.retired === true ? { retired: true } : {}) };
+      return { id, code, name, rate, ...(payrollCode ? { payrollCode } : {}), ...(c?.retired === true ? { retired: true } : {}), ...(c?.reducesPeriodLimit === true ? { reducesPeriodLimit: true } : {}) };
     });
     const gone = cur.categories.filter(c => !seen.has(c.id));
     if (gone.length) {
@@ -147,7 +151,8 @@ export class HourCategoryService {
    * With a pay group, that group's own allocation and its period overtime rule (limit, grace, back-fill) are applied.
    */
   totals(tenant: string, from: string, to: string, opts: { group?: PayGroup; groups?: PayGroup[]; only?: Set<string>; now?: number } = {}): CategoryTotal[] {
-    const s = this.settings(tenant), rules = this.tna.rules(tenant), cats = new Map(s.categories.map(c => [c.id, c])), a = this.allocationFor(s, opts.group?.id);
+    const s = this.settings(tenant), rules = this.tna.rules(tenant), cats = new Map(s.categories.map(c => [c.id, c])), a0 = this.allocationFor(s, opts.group?.id), own = this.personRules?.all(tenant), live = (id?: string) => id && cats.has(id) ? id : undefined;
+    const aOf = (pid: string): Allocation => { const o = own?.get(pid)?.allocation; return o ? { ...a0, ...o, overtimeByDay: { ...(a0.overtimeByDay ?? {}), ...(o.overtimeByDay ?? {}) } } : a0; };
     const people = new Map(this.store.listPeople(tenant).map(p => [p.id, p]));
     const inGroup = (pid: string) => { if (!opts.group) return true; const p = people.get(pid); return !!p && this.pay?.groupOf(p, opts.groups ?? [])?.id === opts.group.id; };
     const builtRate: Record<Bucket, number> = { normal: 1, overtime: rules.overtimeRate, sunday: rules.sundayRate, holiday: rules.holidayRate, night: rules.nightRate ?? 0 };
@@ -155,13 +160,15 @@ export class HourCategoryService {
     const acc = new Map<string, { who: DayRow; worked: Map<string, number>; added: Map<string, number> }>();
     const of = (r: DayRow) => { let x = acc.get(r.personId); if (!x) { x = { who: r, worked: new Map(), added: new Map() }; acc.set(r.personId, x); } return x; };
     const put = (m: Map<string, number>, k: string, n: number) => { if (n) m.set(k, (m.get(k) ?? 0) + n); };
-    const key = (b: Bucket, date?: string) => (b === 'overtime' && date !== undefined ? a.overtimeByDay?.[String(dow(date))] : undefined) ?? a[b] ?? '=' + b;
+    const key = (pid: string, b: Bucket, date?: string) => { const a = aOf(pid); return live(b === 'overtime' && date !== undefined ? a.overtimeByDay?.[String(dow(date))] : undefined) ?? live(a[b]) ?? '=' + b; };
+    const normalKey = (r: DayRow) => { const n = own?.get(r.personId)?.normalByDay; return live(n?.[r.dayType === 'holiday' ? 'pub' : String(dow(r.date))]) ?? key(r.personId, 'normal'); };
     const rows = this.tna.timesheet(tenant, from, to, undefined, opts.now ?? Date.now()).filter(r => (!opts.only || opts.only.has(r.personId)) && inGroup(r.personId));
-    for (const r of rows) { const x = of(r); put(x.worked, key('normal'), r.normalMin); put(x.worked, key('overtime', r.date), r.overtimeMin); put(x.worked, key('sunday'), r.sundayMin); put(x.worked, key('holiday'), r.holidayMin); put(x.worked, key('night'), r.nightMin ?? 0); }
-    if (opts.group && opts.group.normalLimitMin !== undefined) {           // period overtime on the totals, then moved between the categories
-      const nK = key('normal'), oK = key('overtime'), otKeys = [...new Set([oK, ...Object.values(a.overtimeByDay ?? {})])], rateOf = (k: string) => cats.get(k)?.rate ?? builtRate.overtime;
-      for (const x of acc.values()) {
-        const normal = x.worked.get(nK) ?? 0, ot = otKeys.reduce((t, k) => t + (nK === k ? 0 : x.worked.get(k) ?? 0), 0), p = periodOvertime(normal, ot, opts.group);
+    for (const r of rows) { const x = of(r), k = (b: Bucket, d?: string) => key(r.personId, b, d); put(x.worked, normalKey(r), r.normalMin); put(x.worked, k('overtime', r.date), r.overtimeMin); put(x.worked, k('sunday'), r.sundayMin); put(x.worked, k('holiday'), r.holidayMin); put(x.worked, k('night'), r.nightMin ?? 0); }
+    if (opts.group) {           // period overtime on the totals, then moved between the categories
+      const rateOf = (k: string) => cats.get(k)?.rate ?? builtRate.overtime;
+      for (const x of acc.values()) { const pid = x.who.personId, a = aOf(pid), limit = this.personRules ? this.personRules.limitFor(tenant, pid, opts.group, from, to) : opts.group.normalLimitMin; if (limit === undefined) continue;
+        const nK = key(pid, 'normal'), oK = key(pid, 'overtime'), otKeys = [...new Set([oK, ...Object.values(a.overtimeByDay ?? {}).filter(k => cats.has(k))])];
+        const normal = x.worked.get(nK) ?? 0, ot = otKeys.reduce((t, k) => t + (nK === k ? 0 : x.worked.get(k) ?? 0), 0), p = periodOvertime(normal, ot, { ...opts.group, normalLimitMin: limit });
         if (p.movedToOvertimeMin) { x.worked.set(nK, normal - p.movedToOvertimeMin); put(x.worked, oK, p.movedToOvertimeMin); }
         if (p.backfilledMin) { let left = p.backfilledMin; for (const k of otKeys.filter(k => k !== nK).sort((p1, p2) => rateOf(p1) - rateOf(p2))) { const take = Math.min(left, x.worked.get(k) ?? 0); if (take) { x.worked.set(k, (x.worked.get(k) ?? 0) - take); left -= take; } } put(x.worked, nK, p.backfilledMin - left); }
       }
@@ -182,12 +189,13 @@ export class HourCategoryService {
    * a whole period and belongs to no single day. Job costing shares these out between activities.
    */
   daily(tenant: string, from: string, to: string, opts: { group?: PayGroup; groups?: PayGroup[]; only?: Set<string>; now?: number; trace?: (personId: string, date: string, evs: AccessEvent[]) => void } = {}) {
-    const s = this.settings(tenant), a = this.allocationFor(s, opts.group?.id), people = new Map(this.store.listPeople(tenant).map(p => [p.id, p]));
+    const s = this.settings(tenant), a0 = this.allocationFor(s, opts.group?.id), people = new Map(this.store.listPeople(tenant).map(p => [p.id, p])), own = this.personRules?.all(tenant), cats = new Set(s.categories.map(c => c.id)), live = (id?: string) => id && cats.has(id) ? id : undefined;
+    const aOf = (pid: string): Allocation => { const o = own?.get(pid)?.allocation; return o ? { ...a0, ...o, overtimeByDay: { ...(a0.overtimeByDay ?? {}), ...(o.overtimeByDay ?? {}) } } : a0; };
     const inGroup = (pid: string) => { if (!opts.group) return true; const p = people.get(pid); return !!p && this.pay?.groupOf(p, opts.groups ?? [])?.id === opts.group.id; };
-    const key = (b: Bucket, date?: string) => (b === 'overtime' && date !== undefined ? a.overtimeByDay?.[String(dow(date))] : undefined) ?? a[b] ?? '=' + b;
+    const key = (pid: string, b: Bucket, date?: string) => { const a = aOf(pid); return live(b === 'overtime' && date !== undefined ? a.overtimeByDay?.[String(dow(date))] : undefined) ?? live(a[b]) ?? '=' + b; };
     const out = new Map<string, { personId: string; name: string; employeeNo: string; date: string; mins: Record<string, number> }>(), put = (m: Record<string, number>, k: string, n: number) => { if (n) m[k] = (m[k] ?? 0) + n; };
     for (const r of this.tna.timesheet(tenant, from, to, undefined, opts.now ?? Date.now(), opts.trace)) { if ((opts.only && !opts.only.has(r.personId)) || !inGroup(r.personId)) continue;
-      const mins: Record<string, number> = {}; put(mins, key('normal'), r.normalMin); put(mins, key('overtime', r.date), r.overtimeMin); put(mins, key('sunday'), r.sundayMin); put(mins, key('holiday'), r.holidayMin); put(mins, key('night'), r.nightMin ?? 0);
+      const mins: Record<string, number> = {}, k = (b: Bucket, d?: string) => key(r.personId, b, d), n = own?.get(r.personId)?.normalByDay; put(mins, live(n?.[r.dayType === 'holiday' ? 'pub' : String(dow(r.date))]) ?? k('normal'), r.normalMin); put(mins, k('overtime', r.date), r.overtimeMin); put(mins, k('sunday'), r.sundayMin); put(mins, k('holiday'), r.holidayMin); put(mins, k('night'), r.nightMin ?? 0);
       out.set(r.personId + '|' + r.date, { personId: r.personId, name: r.name, employeeNo: r.employeeNo, date: r.date, mins }); }
     for (const e of this.entries(tenant, from, to, undefined, opts.only)) { if (!inGroup(e.personId)) continue; const p = people.get(e.personId); if (!p) continue; const k = e.personId + '|' + e.date; let x = out.get(k);
       if (!x) { x = { personId: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo ?? '', date: e.date, mins: {} }; out.set(k, x); } put(x.mins, e.categoryId, e.minutes); }

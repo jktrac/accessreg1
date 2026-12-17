@@ -141,6 +141,8 @@ export class TnaService {
   /** Shift Register, when it is in use: the published roster decides a person's shift on a date, ahead of the fixed shift on their record. */
   roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string[]>; governed: Set<string> }; leaveBetween?(tenant: string, from: string, to: string): Map<string, string> };
   /** Automatic shift recognition, when it is set up: the rules that apply to a person, and where a shift is used. */
+  /** Rules for one person where they differ from everyone else's: how the day is counted, bonus break time, and normal time up to so many minutes on a day of the week. */
+  personRules?: { all(tenant: string): Map<string, { count?: 'firstLast' | 'pairs'; bonusBreakMin?: number; normalUpToByDay?: Record<string, number> }> };
   recog?: { rulesFor(tenant: string): ((p: { id: string; department?: string; branch?: string }) => import('./recognise.ts').RecogRule[] | undefined) | undefined; usesOf(tenant: string, shiftId: string): string[] };
   constructor(svc: AccessService) { this.svc = svc; }
   private get store() { return this.svc.store; }
@@ -460,7 +462,7 @@ export class TnaService {
     if (!DATE.test(from) || !DATE.test(to)) throw new HttpError(400, 'from and to must be YYYY-MM-DD');
     if (to < from) throw new HttpError(400, 'to is before from');
     if ((Date.parse(to) - Date.parse(from)) / DAY > 62) throw new HttpError(400, 'a timesheet period is limited to 63 days');
-    const rules = this.rules(tenant), off = rules.tzOffsetMinutes;
+    const rules = this.rules(tenant), off = rules.tzOffsetMinutes, own = this.personRules?.all(tenant);
     const shifts = new Map(this.shifts(tenant).map(s => [s.id, s]));
     const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (p.status !== 'deleted' || (p.deletedAt ?? '').slice(0, 10) >= from) && (!personId || p.id === personId)); // someone deleted but kept on record still has a timesheet for the period they left in
     const adjusts = new Map<string, Adjustment>(this.store.listAdjusts(tenant, from, to).map((a: Adjustment) => [a.personId + '|' + a.date, a]));
@@ -498,7 +500,7 @@ export class TnaService {
         const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
       }
       const dayOfT = (t: number) => { const local = t + off * MIN, minutes = Math.floor((local % DAY + DAY) % DAY / MIN), d0 = new Date(local).toISOString().slice(0, 10); return minutes < 12 * 60 && nightOn(addDays(d0, -1)) ? addDays(d0, -1) : d0; }, byHand = new Set(touchedAt.filter(x => x.personId === p.id).map(x => dayOfT(x.t)));
-      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)'; if (o.recognised) row.recognised = true;
+      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today, own?.get(p.id)); if (o.rostered && !o.shift) row.shift = '(rostered off)'; if (o.recognised) row.recognised = true;
         if (byHand.has(d)) { row.edited = true; row.note = row.note ?? 'clockings changed by hand'; } trace?.(p.id, d, perDay.get(d) ?? []);
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
         this.otPolicy(row, o.shift, otAuth.get(p.id + '|' + d), off);
@@ -507,7 +509,7 @@ export class TnaService {
     return rows;
   }
 
-  private day(p: Person, shift: Shift | undefined, date: string, evs: AccessEvent[], adj: Adjustment | undefined, rules: TnaRules, today: string): DayRow {
+  private day(p: Person, shift: Shift | undefined, date: string, evs: AccessEvent[], adj: Adjustment | undefined, rules: TnaRules, today: string, own?: { count?: 'firstLast' | 'pairs'; bonusBreakMin?: number; normalUpToByDay?: Record<string, number> }): DayRow {
     const off = rules.tzOffsetMinutes, w = dow(date), holiday = rules.holidays.includes(date) || this.svc.holidays.is(p.tenantId, date, 'tna');
     const working = !!shift && shift.days.includes(w);
     const dayType: DayRow['dayType'] = holiday ? 'holiday' : working ? 'weekday' : w === 0 ? 'sunday' : 'rest';
@@ -557,9 +559,9 @@ export class TnaService {
       if (m.k === 'out') outAt ??= m.t; else if (outAt !== undefined) { away += m.t - outAt; outAt = undefined; }
     }
     row.awayMin = Math.round(away / MIN);
-    const breakMin = shift && span >= 300 ? shift.breakMinutes : 0;
+    const breakMin = Math.max(0, (shift && span >= 300 ? shift.breakMinutes : 0) - (own?.bonusBreakMin ?? 0));   // bonus break time: that much of the unpaid break is paid to this person
     // Unpaid breaks come off the hours; paid breaks do not. Where time off site is deducted, time away up to the paid breaks is allowed first.
-    row.workedMin = Math.max(0, span - (rules.deductTimeOffSite ? Math.max(breakMin, row.awayMin - paidBreakMinutes(shift)) : breakMin));
+    row.workedMin = Math.max(0, span - ((own?.count ? own.count === 'pairs' : rules.deductTimeOffSite) ? Math.max(breakMin, row.awayMin - paidBreakMinutes(shift)) : breakMin));
     if (dayType === 'weekday' && sStart !== undefined && sEnd !== undefined && (shift!.extraAfterEndOnly || shift!.lateNoMakeUp)) {
       // Time up to the shift's end is capped; time after it is added on top.
       const afterEnd = Math.min(row.workedMin, Math.max(0, Math.round((cLast - sEnd) / MIN))), lateBy = Math.max(0, Math.round((cFirst - sStart) / MIN));
@@ -582,6 +584,8 @@ export class TnaService {
       const after = shift!.overtimeAfterMinutes ?? scheduledMin;   /* where overtime starts: after so many hours worked, or after the shift's own paid time */
       row.normalMin = Math.min(row.workedMin, after);
       row.overtimeMin = this.ot(row.workedMin - after, rules);
+      const upTo = own?.normalUpToByDay?.[String(w)];              // this person's own: normal time up to so many minutes on this day of the week, the rest is overtime
+      if (upTo !== undefined && row.normalMin > upTo) { row.overtimeMin += row.normalMin - upTo; row.normalMin = upTo; }
       const start = localToMs(date, hm(shift!.start), off), end = localToMs(date, hm(shift!.end), off) + (hm(shift!.end) <= hm(shift!.start) ? DAY : 0);
       const late = Math.round((roundClock(bFirst, rules.roundIn, off) - start) / MIN), early = Math.round((end - cLast) / MIN);
       row.lateMin = late > shift!.graceLateMinutes ? late : 0;
