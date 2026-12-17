@@ -183,7 +183,7 @@ Turn on "Time & attendance" for a person and give them a shift (Time & Attendanc
 - Optional rule: do not pay time between clocking out and back in during the day (the larger of that time and the break is deducted). The timesheet shows the minutes away either way.
 - Optional rule: credit normal shift hours for a rostered public holiday that is not worked.
 - Pay rules (overtime/Sunday/holiday multipliers, minimum and rounding of overtime, public holidays, site clock offset) are configurable. The defaults are typical South African practice and are NOT confirmed: check them against your policies and the BCEA before using payroll output.
-- Not built: weekly overtime caps, leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
+- Not built here: weekly overtime caps (a pay group can now have period overtime, see "Rules from the legacy Time Register" below), leave and sick days, daylight-saving time zones (fixed UTC offset), multiple shifts per person per week (rosters), approval workflow.
 
 ## Anti-passback and occupancy limits
 
@@ -1153,6 +1153,23 @@ Workforce management sits under one **WFM** button in the top menu, with two par
 - **Locked.** An approved day cannot be corrected until **Take approval off** is used for it; it is then worked out afresh.
 - **Payroll can wait for it.** With "The payroll export needs every day in the period to be approved first" ticked under Pay rules, the export is refused, naming people, while any worked, absent or incomplete day in the period is unapproved. The period summary shows the approved days and the days still to approve for each person.
 - One step of approval by an administrator, for everyone in the period at once, unless authorisation in levels (below) is switched on. Not yet: the employee confirming their own time, or disputes.
+
+**Rules from the legacy Time Register: rounding, counting the day against the shift, pay groups and pay periods, period overtime**
+
+The first stage of bringing Time Register Business 7 (the Visual Basic product) into Time Register. Everything here is off until it is set, so existing timesheets do not change.
+
+- **Rounding of clockings** (Settings, Time Register). The first clock-in, the last clock-out and the time worked can each be rounded to 5, 6, 10, 15, 30 or 60 minutes, with a rounding point: with 15 minutes and "up from 8", 07:52 counts as 07:45 and 07:53 as 08:00. The clockings are kept and shown as they were made; only the hours worked out from them change. Late and early are measured from the rounded times.
+- **Counting the day against the shift** (three ticks on each shift, under "Counting the day").
+  - *Count from the shift start*: time clocked before the shift starts is not counted (the legacy "calc from").
+  - *Extra time only after the shift end*: paid time up to the shift's end is at most the shift's own paid time, so an early start or a short lunch adds nothing; time worked after the shift's end is added on top (the legacy "calc to").
+  - *Time late cannot be made up inside the shift*: paid time up to the shift's end is at most the shift's paid time less the time late (past the shift's grace). Time after the shift's end still counts.
+- **Pay groups** (Settings, Time Register). The people paid on the same cycle: weekly, fortnightly or monthly, chosen by department or branch, with one group that can take everyone else. A person belongs to the first group that names theirs. The API also takes people by id.
+- **Pay periods.** Added for a group in a run (so many weeks, fortnights or months from a date). A monthly period from the 1st is the calendar month; from another day, such as the 26th, it runs to the day before in the next month. Periods of one group may not overlap. Removing a period never touches a timesheet.
+- **Period overtime.** A pay group can have the normal hours for one pay period, for example 45 for a week. Normal time above it in the period is paid as overtime. *Grace*: normal time up to so many minutes over the limit stays normal time; past it, everything above the limit is overtime. *Back-fill*: when normal time is short of the limit, overtime worked in the period is moved into normal time to make it up.
+- **On the Time Register screen**, "Pay period" shows the period's summary for the people of its pay group, with what was moved to overtime or back-filled, and gives the payroll export for that period. That export is refused on the same grounds as the ordinary one: a missing clocking, or days not approved or sealed where that is required. The ordinary timesheet, summary and payroll export by dates are unchanged and do not apply period overtime.
+- Where it differs from the legacy product: the legacy grace left the hours between the limit and the grace unpaid, which is not copied; rounding is applied to the first clock-in and last clock-out, not to every clocking in between; back-fill uses overtime only, not Sunday or public holiday time; and leave does not reduce a period's limit yet.
+- Still to come from the legacy product: automatic shift recognition, per-employee overtime categories by day of the week, break times of day, leave hours and note types with ratings, activity codes and job costing, the named payroll formats, and an import from a legacy database.
+- Checked by automated tests (`test/payperiods.test.ts`) and in a browser on the demo data. **Not yet tried on a live site or compared day for day against the legacy program, and the rules are not legal advice: check them against your policies and the BCEA.**
 
 **Overtime: what a shift allows, authorisation, limits and who is approaching them (Time Register, v0.91.0)**
 

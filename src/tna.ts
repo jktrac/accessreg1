@@ -10,7 +10,23 @@ export interface Shift { id: string; tenantId: string; name: string; start: stri
   /** What happens to time beyond the shift, and to work on a rest day, a Sunday or a public holiday. `auto` (or unset): counted as the pay rules say. `none`: not allowed, so ignored. `pre`: counted only as far as it was authorised no later than the day itself. `post`: counted as far as it is authorised, before or afterwards. */
   overtime?: OvertimeMode;
   /** Overtime starts after this many paid minutes worked in the day (480 = after 8 hours). Unset: after the shift's own paid time. */
-  overtimeAfterMinutes?: number }
+  overtimeAfterMinutes?: number;
+  /** Time clocked before the shift starts is not counted: the day runs from the shift's start, however early the person clocks in. */
+  countFromStart?: boolean;
+  /** Paid time up to the shift's end is at most the shift's own paid time, so a short lunch or an early start adds nothing: only time worked after the shift's end is added on top. */
+  extraAfterEndOnly?: boolean;
+  /** Time lost by coming late cannot be made up inside the shift: paid time up to the shift's end is at most the shift's paid time less the time late. */
+  lateNoMakeUp?: boolean }
+/** Rounding of a clocking, or of the time worked, to a multiple of `period` minutes: a remainder of `point` minutes or more rounds up, less rounds down. */
+export interface Rounding { period: number; point: number }
+/** `t` (ms) rounded as `r` says, on the site's clock. No rule: unchanged. */
+export function roundClock(t: number, r: Rounding | undefined, off: number): number {
+  if (!r || !r.period) return t;
+  const local = Math.floor((t + off * MIN) / MIN), rem = ((local % r.period) + r.period) % r.period;
+  return (local - rem + (rem >= r.point ? r.period : 0)) * MIN - off * MIN;
+}
+/** A length of time in minutes rounded as `r` says. */
+export const roundMinutes = (m: number, r?: Rounding) => !r || !r.period ? m : m - (m % r.period) + (m % r.period >= r.point ? r.period : 0);
 export type OvertimeMode = 'auto' | 'none' | 'pre' | 'post';
 export const OVERTIME_MODES: Record<OvertimeMode, string> = { auto: 'Counted automatically', none: 'Not allowed: ignored', pre: 'Must be authorised beforehand', post: 'Authorised afterwards' };
 /** Overtime authorised for one person on one day: so many minutes, by whom and when. Given by the end of that day it is planned overtime; given later, unplanned. */
@@ -48,6 +64,8 @@ export interface TnaRules {
   timeFormat?: TimeFormat;
   /** What the allowance adds for each of those hours, as a fraction of the hourly rate (0.1 = 10% more). Passed to payroll; nothing here is paid on it. */
   nightRate?: number;
+  /** Rounding of the first clock-in, of the last clock-out and of the time worked, before anything is worked out from them. Unset: no rounding. The clockings themselves are kept and shown as they were made. */
+  roundIn?: Rounding; roundOut?: Rounding; roundWorked?: Rounding;
 }
 // Typical South African practice (overtime 1.5x; Sunday and public holiday 2x for people who do not ordinarily work them).
 // These are defaults only: confirm against your policies, agreements and the BCEA before paying anyone on them.
@@ -136,6 +154,13 @@ export class TnaService {
     for (const k of ['deductTimeOffSite', 'payHolidayNotWorked'] as const) if (typeof r[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`);
     if (!Array.isArray(r.holidays) || !r.holidays.every(h => typeof h === 'string' && DATE.test(h))) throw new HttpError(400, 'holidays must be YYYY-MM-DD dates');
     r.holidays = [...new Set(r.holidays)].sort();
+    for (const k of ['roundIn', 'roundOut', 'roundWorked'] as const) {     // a period of 0, or nothing, switches that rounding off
+      const v: any = r[k]; if (v === undefined || v === null || !Number(v.period)) { delete r[k]; continue; }
+      const period = Number(v.period), point = Number(v.point);
+      if (!Number.isInteger(period) || period < 2 || period > 60 || 60 % period) throw new HttpError(400, 'round to 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60 minutes');
+      if (!Number.isInteger(point) || point < 1 || point > period) throw new HttpError(400, `the rounding point is 1 to ${period} minutes: from that many minutes on, the time rounds up`);
+      r[k] = { period, point };
+    }
     this.store.setSetting(tenant, 'tna.rules', JSON.stringify(r));
     this.store.audit(tenant, actor, 'tna.rules', r);
     return r;
@@ -152,6 +177,7 @@ export class TnaService {
     }
     if ((s.overtime as any) === '' || s.overtime === null || s.overtime === 'auto') delete s.overtime; if (s.overtime !== undefined && !(s.overtime in OVERTIME_MODES)) throw new HttpError(400, 'overtime on a shift is counted automatically, not allowed, authorised beforehand or authorised afterwards');
     if ((s.overtimeAfterMinutes as any) === '' || s.overtimeAfterMinutes === null) delete s.overtimeAfterMinutes; if (s.overtimeAfterMinutes !== undefined) { s.overtimeAfterMinutes = Number(s.overtimeAfterMinutes); if (!Number.isInteger(s.overtimeAfterMinutes) || s.overtimeAfterMinutes < 60 || s.overtimeAfterMinutes > 960) throw new HttpError(400, 'overtime starts after 1 to 16 hours worked'); }
+    for (const k of ['countFromStart', 'extraAfterEndOnly', 'lateNoMakeUp'] as const) { if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new HttpError(400, `${k} must be true or false`); if (!s[k]) delete s[k]; }
     if (!Array.isArray(s.days) || !s.days.length || !s.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6)) throw new HttpError(400, 'days must be 0 (Sunday) to 6');
     for (const k of ['breakMinutes', 'graceLateMinutes', 'graceEarlyMinutes'] as const) if (!Number.isInteger(s[k]) || s[k] < 0 || s[k] > 240) throw new HttpError(400, `${k} must be 0-240`);
     const len = (hm(s.end) - hm(s.start) + 1440) % 1440;
@@ -489,7 +515,11 @@ export class TnaService {
     if (date === today && first !== undefined && last === undefined) { row.status = 'future'; row.note = 'in progress (still clocked in)'; return row; }
     if (first === undefined || last === undefined) { row.status = 'incomplete'; row.note = row.note ?? (first === undefined ? 'missing clock-in' : 'missing clock-out'); return row; }
 
-    const span = Math.round((last - first) / MIN);
+    // Rounding and the shift's own rules work on a copy: the clockings shown stay as they were made.
+    const sStart = shift && working ? localToMs(date, hm(shift.start), off) : undefined, sEnd = shift && working ? localToMs(date, hm(shift.end), off) + (hm(shift.end) <= hm(shift.start) ? DAY : 0) : undefined;
+    let cFirst = roundClock(first, rules.roundIn, off); const cLast = roundClock(last, rules.roundOut, off);
+    if (shift?.countFromStart && sStart !== undefined && cFirst < sStart) cFirst = sStart;   // clocked in early: the day starts with the shift
+    const span = Math.max(0, Math.round((cLast - cFirst) / MIN));
     // Time away: each clock-out that is followed by a clock-in before the day's last clock-out.
     let away = 0, outAt: number | undefined;
     for (const m of [...ins.map(t => ({ t, k: 'in' })), ...outs.map(t => ({ t, k: 'out' }))].filter(m => m.t > first! && m.t < last!).sort((a, b) => a.t - b.t)) {
@@ -499,9 +529,18 @@ export class TnaService {
     const breakMin = shift && span >= 300 ? shift.breakMinutes : 0;
     // Unpaid breaks come off the hours; paid breaks do not. Where time off site is deducted, time away up to the paid breaks is allowed first.
     row.workedMin = Math.max(0, span - (rules.deductTimeOffSite ? Math.max(breakMin, row.awayMin - paidBreakMinutes(shift)) : breakMin));
+    if (dayType === 'weekday' && sStart !== undefined && sEnd !== undefined && (shift!.extraAfterEndOnly || shift!.lateNoMakeUp)) {
+      // Time up to the shift's end is capped; time after it is added on top.
+      const afterEnd = Math.min(row.workedMin, Math.max(0, Math.round((cLast - sEnd) / MIN))), lateBy = Math.max(0, Math.round((cFirst - sStart) / MIN));
+      let core = row.workedMin - afterEnd;
+      if (shift!.extraAfterEndOnly) core = Math.min(core, scheduledMin);
+      if (shift!.lateNoMakeUp && lateBy > shift!.graceLateMinutes) core = Math.min(core, Math.max(0, scheduledMin - lateBy));
+      row.workedMin = core + afterEnd;
+    }
+    row.workedMin = roundMinutes(row.workedMin, rules.roundWorked);
     if (rules.nightFrom && rules.nightTo) {                           // the part of first clock-in to last clock-out that lies in the allowance window, on whichever night it falls
       const len = ((hm(rules.nightTo) - hm(rules.nightFrom) + 1440) % 1440) * MIN; let inside = 0;
-      for (const d of [addDays(date, -1), date, addDays(date, 1)]) { const a = localToMs(d, hm(rules.nightFrom), off); inside += Math.max(0, Math.min(last, a + len) - Math.max(first, a)); }
+      for (const d of [addDays(date, -1), date, addDays(date, 1)]) { const a = localToMs(d, hm(rules.nightFrom), off); inside += Math.max(0, Math.min(cLast, a + len) - Math.max(cFirst, a)); }
       row.nightMin = Math.min(row.workedMin, Math.round(inside / MIN));
     }
     row.status = dayType === 'weekday' ? 'present' : 'worked_rest';
@@ -513,7 +552,7 @@ export class TnaService {
       row.normalMin = Math.min(row.workedMin, after);
       row.overtimeMin = this.ot(row.workedMin - after, rules);
       const start = localToMs(date, hm(shift!.start), off), end = localToMs(date, hm(shift!.end), off) + (hm(shift!.end) <= hm(shift!.start) ? DAY : 0);
-      const late = Math.round((first - start) / MIN), early = Math.round((end - last) / MIN);
+      const late = Math.round((roundClock(first, rules.roundIn, off) - start) / MIN), early = Math.round((end - cLast) / MIN);
       row.lateMin = late > shift!.graceLateMinutes ? late : 0;
       row.earlyMin = early > shift!.graceEarlyMinutes ? early : 0;
     }
