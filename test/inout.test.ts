@@ -159,3 +159,21 @@ test('alert hours, pausing, who may ask, and grant-only terminals (N04, A01, P01
   const n1 = io.inbox(T, 'anna').length; swipe('gate-in', megan, '09:25');   // nothing was known of Megan: a fresh confirmed entry counts await new Promise(r => setTimeout(r, 20));
   assert.deepEqual([io.inbox(T, 'anna').length - n1, tries >= 1, io.myAlerts(T, 'anna', all, now()).rules.find(r => r.id === m.rule.id)!.state], [1, true, 'completed']);
 });
+
+test('sort levels and the user\'s own positions (in or out first, then name, then department)', () => {
+  const { io, mk, swipe, fails } = setup();
+  const a = mk('Zed', 'Adams', 'Stores', { extension: '300' }), b = mk('Amy', 'Brown', 'Admin', { extension: '12' }), c = mk('Bob', 'Cole', 'Admin'), d = mk('Cat', 'Dube', 'Stores', { extension: '7' });
+  let v = io.saveView(T, 'zoe', { name: 'Mine', people: [a.id, b.id, c.id, d.id], sortKeys: ['status', 'surname'] });
+  const names = (view = v) => io.board(T, 'zoe', { viewId: view.id }, all, io.clock()).rows.map(r => r.last);
+  for (const p of [a, b]) { swipe('gate-in', p, '07:00'); swipe('gate-out', p, '07:30'); } swipe('gate-in', c, '08:00'); swipe('gate-in', d, '08:05');
+  assert.deepEqual(names(), ['Cole', 'Dube', 'Adams', 'Brown'], 'people who are in come first, then by surname');
+  v = io.saveView(T, 'zoe', { ...v, sortKeys: ['statusOut', 'first'] }); assert.deepEqual(names(), ['Brown', 'Adams', 'Cole', 'Dube'], 'out first, then first name');
+  v = io.saveView(T, 'zoe', { ...v, sortKeys: ['department', 'status', 'surname'] }); assert.deepEqual(names(), ['Cole', 'Brown', 'Dube', 'Adams'], 'department, then in first, then surname');
+  v = io.saveView(T, 'zoe', { ...v, sortKeys: ['extension'] }); assert.deepEqual(names(), ['Dube', 'Brown', 'Adams', 'Cole'], 'extensions as numbers, a blank one last');
+  fails(() => io.saveView(T, 'zoe', { ...v, sortKeys: ['shoe size'] }), 400, /sort order/);
+  // the user's own positions: exactly as placed; someone added later goes after them, by the sort levels
+  v = io.saveView(T, 'zoe', { ...v, sort: 'manual', sortKeys: ['surname'], order: [d.id, a.id, c.id, b.id] }); assert.deepEqual(names(), ['Dube', 'Adams', 'Cole', 'Brown']);
+  const e = mk('Eve', 'Aaron', 'Admin'), f = mk('Fay', 'Zulu', 'Admin'); v = io.saveView(T, 'zoe', { ...v, people: [...v.people, f.id, e.id] }); assert.deepEqual(names(), ['Dube', 'Adams', 'Cole', 'Brown', 'Aaron', 'Zulu']);
+  // a page from before sort levels sends one order only: it still works, and clears the levels
+  v = io.saveView(T, 'zoe', { id: v.id, rev: v.rev, name: v.name, sort: 'first' }); assert.deepEqual(v.sortKeys, []); assert.deepEqual(names().slice(0, 2), ['Brown', 'Cole']);
+});

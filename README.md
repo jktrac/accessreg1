@@ -435,6 +435,8 @@ Everything that is the user's own stays on the board itself: My views (new, edit
 
 Not built yet from the specification: more than one site per client, manual corrections of a status, push notifications, manual drag order and column widths, a separate auditor view, clearing a shared workstation at handover beyond the normal sign-out, and re-checking a user's rights at the moment an alert is sent (rights are checked when the alert is made and when it is read).
 
+**Layouts, sorting and your own positions (v0.88.0).** A view has four layouts: department columns, compact department columns, a directory table and a compact list. The compact department columns keep the department cards but give each person one tight line (name, time of the last change, IN or OUT), so about three times as many people fit on a screen. A view is sorted by up to three levels, chosen in **Edit**: in first or out first, surname, first name, department, job title, branch, extension, or the latest change; the surname settles what is still equal. Or choose **My own positions** and use **Arrange** on the board: drag a person, use the arrows, or type the position number. Pinned people stay at the top, and someone who joins the view later goes to the end. The positions belong to the view, so each user has their own.
+
 ## Licensing: levels, limits and terms
 
 For a supplier running the system for several clients (SaaS). Switched on by naming the supplier's own tenant: `ACCESSCTL_PLATFORM=<tenant>` (or a line `PLATFORM_TENANT=<tenant>` in `settings.txt` for the Mac start file). Full admins of that tenant are **super admins** and get a "Clients & licences" screen. Without the setting, licensing is off and everything is allowed.

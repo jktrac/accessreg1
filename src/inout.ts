@@ -29,8 +29,8 @@ export interface BoardSettings {
 export interface View {
   id: string; name: string; /** 'site', or an area. */ loc: string;
   all: boolean; departments: string[]; people: string[]; exclude: string[];
-  layout: 'columns' | 'table' | 'list'; phoneLayout: 'columns' | 'table' | 'list'; group: boolean; nameFmt: 'first' | 'last';
-  columns: string[]; sort: 'surname' | 'first' | 'department' | 'status' | 'since' | 'manual'; desc: boolean; pins: string[]; order: string[];
+  layout: 'columns' | 'compact' | 'table' | 'list'; phoneLayout: 'columns' | 'compact' | 'table' | 'list'; group: boolean; nameFmt: 'first' | 'last';
+  columns: string[]; sort: 'surname' | 'first' | 'department' | 'status' | 'since' | 'manual'; desc: boolean; sortKeys: string[]; pins: string[]; order: string[];
   status: 'all' | State; density: 'standard' | 'compact'; collapsed: string[]; rev: number; editedAt: string;
   /** Show each person's photo, and their email address under the name. */ photos?: boolean; emails?: boolean;
 }
@@ -41,6 +41,8 @@ export interface AlertRule {
 }
 export interface Notice { id: string; key: string; ruleIds: string[]; personId: string; name: string; where: string[]; kind: 'entry' | 'granted'; at: string; createdAt: string; readAt?: string; email?: 'sent' | 'failed' | 'pending'; emailError?: string }
 
+/** What a view can be sorted by, level after level. `status` puts people who are in first, `statusOut` people who are out; `since` the latest change first. */
+export const SORT_KEYS = ['status', 'statusOut', 'surname', 'first', 'department', 'position', 'branch', 'extension', 'since'];
 const DAY = 86_400_000, COLUMNS = ['department', 'position', 'extension', 'phone', 'email', 'branch', 'since'], MAX_VIEWS = 30, LOOKBACK = 30;
 const tidy = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 /** Lower case, accents taken off: "Zoë" matches "zoe". */
@@ -147,12 +149,15 @@ export class InOutService {
     const loc = input?.loc ?? old?.loc ?? 'site'; if (!this.locations(tenant).some(l => l.id === loc)) throw new HttpError(400, 'choose the site or one of its areas');
     const strs = (v: unknown, d0: string[], max: number, what: string) => { if (v === undefined) return d0; if (!Array.isArray(v) || v.length > max || !v.every(x => typeof x === 'string' && x.length <= 120)) throw new HttpError(400, `${what} is not a valid list`); return [...new Set(v as string[])]; };
     const pick = <T extends string>(v: unknown, options: readonly T[], d0: T, what: string): T => { if (v === undefined) return d0; if (!options.includes(v as T)) throw new HttpError(400, `${what} is not one of the choices`); return v as T; };
-    const LAY = ['columns', 'table', 'list'] as const;
+    const LAY = ['columns', 'compact', 'table', 'list'] as const;
+    /* a list of sort levels replaces the single order; a change that sends only the single order (an older page) clears the list */
+    const keys = input?.sortKeys === undefined ? (input?.sort === undefined ? old?.sortKeys ?? [] : []) : strs(input.sortKeys, [], 4, 'the sort order');
+    if (keys.some(k => !SORT_KEYS.includes(k))) throw new HttpError(400, 'the sort order is not one of the choices');
     return { id: old?.id ?? randomUUID(), name, loc, all: input?.all === undefined ? old?.all ?? false : input.all === true,
       departments: strs(input?.departments, old?.departments ?? [], 200, 'departments'), people: strs(input?.people, old?.people ?? [], 2000, 'the people added'), exclude: strs(input?.exclude, old?.exclude ?? [], 2000, 'the people left out'),
       layout: pick(input?.layout, LAY, old?.layout ?? 'columns', 'the layout'), phoneLayout: pick(input?.phoneLayout, LAY, old?.phoneLayout ?? 'list', 'the phone layout'), group: input?.group === undefined ? old?.group ?? true : input.group === true,
       nameFmt: pick(input?.nameFmt, ['first', 'last'] as const, old?.nameFmt ?? 'first', 'the name format'), columns: strs(input?.columns, old?.columns ?? ['department', 'since'], 10, 'the columns').filter(c => COLUMNS.includes(c)),
-      sort: pick(input?.sort, ['surname', 'first', 'department', 'status', 'since', 'manual'] as const, old?.sort ?? 'surname', 'the sort order'), desc: input?.desc === undefined ? old?.desc ?? false : input.desc === true,
+      sort: pick(input?.sort, ['surname', 'first', 'department', 'status', 'since', 'manual'] as const, old?.sort ?? 'surname', 'the sort order'), desc: input?.desc === undefined ? old?.desc ?? false : input.desc === true, sortKeys: keys,
       pins: strs(input?.pins, old?.pins ?? [], 200, 'the pinned people'), order: strs(input?.order, old?.order ?? [], 5000, 'the manual order'), status: pick(input?.status, ['all', 'in', 'out', 'unknown'] as const, old?.status ?? 'all', 'the status filter'),
       density: pick(input?.density, ['standard', 'compact'] as const, old?.density ?? 'standard', 'the density'), collapsed: strs(input?.collapsed, old?.collapsed ?? [], 200, 'the collapsed groups'), photos: input?.photos === undefined ? old?.photos ?? false : input.photos === true, emails: input?.emails === undefined ? old?.emails ?? false : input.emails === true, rev: (old?.rev ?? 0) + 1, editedAt: new Date().toISOString() };
   }
@@ -202,8 +207,14 @@ export class InOutService {
     const counts = { all: rows.length, in: rows.filter(r => r.state === 'in').length, out: rows.filter(r => r.state === 'out').length, unknown: rows.filter(r => r.state === 'unknown').length };
     const status = q.status ?? view?.status ?? 'all'; if (status !== 'all') rows = rows.filter(r => r.state === status);
     const sort = view?.sort ?? 'surname', key = (r: typeof rows[number]) => sort === 'first' ? `${r.first} ${r.last}` : sort === 'department' ? `${r.department} ${r.last} ${r.first}` : sort === 'status' ? `${'in out unknown'.indexOf(r.state)} ${r.last}` : sort === 'since' ? r.since ?? '' : `${r.last} ${r.first}`;
+    type R = typeof rows[number];
+    /* the sort levels, in turn: a blank job title, branch or extension goes after the filled ones; the surname settles what is still equal */
+    const levels = view?.sortKeys ?? [], blankLast = (x: string, y: string) => (x ? 0 : 1) - (y ? 0 : 1) || x.localeCompare(y, undefined, { numeric: true }), rank = (r: R, first: string) => r.state === first ? 0 : r.state === 'unknown' ? 2 : 1;
+    const by: Record<string, (a: R, b: R) => number> = { status: (a, b) => rank(a, 'in') - rank(b, 'in'), statusOut: (a, b) => rank(a, 'out') - rank(b, 'out'), surname: (a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`), first: (a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`),
+      department: (a, b) => a.department.localeCompare(b.department), position: (a, b) => blankLast(a.position, b.position), branch: (a, b) => blankLast(a.branch, b.branch), extension: (a, b) => blankLast(a.extension, b.extension), since: (a, b) => (b.since ?? '').localeCompare(a.since ?? '') };
+    const cmp = (a: R, b: R) => { if (!levels.length) return key(a).localeCompare(key(b)); for (const k of levels) { const c = by[k]?.(a, b) ?? 0; if (c) return c; } return by.surname(a, b); };
     const manual = view?.order ?? [], pos = (id: string) => { const i = manual.indexOf(id); return i < 0 ? 1e9 : i; };
-    rows.sort((a, b) => (sort === 'manual' ? pos(a.id) - pos(b.id) || key(a).localeCompare(key(b)) : key(a).localeCompare(key(b))) * (view?.desc && sort !== 'manual' ? -1 : 1));
+    rows.sort((a, b) => (sort === 'manual' ? pos(a.id) - pos(b.id) || cmp(a, b) : cmp(a, b)) * (view?.desc && sort !== 'manual' ? -1 : 1));
     rows.sort((a, b) => (a.pinned ? pins.indexOf(a.id) : 1e9) - (b.pinned ? pins.indexOf(b.id) : 1e9));   // pinned people first, in the order they were pinned (the sort is stable)
     const s = this.settings(tenant);
     return { view, viewId: view?.id ?? 'directory', views: d.views.map(v => ({ id: v.id, name: v.name, loc: v.loc })), defaultId: d.defaultId, location: this.locName(tenant, loc), siteName: s.siteName, tz: s.tz,
