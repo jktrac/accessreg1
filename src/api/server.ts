@@ -36,6 +36,7 @@ import { handleOAuth, OAuthService } from '../oauth.ts';
 import { listRoles } from '../roles.ts';
 import type { TnaService } from '../tna.ts';
 import type { PayPeriodService } from '../payperiods.ts';
+import type { HourCategoryService } from '../hourcats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
@@ -66,6 +67,7 @@ export interface ApiOptions {
   reports?: ReportService;
   tna?: TnaService;
   /** Pay groups and pay periods (Time Register). */ pay?: PayPeriodService;
+  /** The client's own hour categories, their allocation, and hours added by hand. */ hours?: HourCategoryService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -642,11 +644,11 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const out = (rows: any[]) => {
           if (q('format') !== 'csv') return send(200, { rows });
           svc.store.audit(tenant, actor, 'tna.export', { report: b, from, to, rows: rows.length });
-          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' ? 'pay-' + c : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(named(`tna-${b === 'pay' || b === 'hours' ? b + '-' + c : b}`, REPORT_DEFS['tna.' + b]?.label ?? (b === 'pay' ? `Pay period ${c}` : b === 'hours' ? `Hours by category ${c}` : `Time and attendance ${b}`)) + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
           const flat = rows.map(r => { const o: any = { ...r }; if (Array.isArray(o.signs)) o.signs = o.signs.map((x: any) => `${x.level}: ${x.by}`).join('; '); if (Array.isArray(o.notes)) o.notes = o.notes.map((x: any) => `${x.by}: ${x.text}`).join(' | '); return o; });
-          const shown = b === 'payroll' || (b === 'pay' && c === 'payroll') ? flat : showTimes(flat, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; the payroll file the way chosen for payroll
-          const chosen = b === 'payroll' || (b === 'pay' && c === 'payroll') ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
-          return res.end(toCsv(shown, [...new Set(shown.flatMap(r => Object.keys(r)))].concat(shown.length ? [] : ['info']).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : unit && (b === 'payroll' || (b === 'pay' && c === 'payroll')) && /Hours$/.test(k) ? `${k.slice(0, -5)} (${unit})` : k })) as any));
+          const shown = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? flat : showTimes(flat, tna.rules(tenant).timeFormat ?? 'minutes');   // a file shows time the way the client chose; the payroll file the way chosen for payroll
+          const chosen = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
+          return res.end(toCsv(shown, [...new Set(shown.flatMap(r => Object.keys(r)))].concat(shown.length ? [] : ['info']).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : unit && (b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll')) && /Hours$/.test(k) ? `${k.slice(0, -5)} (${unit})` : k })) as any));
         };
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
         if (b === 'shifts' && !c && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, wrap(() => tna.saveShift(tenant, safe, actor))); }
@@ -688,6 +690,19 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c === 'remove' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); wrap(() => pay.removePeriod(tenant, String(body?.id ?? ''), actor)); return send(200, view()); }
           if (c === 'summary' && m === 'GET') { const r = wrap(() => pay.summary(tenant, String(q('period') ?? ''), Date.now(), scope?.personIds)); return q('format') === 'csv' ? out(r.rows) : send(200, r); }
           if (c === 'payroll' && m === 'GET') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return out(wrap(() => pay.payroll(tenant, String(q('period') ?? '')))); }
+        }
+        if (b === 'hours' && opts.hours) {                                  // hour categories, what time goes to which, hours added by hand, and the totals
+          const hrs = opts.hours, only = scope?.personIds, flatT = (rows: any[]) => rows.map(({ personId: _p, categoryId: _c, ...r }) => r);
+          if (!c && m === 'GET') return send(200, hrs.settings(tenant));
+          if (c === 'categories' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => hrs.setCategories(tenant, body, actor))); }
+          if (c === 'allocation' && m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => hrs.setAllocation(tenant, body, actor))); }
+          if (c === 'entries' && m === 'GET') return send(200, { rows: wrap(() => hrs.entries(tenant, from, to, q('personId'), only)) });
+          if (c === 'entries' && m === 'POST') { need('admin'); return send(200, wrap(() => hrs.addEntries(tenant, body ?? {}, actor, Date.now(), only))); }
+          if (c === 'remove' && m === 'POST') { need('admin'); return send(200, wrap(() => hrs.removeEntries(tenant, body ?? {}, actor, only))); }
+          if (c === 'totals' && m === 'GET') { const per = q('period'); if (per) { const r = wrap(() => hrs.periodTotals(tenant, per, Date.now(), only)); return q('format') === 'csv' ? out(flatT(r.rows)) : send(200, r); } const rows = wrap(() => hrs.totals(tenant, from, to, { only })); return q('format') === 'csv' ? out(flatT(rows)) : send(200, { rows }); }
+          if (c === 'payroll' && m === 'GET' && opts.pay) { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); const per = String(q('period') ?? ''); wrap(() => opts.pay!.payroll(tenant, per));   // refused on the same grounds as the period's payroll export
+            const r = wrap(() => hrs.periodTotals(tenant, per)), pf = tna.rules(tenant).payrollTimeFormat ?? 'decimal';
+            return out(r.rows.map(x => ({ payGroup: r.group.name, payPeriod: r.period.name, from: r.period.from, to: r.period.to, employeeNo: x.employeeNo, name: x.name, code: x.code, category: x.category, payrollCode: x.payrollCode, rate: x.rate, hours: showTime(x.totalMin, pf) }))); }
         }
         if (b === 'adjust' && m === 'POST') { need('admin'); return send(200, wrap(() => tna.adjust(tenant, body, actor))); }
         if (b === 'adjust' && m === 'DELETE') { need('admin'); wrap(() => tna.removeAdjustment(tenant, String(q('personId') ?? ''), String(q('date') ?? ''), actor)); return send(200, { ok: true }); }
