@@ -38,6 +38,7 @@ import type { TnaService } from '../tna.ts';
 import type { PayPeriodService } from '../payperiods.ts';
 import type { HourCategoryService } from '../hourcats.ts';
 import type { NoteService } from '../notes.ts';
+import type { RecognitionService } from '../recognise.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
@@ -70,6 +71,7 @@ export interface ApiOptions {
   /** Pay groups and pay periods (Time Register). */ pay?: PayPeriodService;
   /** The client's own hour categories, their allocation, and hours added by hand. */ hours?: HourCategoryService;
   /** Employee notes, note types and the rating. */ notes?: NoteService;
+  /** Automatic shift recognition. */ recognise?: RecognitionService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -716,6 +718,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c === 'remove' && m === 'POST') { need('admin'); return send(200, wrap(() => nt.remove(tenant, body ?? {}, actor, only))); }
           if (c === 'ratings' && m === 'GET') { const rows = wrap(() => nt.ratings(tenant, only)); return q('format') === 'csv' ? out(rows.map(({ personId: _p, ...r }) => r)) : send(200, { rows }); }
           if (c === 'reset' && m === 'POST') { need('admin'); return send(200, wrap(() => nt.reset(tenant, body ?? {}, actor, Date.now(), only))); }
+        }
+        if (b === 'recognise' && opts.recognise) {                          // automatic shift recognition: profiles and their rules
+          if (m === 'GET') { need('admin'); return send(200, opts.recognise.settings(tenant)); }
+          if (m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => opts.recognise!.set(tenant, body, actor))); }
         }
         if (b === 'clockings') {                                             // the clockings of one person's day, and changing them by hand
           const pid = String(q('personId') ?? body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person');

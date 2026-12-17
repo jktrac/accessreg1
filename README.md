@@ -1171,6 +1171,19 @@ The first stage of bringing Time Register Business 7 (the Visual Basic product) 
 - Still to come from the legacy product: automatic shift recognition, per-employee overtime categories by day of the week, break times of day, leave hours and note types with ratings, activity codes and job costing, the named payroll formats, and an import from a legacy database.
 - Checked by automated tests (`test/payperiods.test.ts`) and in a browser on the demo data. **Not yet tried on a live site or compared day for day against the legacy program, and the rules are not legal advice: check them against your policies and the BCEA.**
 
+**Automatic shift recognition (Time Register, v0.96.0)**
+
+For people who do not work one fixed shift and are not on a roster: the shift of a day is chosen from where their clockings fall. Off until an administrator ticks "Recognise shifts from the clockings" under Settings, Time Register.
+
+- **Profiles.** A profile is for a set of people, chosen by department or branch, with one profile that can take everyone else (the API also takes people by id). A person belongs to the first profile that names theirs. Up to 100 profiles.
+- **Rules.** A profile holds rules, tried from the top (the arrows change the order). A rule names a shift, the days of the week it may apply on, whether it may apply on a public holiday, and 1 to 8 time bands. It gives the day its shift when there is a clocking in every band: a clocking between 05:00 and 07:00 and another between 13:30 and 15:30 for an early shift, say. On a public holiday only rules ticked for holidays are tried, whatever the weekday.
+- **Night shifts.** A band that is earlier in the day than the one before it is on the next day: 21:00 to 23:00, then 05:30 to 07:30, is that evening and the morning after. The morning clocking of a recognised night shift is not offered to the next day's rules, so it is not read as an early start as well.
+- **What the shift then decides.** Everything a shift decides: the hours due, late and early, breaks, break times of day, overtime and its authorisation, and the counting rules. The timesheet marks the day as recognised, and "Clockings of a day" says so beside the shift.
+- **What wins.** A published roster wins over recognition. A day no rule fits keeps the shift on the person's record, or has no shift where there is none. A day with no clockings is judged against the shift on record, as before.
+- A shift that a rule names cannot be deleted until it is taken out of the rules. Recognition looks four days back from the period asked for, so a run of night shifts is recognised the same whatever dates are shown. Days already approved or signed stay as they were approved.
+- Where it differs from the legacy product: a rule chooses one of your shifts instead of carrying its own targets and hours; there is no "reverse the order after a night shift" setting (the morning clocking of a night shift is set aside instead); and profiles are by department or branch, not a tick on each employee.
+- Checked by automated tests (`test/recognise.test.ts`) and in a browser on the demo data. **Not yet tried on a live site.**
+
 **Single clockings by hand, and break times of day (Time Register, v0.95.0)**
 
 - **Clockings of a day** (Time Register screen, administrators). Choose a person and a day to see every clocking that counts towards it: the time, the terminal, whether it is a clock-in, a clock-out or a plain clocking, and whether it is used for the hours. Where a time clock was used that day the clock decides the hours, and the entry and exit readers are listed as not used.

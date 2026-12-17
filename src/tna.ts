@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AccessEvent, Person } from './types.ts';
 import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
+import { recogniseDays } from './recognise.ts';
 
 /** A break in a shift. A paid break (a tea break) stays in the paid hours; an unpaid one (lunch) is taken off them. */
 export interface ShiftBreak { name: string; minutes: number; paid: boolean }
@@ -86,6 +87,7 @@ export interface DayRow {
   awayMin: number;
   normalMin: number; overtimeMin: number; sundayMin: number; holidayMin: number; lateMin: number; earlyMin: number;
   status: DayStatus; edited: boolean; note?: string;
+  /** The shift was chosen from where the clockings fell, by automatic shift recognition. */ recognised?: boolean;
   /** Minutes inside the night allowance window. Present only when the allowance is set. */ nightMin?: number;
   /** Set when the day has been approved: who by and when. An approved day is kept exactly as it was approved, whatever arrives or changes afterwards. */ approvedBy?: string; approvedAt?: string;
   /** Authorisation in levels: who signed which level, in order. The first signature keeps the day as it stood; the last one seals it. */ signs?: Sign[];
@@ -138,6 +140,8 @@ export class TnaService {
   private svc: AccessService;
   /** Shift Register, when it is in use: the published roster decides a person's shift on a date, ahead of the fixed shift on their record. */
   roster?: { liveBetween(tenant: string, from: string, to: string): { shift: Map<string, string[]>; governed: Set<string> }; leaveBetween?(tenant: string, from: string, to: string): Map<string, string> };
+  /** Automatic shift recognition, when it is set up: the rules that apply to a person, and where a shift is used. */
+  recog?: { rulesFor(tenant: string): ((p: { id: string; department?: string; branch?: string }) => import('./recognise.ts').RecogRule[] | undefined) | undefined; usesOf(tenant: string, shiftId: string): string[] };
   constructor(svc: AccessService) { this.svc = svc; }
   private get store() { return this.svc.store; }
 
@@ -203,6 +207,7 @@ export class TnaService {
   deleteShift(tenant: string, id: string, actor = 'system') {
     const user = this.store.listPeople(tenant).find(p => p.shiftId === id);
     if (user) throw new HttpError(409, `shift is assigned to ${user.firstName} ${user.lastName}`);
+    const used = this.recog?.usesOf(tenant, id) ?? []; if (used.length) throw new HttpError(409, `shift is used by automatic shift recognition (${used.join(', ')}): take it out of those rules first`);
     this.store.deleteShift(tenant, id); this.store.audit(tenant, actor, 'tna.shift.delete', { id });
   }
   shifts(tenant: string): Shift[] { return this.store.listShifts(tenant); }
@@ -459,10 +464,12 @@ export class TnaService {
     const shifts = new Map(this.shifts(tenant).map(s => [s.id, s]));
     const people = this.store.listPeople(tenant).filter(p => p.tna && p.status !== 'blacklist' && (p.status !== 'deleted' || (p.deletedAt ?? '').slice(0, 10) >= from) && (!personId || p.id === personId)); // someone deleted but kept on record still has a timesheet for the period they left in
     const adjusts = new Map<string, Adjustment>(this.store.listAdjusts(tenant, from, to).map((a: Adjustment) => [a.personId + '|' + a.date, a]));
-    const events = this.store.eventsBetween(tenant, new Date(localToMs(addDays(from, -1), 0, off)).toISOString(), new Date(localToMs(addDays(to, 2), 0, off)).toISOString())
+    // With shift recognition the days before the period are read too, so that a run of night shifts is recognised the same whatever dates are asked for.
+    const recogFor = this.recog?.rulesFor(tenant), back = recogFor ? 4 : 1;
+    const events = this.store.eventsBetween(tenant, new Date(localToMs(addDays(from, -back), 0, off)).toISOString(), new Date(localToMs(addDays(to, 2), 0, off)).toISOString())
       .filter(e => e.type === 'access_granted' && e.userId); // every reader counts unless it is excluded: one with no direction (or 'both') is a T&A clock
     // Clockings left out by hand, and clockings added by hand. A day touched this way is marked as edited.
-    const months = monthsOf(addDays(from, -1), addDays(to, 2)), ignored = new Set(months.flatMap(m => this.ignoredIn(tenant, m)).map(i => i.key)), touchedAt: { personId: string; t: number }[] = months.flatMap(m => this.ignoredIn(tenant, m)).map(i => ({ personId: i.personId, t: Date.parse(i.time) }));
+    const months = monthsOf(addDays(from, -back), addDays(to, 2)), ignored = new Set(months.flatMap(m => this.ignoredIn(tenant, m)).map(i => i.key)), touchedAt: { personId: string; t: number }[] = months.flatMap(m => this.ignoredIn(tenant, m)).map(i => ({ personId: i.personId, t: Date.parse(i.time) }));
     const manual: AccessEvent[] = months.flatMap(m => this.manualIn(tenant, m)).map(p => { touchedAt.push({ personId: p.personId, t: Date.parse(p.time) }); return { deviceId: MANUAL, deviceEventId: p.id, time: p.time, type: 'access_granted', userId: p.personId, ...(p.kind === 'clock' ? {} : { direction: p.kind }) } as AccessEvent; });
     // Readers an admin has marked as not for attendance (an internal door, say) are left out.
     const excluded = new Set(this.store.listDevices(tenant).filter(d => d.excludeFromTna).map(d => d.id));
@@ -479,7 +486,9 @@ export class TnaService {
     for (const p of people) {
       const fixed = p.shiftId ? shifts.get(p.shiftId) : undefined;
       // The shift for a date: the published roster where the person is rostered that week (a day without a shift is then a day off), else the fixed shift on their record.
-      const on = (d: string): { shift?: Shift; rostered: boolean } => { if (!live || !live.governed.has(p.id + '|' + monday(d))) return { shift: fixed, rostered: false }; const list = (live.shift.get(p.id + '|' + d) ?? []).map(id => shifts.get(id)).filter(Boolean) as Shift[], s = list.length > 1 ? joined(list) : list[0]; return { shift: s ? { ...s, days: [0, 1, 2, 3, 4, 5, 6] } : undefined, rostered: true }; };
+      // Recognition: for someone in a recognition profile, the shift of a day comes from where their clockings fall. A roster still wins, and a day no rule matches keeps the shift on record.
+      const myRules = recogFor?.(p), rec = myRules && myRules.length ? recogniseDays(myRules, (byPerson.get(p.id) ?? []).map(e => Date.parse(e.time)), addDays(from, -back), to, off, d => rules.holidays.includes(d) || this.svc.holidays.is(tenant, d, 'tna')) : undefined;
+      const on = (d: string): { shift?: Shift; rostered: boolean; recognised?: boolean } => { if (!live || !live.governed.has(p.id + '|' + monday(d))) { const r = rec?.get(d), rs = r ? shifts.get(r) : undefined; return rs ? { shift: { ...rs, days: [0, 1, 2, 3, 4, 5, 6] }, rostered: false, recognised: true } : { shift: fixed, rostered: false }; } const list = (live.shift.get(p.id + '|' + d) ?? []).map(id => shifts.get(id)).filter(Boolean) as Shift[], s = list.length > 1 ? joined(list) : list[0]; return { shift: s ? { ...s, days: [0, 1, 2, 3, 4, 5, 6] } : undefined, rostered: true }; };
       const nightOn = (d: string) => { const s = on(d).shift; return !!s && hm(s.end) <= hm(s.start); };
       const perDay = new Map<string, AccessEvent[]>();
       for (const e of byPerson.get(p.id) ?? []) {
@@ -489,7 +498,7 @@ export class TnaService {
         const l = perDay.get(d) ?? []; l.push(e); perDay.set(d, l);
       }
       const dayOfT = (t: number) => { const local = t + off * MIN, minutes = Math.floor((local % DAY + DAY) % DAY / MIN), d0 = new Date(local).toISOString().slice(0, 10); return minutes < 12 * 60 && nightOn(addDays(d0, -1)) ? addDays(d0, -1) : d0; }, byHand = new Set(touchedAt.filter(x => x.personId === p.id).map(x => dayOfT(x.t)));
-      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)';
+      for (let d = from; d <= to; d = addDays(d, 1)) { const o = on(d), row = this.day(p, o.shift, d, perDay.get(d) ?? [], adjusts.get(p.id + '|' + d), rules, today); if (o.rostered && !o.shift) row.shift = '(rostered off)'; if (o.recognised) row.recognised = true;
         if (byHand.has(d)) { row.edited = true; row.note = row.note ?? 'clockings changed by hand'; } trace?.(p.id, d, perDay.get(d) ?? []);
         const lv = onLeave?.get(p.id + '|' + d); if (lv && (row.status === 'absent' || (row.status === 'future' && !row.firstIn))) { row.status = 'rest'; row.note = row.note ?? `on leave: ${lv}`; }   // recorded leave is not an absence; what it pays is for payroll
         this.otPolicy(row, o.shift, otAuth.get(p.id + '|' + d), off);
