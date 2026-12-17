@@ -546,6 +546,13 @@ step(`${users.length} user accounts`);
       { key: 'room-huddle|demo5', roomId: 'room-huddle', subject: 'Private meeting', organizer: who[4], start: iso(22), end: iso(23), attendees: who.slice(4, 6), names }]));
     store.setSetting(T, 'meetings.status', JSON.stringify({ at: new Date(NOW).toISOString(), ok: true, meetings: 5 })); });
   step(`${nInv} staff invitations; ${nPre} of ${expected.length} expected visitors pre-registered; 3 meeting rooms with 5 sample bookings`);
+  // ---- Job costing: activities with job references, a project code on every terminal (its campus), and a usual activity for most people by department.
+  quietly('job costing', () => { const acts = [['1', 'Warehousing', 'WH-100'], ['2', 'Driving', 'TR-200'], ['3', 'Maintenance', 'MN-300'], ['4', 'Administration', 'AD-400'], ['5', 'Loading', 'LD-500'], ['6', 'Stock count', '']].map(([code, name, jobReference]) => ({ id: 'act-' + code, code, name, ...(jobReference ? { jobReference } : {}) }));
+    const terminals: Record<string, { project: string; activityId?: string }> = {}; for (const d of devs) { const key = CAMPUSES.find(c => d.area.startsWith(c.key + ' '))?.key ?? 'HO'; terminals[d.id] = { project: key + '-2026', ...(d.kind === 'gate' ? { activityId: 'act-2' } : {}) }; }
+    store.setSetting(T, 'tna.jobcost', JSON.stringify({ enabled: true, activities: acts, terminals, vipCodes: ['5001', '5002', '5003', '5004', '5005'], buildsmart: { prl: '001', activity: 'LAB' } }));
+    const usual: Record<string, string> = {}, by = (dept: string) => /transport|fleet|driver|dispatch/i.test(dept) ? 'act-2' : /maint|engineer|technical/i.test(dept) ? 'act-3' : /warehouse|stores|picking|operations|production/i.test(dept) ? 'act-1' : /loading|yard|receiving|dock/i.test(dept) ? 'act-5' : /admin|finance|hr|human|it\b|sales|office/i.test(dept) ? 'act-4' : '';
+    for (const p of store.listPeople(T)) { if (!p.tna) continue; const a = by(p.department ?? ''); if (a && chance(0.9)) usual[p.id] = a; }
+    store.setSetting(T, 'tna.jobcost.usual', JSON.stringify(usual)); step(`job costing: ${acts.length} activities, a project on ${Object.keys(terminals).length} terminals, a usual activity for ${Object.keys(usual).length} people`); });
   step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week in draft; ${asks} self-service requests; IN/OUT Board views and alerts`);
 }
 

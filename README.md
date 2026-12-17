@@ -632,6 +632,7 @@ What is in it, so that nothing is empty:
 - **People**: an extension number and an employment category for every employee and contractor.
 - **ID cards**: a format of its own for employees, contractors and visitors.
 - **Visitors, newer parts**: four staff invitations (in force, planned, with a transaction limit, cancelled); pre-registration switched on with conditions of entry, a warehouse induction with three questions, the address and parking, and a QR code, with half of the expected visitors already registered.
+- **Job costing**: six activities with job references, a project code on every terminal and a usual activity for most people.
 - **Meetings**: three rooms matched to terminals with five sample bookings (one in progress, one awaiting the room, one private). Microsoft 365 is not connected in the demonstration, so it is switched off and the bookings open no doors.
 - **Time shown as hours and minutes** on timesheets and reports.
 - **IN/OUT Board**: the site gates as the edge of the site, turnstiles and gates confirming passage, three saved views each for `admin`, `reception.naledi`, `reception.megan` and `oper.lindiwe`, one alert running and one notification raised today.
@@ -1234,7 +1235,8 @@ Six of the legacy payroll files, made for a pay period: on the Time Register scr
 - **DWAF (`DWAFPayRollExport.csv`).** Fills its columns by the name of the pay group (Admin hourly, Construction hourly, Admin monthly, Construction monthly, Technical) and by a cost centre of "Contract" or "Contract Alt", as the legacy file did with the report centre. Time short of the pay group's normal hours goes in the two "payment" columns.
 - **VIP leave batch (`LEAVE.ASC`).** One fixed-width line for each note in the period whose note type has a VIP leave type and reason (set beside the formats), with the VIP company code, one day taken, whether the document was received, its reference, issuer and practice number, and the note's text.
 - **Where they differ from the legacy files, and what to check.** The legacy program read fields Access Register does not have under the same names: Adcorp's temp number, assignment reference and clock group; DWAF's report centre; Paywell's and Buildsmart's cost code from an activity. The employee number and the cost centre stand in for them as said above, and Adcorp's clock group is left empty with no second ".0" control file. VIP leave always writes one day taken. **Compare a file with one from the legacy program, or load it into a test company in the payroll package, before using it for a pay run.**
-- **Not built yet:** the three files that cost hours to activities (VIP job costing, Emwin job costing, Buildsmart), which need activity codes on clockings; and PayRollTranslator, whose source was not supplied.
+- The files that cost hours to activities (Paywell by activity, VIP job costing, Emwin job costing, Buildsmart) are described under "Job costing" below.
+- **Not built:** PayRollTranslator, whose source was not supplied.
 - Checked by automated tests that pin each file character for character against the legacy code's layout (`test/payformats.test.ts`), and in a browser on the demo data. **Not yet compared with files produced by the legacy program itself.**
 
 **Automatic shift recognition (Time Register, v0.96.0)**
@@ -1367,6 +1369,34 @@ For timesheets that several people must authorise in turn, such as a supervisor,
 **Not built yet** from the specification: employment profiles and pay rules by agreement, leave requests and balances, direct swaps between colleagues, swaps and claims on open shifts, notifications and acknowledgement, an optimiser that weighs cost, skills and fairness together, mobile clocking and geofences, and approval by line managers and employees.
 
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
+
+
+### Job costing (v0.100.0)
+
+From the legacy Time Register's "activity mode": it says what each day's hours were for, so they can be costed to a job. It is off until switched on under **Settings, Time Register, Job costing**, and it never changes anyone's hours.
+
+- **Activities** are kinds of work (Cleaner, Driver, Packer), each with a code, a name and the **job reference** the payroll or costing system knows it by. There is no limit on how many; they can be pasted in many at a time. An activity that has days costed to it cannot be removed, only marked retired.
+- **Terminals** can carry a **project code** (the site or contract the terminal stands at) and can **stand for an activity**.
+- **Each day a person worked is costed** to what was set by hand; failing that, to the terminal of the day's first clocking (its activity and its project); failing that, to the person's **usual activity**. A day nothing speaks for is still counted, under "(no activity)", so no hours go missing.
+- **By hand** (Time Register screen, "What a person's day was for"): choose the activity and, if wanted, another project, for one day or a run of days. A day can be **shared between activities**: each extra activity is given minutes and takes that share of every kind of hours (normal, overtime and so on) in proportion; the first activity takes what is left. Minutes beyond what was worked are cut to the day. A **sealed** day can no longer be costed by hand, because its hours have gone to payroll.
+- **The report** (Time Register screen, "Job costing") gives the hours by activity, by project, or by person, activity and project, in the payroll columns in use, on screen and as CSV. Anyone who may use Time Register sees it for their own people; only an administrator can cost a day by hand or set a usual activity.
+- **Four more payroll files**, chosen on the pay period card like the others, and refused on the same grounds (a missing clocking, days not approved where that is required):
+  - **Paywell by activity** (`transpay2.txt`): the Paywell lines, once for each activity a person worked on, with the activity's job reference as the cost code.
+  - **VIP job costing** (`transpay2.txt`): per person, project and cost centre, a line for each transaction code that is set (Normal, OT1, OT2, OT3, Other). The cost centre is the activity's name, or the person's own cost centre on a day with no activity; the occupation is job cost level 4.
+  - **Emwin job costing** (`transpay2.txt`): one comma-separated line per person, project and cost centre, with project, cost centre and occupation cut to 6, 4 and 4 characters as the legacy file did.
+  - **Buildsmart** (`CLOCKCARDBATCH.txt`): a heading, then a line per person and activity with the contract (the job reference), the week (asked for when the file is made) and eight columns of hours.
+  - Anyone the file cannot take (no job reference, project, occupation or cost centre) is left out and named with their hours, as the legacy "failed export" list did.
+- A person's costing is in the copy of their personal information and goes with their erasure. Every change is in the audit trail.
+
+What differs from the legacy program, and what to check:
+
+- The legacy program took the activity from a code keyed in at the terminal with each clocking. The terminals here do not send such a code, so the activity comes from the terminal itself, the person or the hand costing instead.
+- Costing is done on each day's hours as they stand **before period overtime** (hours moved between normal and overtime at the end of a pay period, where a pay group has a limit). For a pay group with a period limit the costing files can therefore differ from the other payroll files by the hours moved.
+- Buildsmart's GL code was the employee's work group in the legacy program; here it is the person's cost centre.
+- Numbers in the Emwin file are written as Visual Basic wrote them, with no nought before the point (`.5`). In the VIP file a line is written for every transaction code that is set, even where its hours are nought, as the legacy program did.
+- None of these files has been compared with a file made by the legacy program. Check one against your costing package before relying on it.
+
+API: `GET/POST /api/tna/jobcost`, `GET/POST /api/tna/jobcost/day`, `POST /api/tna/jobcost/usual`, `GET /api/tna/jobcost/report?from=&to=&by=activity|project|person` (or `period=`; `format=csv`).
 
 ## Self-enrolment from a phone
 

@@ -4,6 +4,7 @@ import type { TnaService } from './tna.ts';
 import type { PayPeriodService } from './payperiods.ts';
 import type { HourCategoryService } from './hourcats.ts';
 import type { NoteService } from './notes.ts';
+import type { JobCostService } from './jobcost.ts';
 
 /**
  * The payroll file formats of the legacy Time Register, produced for a pay period.
@@ -25,7 +26,13 @@ export const FORMATS: Record<string, { name: string; file: string; needs: string
   adcorp: { name: 'Adcorp', file: 'AdcorpExport.csv', needs: 'A pay period of exactly 7 days: the hours, and first clocking, breaks and last clocking for each day.' },
   dwaf: { name: 'DWAF', file: 'DWAFPayRollExport.csv', needs: 'Pay groups named Admin hourly, Construction hourly, Admin monthly, Construction monthly or Technical; the cost centre stands in for the report centre.' },
   vipleave: { name: 'VIP leave batch (LEAVE.ASC)', file: 'LEAVE.ASC', needs: 'Notes in the period whose note type has a VIP leave type and reason.' },
+  paywellcost: { name: 'Paywell by activity', file: 'transpay2.txt', needs: 'Job costing switched on. As Paywell, with one set of lines for each activity a person worked on and the activity\'s job reference as the cost code.' },
+  vipcost: { name: 'VIP job costing', file: 'transpay2.txt', needs: 'Job costing switched on, the VIP transaction codes, and for each person an occupation, a project (from the terminal or set by hand) and an activity or cost centre.' },
+  emwin: { name: 'Emwin job costing', file: 'transpay2.txt', needs: 'Job costing switched on, and for each person an occupation, a project (from the terminal or set by hand) and an activity or cost centre.' },
+  buildsmart: { name: 'Buildsmart (CLOCKCARDBATCH.txt)', file: 'CLOCKCARDBATCH.txt', needs: 'Job costing switched on, the Buildsmart payroll and activity, and a job reference (the contract) on each activity.' },
 };
+/** A number as Visual Basic's Str() wrote it, trimmed: no leading nought before the point (.5, 8, 8.25). The Emwin file was written this way. */
+export const vbStr = (min: number) => { const v = String(Number((min / 60).toFixed(2))); return v.startsWith('0.') ? v.slice(1) : v.startsWith('-0.') ? '-' + v.slice(2) : v; };
 export interface PayFormatSettings {
   /** Employee numbers shorter than six characters are filled up with zeros (000123) or with spaces. */
   pad: 'zeros' | 'spaces';
@@ -43,6 +50,7 @@ const fit = (s: unknown, n: number) => String(s ?? '').trim().slice(0, n).padEnd
 const clean = (s: unknown) => String(s ?? '').replace(/[\r\n"]/g, ' ').trim();
 
 export class PayFormatService {
+  /** Job costing, when it is there: the activity formats need it. */ jobcost?: JobCostService;
   private svc: AccessService; private tna: TnaService; private pay: PayPeriodService; private hours: HourCategoryService; private notes?: NoteService;
   constructor(svc: AccessService, tna: TnaService, pay: PayPeriodService, hours: HourCategoryService, notes?: NoteService) { this.svc = svc; this.tna = tna; this.pay = pay; this.hours = hours; this.notes = notes; }
   private get store() { return this.svc.store; }
@@ -74,7 +82,7 @@ export class PayFormatService {
   }
 
   /** The file of one format for a pay period: its name, its text, and anything left out with the reason. */
-  file(tenant: string, format: string, periodId: string, actor: string, now = Date.now()): { name: string; content: string; lines: number; problems: string[] } {
+  file(tenant: string, format: string, periodId: string, actor: string, now = Date.now(), extra: { week?: string } = {}): { name: string; content: string; lines: number; problems: string[] } {
     const def = FORMATS[format]; if (!def) throw new HttpError(400, 'no such payroll format');
     this.pay.payroll(tenant, periodId, now);                             // refused, with the names, on the same grounds as the payroll export
     const s = this.settings(tenant), { period, group, people } = this.columnsFor(tenant, periodId, now), persons = new Map(this.store.listPeople(tenant).map(p => [p.id, p])), problems: string[] = [], out: string[] = [];
@@ -121,6 +129,34 @@ export class PayFormatService {
       for (const { n, p } of list) { const m = s.vip.leave[n.typeId], e = String(p.employeeNo ?? '').trim(); if (!e || e.length > 8) { problems.push(`${p.firstName} ${p.lastName}: the employee number must be 1 to 8 characters for VIP`); continue; }
         const ymd = n.date.replace(/-/g, ''), got = n.document ? (n.document.received ? 'Y' : 'N') : ' ';
         out.push('D' + fit(s.vip.company, 3) + '@' + '1' + fit(e, 8) + m.type + '  ' + ' ' + fit(m.reason, 4) + ymd + ymd + '00001' + '0000' + ' ' + got + fit(n.document?.reference, 15) + fit(n.document?.issuedBy, 20) + fit(n.document?.practiceNo, 15) + fit(clean(n.text), 50) + 'Z'); }
+    }
+    if (['paywellcost', 'vipcost', 'emwin', 'buildsmart'].includes(format)) {     // the files that cost hours to activities
+      const jc = this.jobcost, js = jc?.settings(tenant); if (!jc || !js?.enabled) throw new HttpError(400, 'switch job costing on first (Settings, Time Register, Job costing)');
+      const rows = jc.periodCost(tenant, periodId, now).rows, hrs = (min: number) => Number((min / 60).toFixed(2)), who = (r: { name: string; employeeNo: string }) => `${r.name} (${r.employeeNo || 'no number'})`;
+      const five = (r: { col: Record<Column, number> }) => [r.col.normal, r.col.ot1, r.col.ot2, r.col.ot3, r.col.other], said = (v: number[]) => ['NT', 'OT1', 'OT2', 'OT3', 'Other'].map((n, i) => `${n} ${hrs(v[i])}`).join(', ');
+      if (format === 'paywellcost') {
+        if (!s.paywell.codes.some(Boolean)) throw new HttpError(400, 'give the Paywell codes first (Settings, Time Register, Payroll formats)');
+        for (const r of rows) { const emp = ('0000000000' + r.employeeNo).slice(-6);
+          if (!r.jobReference.trim()) { if (r.totalMin) problems.push(`${who(r)}: ${r.activity ? `activity ${r.activityCode} ${r.activity} has no job reference` : 'days with no activity'}, not in the file (${said(five(r))})`); continue; }
+          COLUMNS.forEach((c, i) => { const code = s.paywell.codes[i], v = legacyHours(r.col[c]); if (!r.col[c] || !code) return;
+            out.push(s.paywell.payrollNumber + '0' + emp + '40' + code + '00000' + v.slice(2, 5) + v.slice(-2) + v.slice(0, 1) + ' ' + fit(r.jobReference, 30) + '000' + '0'.repeat(8) + '00' + '0'.repeat(10) + '0'.repeat(5) + ' ' + ' ' + '0'.repeat(8) + '0'.repeat(8) + ' '.repeat(15) + '0' + emp); }); }
+      } else if (format === 'buildsmart') {
+        if (!js.buildsmart.prl) throw new HttpError(400, 'give the Buildsmart payroll (PRL) first (Settings, Time Register, Job costing)');
+        const week = String(extra.week ?? '').trim(); if (!/^[A-Za-z0-9]{1,6}$/.test(week)) throw new HttpError(400, 'give the Buildsmart week, up to 6 letters or digits');
+        out.push('PRL,EMPCODE,CONTRACT,ACTIVITY,GL CODE,WEEK,DAY,NT,OT1,OT2,OT3,OT4,OT5,SHIFTS,STAMPS');
+        for (const r of rows) { if (!r.jobReference.trim()) { if (r.totalMin) problems.push(`${who(r)}: ${r.activity ? `activity ${r.activityCode} ${r.activity} has no job reference (the contract)` : 'days with no activity'}, not in the file (${said(five(r))})`); continue; }
+          out.push([js.buildsmart.prl, r.employeeNo, r.jobReference, js.buildsmart.activity, clean(persons.get(r.personId)?.costCentre), week, '', ...[r.col.normal, r.col.ot1, r.col.ot2, r.col.ot3, r.col.other, r.col.a, r.col.b, r.col.c].map(hrs), ''].join(',')); }
+      } else {                                                                 // VIP and Emwin: per person, hours by project and cost centre (the activity's name, or else the person's own cost centre)
+        if (format === 'vipcost' && !js.vipCodes[0]) throw new HttpError(400, 'give the VIP transaction code for normal time first (Settings, Time Register, Job costing)');
+        const by = new Map<string, { r: typeof rows[number]; project: string; cost: string; v: number[] }>();
+        for (const r of rows) { const cost = r.activity || (persons.get(r.personId)?.costCentre ?? '').trim(), k = r.personId + '|' + r.project + '|' + cost; let x = by.get(k); if (!x) { x = { r, project: r.project, cost, v: [0, 0, 0, 0, 0] }; by.set(k, x); } five(r).forEach((n, i) => { x!.v[i] += n; }); }
+        for (const x of by.values()) { if (!x.v.some(n => n > 0)) continue; const occ = (persons.get(x.r.personId)?.occupation ?? '').trim(), missing = [!x.project && 'project', !occ && 'occupation', !x.cost && 'cost centre'].filter(Boolean);
+          if (missing.length) { problems.push(`${who(x.r)}: no ${missing.join(', no ')}, not in the file (${said(x.v)})`); continue; }
+          if (format === 'vipcost') { const e = x.r.employeeNo.trim(); if (!e || e.length > 8) { problems.push(`${x.r.name}: the employee number must be 1 to 8 characters for VIP`); continue; }
+            js.vipCodes.forEach((code, i) => { if (!code) return; const h = (x.v[i] / 60).toFixed(2).padStart(6, '0');
+              out.push('D' + s.vip.company + '#' + fit(e, 8) + code + ' '.repeat(9) + period.to.replace(/-/g, '') + ' '.repeat(4) + '0'.repeat(11) + ' ' + '0'.repeat(7) + h.slice(0, 3) + h.slice(-2) + ' '.repeat(29) + fit(x.project, 12) + fit(x.cost, 8) + fit(occ, 6) + ' '.repeat(4) + 'Z'); }); }
+          else out.push(',,,"' + x.r.employeeNo + '",,,1,,' + x.project.slice(0, 6) + ',' + x.cost.slice(0, 4) + ',' + occ.slice(0, 4) + ',' + x.v.map(vbStr).join(',') + ',0,0'); }
+      }
     }
     this.store.audit(tenant, actor, 'tna.payformats.file', { format, period: period.name, group: group.name, lines: out.length, problems: problems.length });
     return { name: def.file, content: out.length ? out.join('\r\n') + '\r\n' : '', lines: out.length, problems };
