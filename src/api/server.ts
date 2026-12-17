@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { personFields } from '../validate.ts';
+import type { Visit } from '../visits.ts';
 import { importPeople } from '../import.ts';
 import { getPeopleSettings, setPeopleSettings, REQUIRABLE } from '../people-settings.ts';
 import { TRIGGERS, type AlertService } from '../alerts.ts';
@@ -328,7 +329,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const ppl = [a === 'people' && b !== 'import' ? b : undefined, qp('personId'), qp('userId'), str(body.personId), str(body.hostPersonId)];
         if (devs.some(x => x && !scope.hasDevice(x))) throw new HttpError(404, 'device not found');
         if (ppl.some(x => x && !scope.hasPerson(x))) throw new HttpError(404, 'person not found');
-        if (a === 'visits' && b && !['verify', 'purge', 'hosts'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
+        if (a === 'visits' && b && !['verify', 'purge', 'hosts', 'dashboard'].includes(b)) { const v = (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b); if (!v || !scope.hasPerson(v.hostPersonId)) throw new HttpError(404, 'visit not found'); }
       }
       const limit = scope && { deviceIds: scope.deviceIds, personIds: scope.personIds };
       // The licence: an expired or suspended client can look but not change; a module outside its level is refused by name.
@@ -891,6 +892,26 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const vs = opts.visits;
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
         if (a === 'visits' && !b && m === 'GET') return send(200, vs.list(tenant, url.searchParams.get('status') ?? undefined).filter(v => hostOnly ? v.hostPersonId === hostOnly : !scope || scope.hasPerson(v.hostPersonId)));
+        if (a === 'visits' && b === 'dashboard' && !c && m === 'GET') {    // the Visitors dashboard: today at reception, the week either side, and the meeting rooms
+          const now = Date.now(), off = siteOffset(svc.store, tenant), DAYMS = 86_400_000, dayOf = (iso?: string) => iso ? new Date(Date.parse(iso) + off * 60_000).toISOString().slice(0, 10) : '', today = dayOf(new Date(now).toISOString()), plus = (n: number) => new Date(Date.parse(today) + n * DAYMS).toISOString().slice(0, 10);
+          const all = (vs.list(tenant) as Visit[]).filter(v => !scope || scope.hasPerson(v.hostPersonId)), live = all.filter(v => v.status !== 'cancelled'), covers = (v: Visit, d: string) => dayOf(v.expectedFrom) <= d && dayOf(v.expectedTo) >= d;
+          const onSite = all.filter(v => v.status === 'checked_in'), dueToday = all.filter(v => v.status === 'invited' && covers(v, today)), late = dueToday.filter(v => Date.parse(v.expectedFrom) < now - 15 * 60_000);
+          const days = Array.from({ length: 14 }, (_, i) => plus(i - 7)).map(d => ({ date: d, arrived: all.filter(v => dayOf(v.checkedInAt) === d).length, expected: d >= today ? all.filter(v => v.status === 'invited' && dayOf(v.expectedFrom) === d).length : 0,
+            noShow: d < today ? all.filter(v => v.status === 'expired' && !v.checkedInAt && dayOf(v.expectedFrom) === d).length : 0, refused: all.filter(v => v.status === 'denied' && dayOf(v.expectedFrom) === d).length }));
+          const top = (key: (v: Visit) => string, list: Visit[]) => { const m2 = new Map<string, number>(); for (const v of list) { const k = key(v); if (k) m2.set(k, (m2.get(k) ?? 0) + 1); } return [...m2.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 5).map(([name, n]) => ({ name, n })); };
+          const week = live.filter(v => { const d = dayOf(v.checkedInAt) || dayOf(v.expectedFrom); return d >= plus(-6) && d <= today; }), toCome = all.filter(v => v.status === 'invited' && Date.parse(v.expectedTo) > now);
+          const pre = opts.prereg?.settings(tenant).enabled ? { invited: toCome.length, done: toCome.filter(v => v.prereg?.at).length } : null;
+          const mr = opts.meetings && (!lic || lic.has(tenant, 'meetings')) && (!lic || lic.has(tenant, 'access')) && !(me.access && 'access' in me.access && !(me.access as any).access) ? opts.meetings : undefined, sch = mr?.schedule(tenant, now);
+          const meetings = sch ? (() => { const bookings = sch.rooms.flatMap(r => r.bookings.map(b => ({ ...b, room: r.name }))), todays = bookings.filter(b => dayOf(b.start) === today);
+            return { enabled: sch.enabled, rooms: sch.rooms.length, inUse: sch.rooms.filter(r => r.state === 'reserved').length, today: todays.length, pending: todays.filter(b => b.pending).length, readOk: sch.status.ok !== false,
+              list: sch.rooms.map(r => ({ name: r.name, state: r.state, until: r.until ?? null })).slice(0, 8), next: bookings.filter(b => !b.pending && Date.parse(b.start) > now).sort((x, y) => x.start.localeCompare(y.start)).slice(0, 4).map(b => ({ start: b.start, end: b.end, room: b.room, title: b.title })) }; })() : null;
+          return send(200, { at: new Date(now).toISOString(), today, zoneOffsetMinutes: off,
+            now: { expected: dueToday.length, late: late.length, onSite: onSite.length, overstay: onSite.filter(v => v.overstay).length, arrived: all.filter(v => dayOf(v.checkedInAt) === today).length, left: all.filter(v => dayOf(v.checkedOutAt) === today).length, refused: all.filter(v => v.status === 'denied' && dayOf(v.expectedFrom) === today).length,
+              visitors: onSite.filter(v => v.kind === 'visitor').length, contractors: onSite.filter(v => v.kind === 'contractor').length },
+            next: dueToday.sort((x, y) => x.expectedFrom.localeCompare(y.expectedFrom)).slice(0, 6).map(v => ({ name: v.visitorName, company: v.company ?? '', host: v.hostName, from: v.expectedFrom, late: Date.parse(v.expectedFrom) < now - 15 * 60_000, prereg: !!v.prereg?.at })),
+            onSite: onSite.sort((x, y) => (x.checkedInAt ?? '').localeCompare(y.checkedInAt ?? '')).slice(0, 6).map(v => ({ name: v.visitorName, company: v.company ?? '', host: v.hostName, since: v.checkedInAt ?? null, until: v.expectedTo, overstay: !!v.overstay })),
+            days, hosts: top(v => v.hostName, week), companies: top(v => (v.company ?? '').trim(), week), purposes: top(v => v.purpose.trim(), week), weekTotal: week.length, prereg: pre, meetings });
+        }
         if (a === 'visits' && b === 'hosts' && !c && m === 'GET') return send(200, vs.hosts(tenant).filter(x => hostOnly ? x.id === hostOnly : !scope || scope.hasPerson(x.id)));   // who may be chosen as a host
         if (a === 'visits' && !b && m === 'POST') { const r = wrap(() => vs.invite(tenant, body, actor)); return send(201, r); }
         if (a === 'visits' && b === 'verify' && m === 'POST') {
@@ -1127,6 +1148,26 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         return { pending: scope ? 0 : svc.store.pending(tenant), warnings: svc.engine.warnings.filter(w => dn.has(w.deviceId) && ok(w.deviceId)).slice(-50).map(label), failures: svc.store.failing(tenant).filter(f => ok(f.deviceId)).map(label),
           logErrors: [...svc.logErrors].filter(([k]) => k.startsWith(tenant + '/') && ok(k.slice(tenant.length + 1))).map(([k, message]) => ({ device: dn.get(k.slice(tenant.length + 1)) ?? k.slice(tenant.length + 1), message })) };
       })());
+      if (a === 'events' && b === 'dashboard' && !c && m === 'GET') {    // the Events dashboard: transactions, refusals, alarms and (for administrators) the audit trail
+        const now = Date.now(), off = siteOffset(svc.store, tenant), HOURMS = 3_600_000, DAYMS = 86_400_000, dayOf = (iso: string) => new Date(Date.parse(iso) + off * 60_000).toISOString().slice(0, 10), today = dayOf(new Date(now).toISOString());
+        const firstDay = new Date(Date.parse(today) - 6 * DAYMS).toISOString().slice(0, 10), from = new Date(Math.min(Date.parse(firstDay) - off * 60_000, now - DAYMS)).toISOString();
+        const seen = svc.store.eventsBetween(tenant, from, new Date(now + 60_000).toISOString()).filter(e => !scope || (scope.hasDevice(e.deviceId) && (!scope.byPeople || (!!e.userId && scope.hasPerson(e.userId)))));
+        const last24 = seen.filter(e => Date.parse(e.time) > now - DAYMS), dn = new Map(svc.store.listDevices(tenant).map(d => [d.id, d.name])), pn = new Map(svc.store.listPeople(tenant).map(x => [x.id, `${x.firstName} ${x.lastName}`.trim()]));
+        const start = Math.floor((now - 23 * HOURMS + off * 60_000) / HOURMS), hours = Array.from({ length: 24 }, (_, i) => ({ hour: ((start + i) % 24 + 24) % 24, in: 0, out: 0, refused: 0 }));
+        for (const e of last24) { const i = Math.floor((Date.parse(e.time) + off * 60_000) / HOURMS) - start; if (i < 0 || i > 23) continue; if (e.type === 'access_denied') hours[i].refused++; else if (e.type === 'access_granted' && e.direction === 'out') hours[i].out++; else if (e.type === 'access_granted' && e.direction === 'in') hours[i].in++; }
+        const days = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(firstDay) + i * DAYMS).toISOString().slice(0, 10)).map(d => ({ date: d, granted: 0, refused: 0, other: 0 })), dayAt = new Map(days.map(d => [d.date, d]));
+        for (const e of seen) { const d = dayAt.get(dayOf(e.time)); if (d) d[e.type === 'access_granted' ? 'granted' : e.type === 'access_denied' ? 'refused' : 'other']++; }
+        const tally = <T,>(list: T[], key: (x: T) => string | undefined, n = 5) => { const m2 = new Map<string, number>(); for (const x of list) { const k = key(x); if (k) m2.set(k, (m2.get(k) ?? 0) + 1); } return [...m2.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, n).map(([name, n2]) => ({ name, n: n2 })); };
+        const denied = last24.filter(e => e.type === 'access_denied'), granted = last24.filter(e => e.type === 'access_granted');
+        const alarmsOn = opts.alarms && (!lic || lic.has(tenant, 'emap')), open = alarmsOn ? opts.alarms!.list(tenant, { open: true, devices: scope?.deviceIds }, 2000) : [];
+        const auditOn = me.role === 'admin', trail = auditOn ? (svc.store.findAudit(tenant, { from: new Date(now - DAYMS).toISOString() } as any, 5000, 0).rows as any[]).map(x => ({ actor: String(x.actor ?? ''), action: String(x.action ?? '') })) : [];
+        return send(200, { at: new Date(now).toISOString(), today,
+          last24: { total: last24.length, granted: granted.length, refused: denied.length, in: granted.filter(e => e.direction === 'in').length, out: granted.filter(e => e.direction === 'out').length, passback: last24.filter(e => e.type === 'antipassback').length, unknown: denied.filter(e => !e.userId).length, people: new Set(granted.map(e => e.userId).filter(Boolean)).size },
+          hours, days, reasons: tally(denied, e => e.reason || 'refused', 6), doors: tally(last24, e => dn.get(e.deviceId) ?? e.deviceId), refusedDoors: tally(denied, e => dn.get(e.deviceId) ?? e.deviceId), refusedPeople: tally(denied.filter(e => e.userId), e => pn.get(e.userId!) ?? '(removed person)'),
+          methods: tally(granted, e => (e as any).method),
+          alarms: alarmsOn ? { open: open.length, new: open.filter(x => x.status === 'new').length, byType: tally(open, x => x.what), latest: open.slice().sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 4).map(x => ({ at: x.at, what: x.what, device: x.deviceName, status: x.status })) } : null,
+          audit: auditOn ? { last24: trail.length, users: new Set(trail.map(x => x.actor)).size, byAction: tally(trail, x => x.action), byUser: tally(trail, x => x.actor, 4) } : null });
+      }
       if (a === 'events' && m === 'GET') {
         const q = (k: string) => url.searchParams.get(k) || undefined, num = (k: string, d: number, max: number) => { const n = Number(q(k) ?? d); return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : d; };
         const when = (k: string) => { const v = q(k); if (v === undefined) return undefined; const t = Date.parse(v); if (Number.isNaN(t)) throw new HttpError(400, `"${k}" is not a date and time`); return new Date(t).toISOString(); };

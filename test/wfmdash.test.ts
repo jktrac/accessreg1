@@ -15,7 +15,7 @@ const ui = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8')
 
 test('the dashboard is the first screen under WFM, before Time Register and Shift Register', () => {
   assert.match(ui, /wfm: \['wfmdash', 'tna', 'shiftreg'\]/);
-  assert.match(ui, /k === 'wfmdash' \? 'Dashboard'/);
+  assert.match(ui, /k === 'wfmdash' \|\| k === 'visdash' \|\| k === 'evdash' \? 'Dashboard'/);
   assert.match(ui, /async wfmdash\(\)/);
 });
 test('it is open to whoever may open Time Register, and to no one else', () => {
@@ -58,4 +58,8 @@ test('API: the WFM dashboard gives Time Register and Shift Register figures, and
   sr.assign(T, { start: d.roster.nextWeek.start, personId: ann.id, date: d.roster.nextWeek.start, shiftId: office.id }, 'tester');
   const d2 = await a.get('/api/tna/dashboard'); assert.equal(d2.roster.nextWeek.drafts, 1); assert.equal(d2.roster.nextWeek.days[0].people, 1); assert.equal(d2.roster.nextWeek.publishedAt, null);
   assert.equal((await (await serve({})).get('/api/tna/dashboard')).roster, null);
+});
+
+test('each sub dashboard takes its drawing helpers before it draws a panel', () => {
+  for (const v of ['wfmdash', 'visdash', 'evdash']) { const body = ui.slice(ui.indexOf(`async ${v}() {`)), kit = body.indexOf('= dashKit()'), first = body.indexOf('panel('); assert.ok(kit > 0 && kit < first, v); }
 });
