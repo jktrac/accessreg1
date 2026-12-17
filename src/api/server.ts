@@ -365,6 +365,19 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
 
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
+      // who is in, late or not in yet today: the main dashboard and the WFM dashboard show the same figures
+      const attendanceNow = (now: number) => {
+        const off = siteOffset(svc.store, tenant), date = new Date(now + off * 60_000).toISOString().slice(0, 10), nowMin = Math.floor(((now + off * 60_000) % 86_400_000) / 60_000), mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+        const shifts = new Map(opts.tna!.shifts(tenant).map(s => [s.id, s])), people = new Map(svc.store.listPeople(tenant).map(x => [x.id, x]));
+        const list = opts.tna!.timesheet(tenant, date, date, undefined, now).filter(r => !scope || scope.hasPerson(r.personId)).map(r => {
+          const p = people.get(r.personId), sh = p?.shiftId ? shifts.get(p.shiftId) : undefined, due = !!sh && r.dayType === 'weekday', leave = (p?.suspensions ?? []).some(x => x.from <= date && date <= x.to);
+          const inAt = r.firstIn ? Math.floor(((Date.parse(r.firstIn) + off * 60_000) % 86_400_000) / 60_000) : undefined, lateMin = sh && inAt !== undefined && due && inAt - mins(sh.start) > sh.graceLateMinutes ? inAt - mins(sh.start) : 0;
+          const state = r.firstIn ? (lateMin ? 'late' : due ? 'ontime' : 'extra') : leave ? 'leave' : !due || p?.status !== 'active' ? 'off' : nowMin > mins(sh!.start) + sh!.graceLateMinutes ? 'notin' : 'later';
+          return { name: r.name, employeeNo: r.employeeNo, department: p?.department ?? '', shift: r.shift, state, firstIn: r.firstIn ?? null, lateMin, out: !!r.lastOut };
+        }).filter(x => x.state !== 'off');
+        const n = (s: string) => list.filter(x => x.state === s).length;
+        return { date, scheduled: n('ontime') + n('late') + n('notin') + n('later'), ontime: n('ontime'), late: n('late'), notin: n('notin'), later: n('later'), leave: n('leave'), extra: n('extra'), list: list.slice(0, 1500) };
+      };
       const may = (right: string) => right === 'apbStatus' ? true : me.access ? !!me.extras?.includes(right) : me.role === 'admin';   // any user who can see a person may correct their anti-passback status
       // An option: nobody changes their own access rights, except a top admin (the account owner or a system admin).
       const topAdmin = me.role === 'admin' && !me.access;
@@ -657,6 +670,25 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           const chosen = b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll') ? tna.rules(tenant).payrollTimeFormat : tna.rules(tenant).timeFormat, unit = chosen ? TIME_UNIT[chosen] : '';
           return res.end(toCsv(shown, [...new Set(shown.flatMap(r => Object.keys(r)))].concat(shown.length ? [] : ['info']).map(k => ({ key: k, label: unit && /Min$/.test(k) ? `${k.slice(0, -3)} (${unit})` : unit && (b === 'payroll' || ((b === 'pay' || b === 'hours') && c === 'payroll')) && /Hours$/.test(k) ? `${k.slice(0, -5)} (${unit})` : k })) as any));
         };
+        if (b === 'dashboard' && m === 'GET') {                             // the WFM dashboard: Time Register and Shift Register at a glance
+          const now = Date.now(), DAYMS = 86_400_000, plus = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAYMS).toISOString().slice(0, 10), monday = plus(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7)), from7 = plus(today, -6), only = scope?.personIds;
+          const rows = mine(tna.timesheet(tenant, plus(monday, -7) < from7 ? plus(monday, -7) : from7, today, undefined, now)), last7 = rows.filter(r => r.date >= from7), week = rows.filter(r => r.date >= monday), todayRows = rows.filter(r => r.date === today);
+          const sum = (l: typeof rows, k: 'normalMin' | 'overtimeMin' | 'sundayMin' | 'holidayMin' | 'workedMin' | 'lateMin' | 'otPlannedMin' | 'otUnplannedMin' | 'otPendingMin') => l.reduce((t, r) => t + ((r as any)[k] ?? 0), 0);
+          const days = Array.from({ length: 7 }, (_, i) => plus(from7, i)).map(d => { const l = last7.filter(r => r.date === d); return { date: d, normalMin: sum(l, 'normalMin'), overtimeMin: sum(l, 'overtimeMin'), otherMin: sum(l, 'sundayMin') + sum(l, 'holidayMin'), present: l.filter(r => r.firstIn).length, absent: l.filter(r => r.status === 'absent').length, late: l.filter(r => r.lateMin > 0).length, incomplete: l.filter(r => r.status === 'incomplete').length }; });
+          const att = attendanceNow(now), attendance = { date: att.date, scheduled: att.scheduled, ontime: att.ontime, late: att.late, notin: att.notin, later: att.later, leave: att.leave, extra: att.extra, out: att.list.filter(x => x.out).length };
+          const hot = wrap(() => tna.hotlist(tenant, from7, today, actor, { own: false }, now, only)), past = last7.filter(r => r.date < today || r.status !== 'future');
+          const approve = { toApprove: past.filter(r => !r.approvedAt && r.status !== 'future' && r.status !== 'rest').length, approved: past.filter(r => r.approvedAt).length, sealed: past.filter(r => r.sealedAt).length, incomplete: past.filter(r => r.status === 'incomplete').length, levels: tna.authSettings(tenant).enabled };
+          const appr = wrap(() => tna.otApproaching(tenant, today, actor, { own: false }, now, only));
+          const overtime = { weekFrom: monday, plannedMin: sum(week, 'otPlannedMin'), unplannedMin: sum(week, 'otUnplannedMin'), pendingMin: sum(week, 'otPendingMin'), totalMin: sum(week, 'otPlannedMin') + sum(week, 'otUnplannedMin'), weeklyHours: appr.weeklyHours, approaching: appr.rows.slice(0, 8).map((x: any) => ({ name: x.name, paidMin: x.paidMin, toGoMin: x.toGoMin, status: x.status })), status: ['Over a limit', 'In overtime', 'Approaching'].map(k => ({ status: k, n: appr.rows.filter((x: any) => x.status === k).length })) };
+          const ps = opts.pay?.settings(tenant), periods = ps ? ps.periods.filter(p => p.from <= today && p.to >= today).map(p => ({ name: p.name, group: ps.groups.find(g => g.id === p.groupId)?.name ?? '', from: p.from, to: p.to, daysLeft: Math.round((Date.parse(p.to) - Date.parse(today)) / DAYMS) })) : [];
+          const noteRows = opts.notes ? wrap(() => opts.notes!.list(tenant, plus(today, -29), today, {}, only)) : [], ratings = opts.notes && opts.notes.types(tenant).length ? opts.notes.ratings(tenant, only).filter(r => r.rating !== 0) : [];
+          const notes = opts.notes && opts.notes.types(tenant).length ? { last30: noteRows.length, documentsOutstanding: noteRows.filter(n => n.documentWanted && !n.documentReceived).length, byType: Object.entries(noteRows.reduce((m: Record<string, number>, n) => { m[n.code] = (m[n.code] ?? 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]).slice(0, 6).map(([code, n]) => ({ code, n })), lowest: ratings.slice(0, 5).map(r => ({ name: r.name, rating: r.rating })) } : null;
+          const sr = opts.shiftreg, rosterOk = !!sr && (!lic || lic.has(tenant, 'shiftreg')) && !(me.access && 'shiftreg' in me.access && !(me.access as any).shiftreg), keep = scope ? (id: string) => scope.hasPerson(id) : undefined, boss = me.role === 'admin' && !scope && !me.access;
+          const rosterOf = (start: string) => { const w: any = sr!.week(tenant, start, keep, boss), awayDays = Object.values(w.away as Record<string, Record<string, unknown>>).reduce((t, o) => t + Object.keys(o).length, 0);
+            return { start: w.start, days: w.totals.map((t: any, i: number) => ({ date: t.date, people: t.people, hours: t.hours, open: t.open, short: w.short[i] ?? 0 })), people: w.acks.rostered, acknowledged: w.acks.acknowledged, drafts: w.pending, version: w.version, publishedAt: w.published?.at ?? null, blocks: w.issues.filter((i: any) => i.level === 'block').length, warnings: w.issues.filter((i: any) => i.level === 'warn').length, issues: w.issues.slice(0, 8).map((i: any) => ({ level: i.level, date: i.date, text: i.text })),
+              awayDays, categories: w.categories.filter((c: any) => c.people).map((c: any) => ({ name: c.name, people: c.people, rosteredHours: c.rosteredHours, targetHours: c.targetHours, below: c.below })), ...(w.cost ? { cost: { currency: w.cost.currency, total: w.cost.total, budget: w.cost.budget, over: w.cost.over, unpriced: w.cost.unpriced } } : {}) }; };
+          return send(200, { at: new Date(now).toISOString(), today, timeFormat: tna.rules(tenant).timeFormat ?? 'hm', people: new Set(last7.map(r => r.personId)).size, attendance, days, hotlist: { people: hot.people, peopleHot: hot.peopleHot, peopleClear: hot.peopleClear, counts: hot.counts, types: hot.types }, approve, overtime, periods, notes, roster: rosterOk ? { thisWeek: rosterOf(monday), nextWeek: rosterOf(plus(monday, 7)) } : null });
+        }
         if (b === 'shifts' && !c && m === 'GET') return send(200, tna.shifts(tenant));
         if (b === 'shifts' && !c && m === 'POST') { need('admin'); const { tenantId: _t, ...safe } = body; return send(201, wrap(() => tna.saveShift(tenant, safe, actor))); }
         if (b === 'shifts' && c && m === 'DELETE') { need('admin'); wrap(() => tna.deleteShift(tenant, c, actor)); return send(200, { ok: true }); }
@@ -810,18 +842,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
             return { due: items.filter(i => i.status === 'due').length, expired: items.filter(i => i.status === 'expired').length, refused: new Set(items.filter(i => i.status === 'expired' && i.refuses).map(i => i.personId)).size,
               byType: [...m2.entries()].map(([type, x]) => ({ type, ...x })).sort((x, y) => y.expired + y.due - x.expired - x.due).slice(0, 5),
               list: items.sort((x, y) => x.daysLeft - y.daysLeft).slice(0, 300).map(({ person: p, ...i }) => ({ name: `${p.firstName} ${p.lastName}`.trim(), department: p.department ?? '', type: i.type, expires: i.expires, daysLeft: i.daysLeft, status: i.status, refuses: i.refuses })) }; })() : null,
-          attendance: opts.tna && (!lic || lic.has(tenant, 'tna')) ? (() => {
-            const off = siteOffset(svc.store, tenant), date = new Date(now + off * 60_000).toISOString().slice(0, 10), nowMin = Math.floor(((now + off * 60_000) % 86_400_000) / 60_000), mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-            const shifts = new Map(opts.tna!.shifts(tenant).map(s => [s.id, s])), people = new Map(svc.store.listPeople(tenant).map(x => [x.id, x]));
-            const list = opts.tna!.timesheet(tenant, date, date, undefined, now).filter(r => !scope || scope.hasPerson(r.personId)).map(r => {
-              const p = people.get(r.personId), sh = p?.shiftId ? shifts.get(p.shiftId) : undefined, due = !!sh && r.dayType === 'weekday', leave = (p?.suspensions ?? []).some(x => x.from <= date && date <= x.to);
-              const inAt = r.firstIn ? Math.floor(((Date.parse(r.firstIn) + off * 60_000) % 86_400_000) / 60_000) : undefined, lateMin = sh && inAt !== undefined && due && inAt - mins(sh.start) > sh.graceLateMinutes ? inAt - mins(sh.start) : 0;
-              const state = r.firstIn ? (lateMin ? 'late' : due ? 'ontime' : 'extra') : leave ? 'leave' : !due || p?.status !== 'active' ? 'off' : nowMin > mins(sh!.start) + sh!.graceLateMinutes ? 'notin' : 'later';
-              return { name: r.name, employeeNo: r.employeeNo, department: p?.department ?? '', shift: r.shift, state, firstIn: r.firstIn ?? null, lateMin, out: !!r.lastOut };
-            }).filter(x => x.state !== 'off');
-            const n = (s: string) => list.filter(x => x.state === s).length;
-            return { date, scheduled: n('ontime') + n('late') + n('notin') + n('later'), ontime: n('ontime'), late: n('late'), notin: n('notin'), later: n('later'), leave: n('leave'), extra: n('extra'), list: list.slice(0, 1500) };
-          })() : null,
+          attendance: opts.tna && (!lic || lic.has(tenant, 'tna')) ? attendanceNow(now) : null,
           last24: { granted: last24.filter(e => e.type === 'access_granted').length, denied: last24.filter(e => e.type === 'access_denied').length, passback: last24.filter(e => e.type === 'antipassback').length },
           devices: { total: devices.length, online: devices.filter(d => d.online && !(d.issues ?? []).length).length, attention: devices.filter(d => d.online && (d.issues ?? []).length).length, offline: devices.filter(d => !d.online && !d.checking).length, checking: devices.filter(d => d.checking).length,
             problems: devices.filter(d => !d.checking && (!d.online || (d.issues ?? []).length)).map(d => ({ name: d.name, online: d.online, issues: d.issues ?? [] })) },
