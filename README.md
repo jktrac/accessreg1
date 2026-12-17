@@ -1371,6 +1371,20 @@ For timesheets that several people must authorise in turn, such as a supervisor,
 Checked in a browser on the demo data and by automated tests. **Not yet tried on a live site.** Standard and Enterprise levels (`shiftreg`); Time Register stays in every level (`tna`).
 
 
+### Smaller items from the legacy Time Register (v0.102.0)
+
+- **Changing a clocking's direction.** On "Clockings of a day" a clocking can be made to count as a clock-in or a clock-out, whatever the terminal said: for someone who used the exit reader on the way in. A reason is required, the door history is untouched, "As the terminal said" gives it back, and it is refused on an approved or signed day like every other change to clockings.
+- **Virtual clockings** (Settings, Time Register): for people who do not clock, chosen by department, branch or name. On each day their shift is scheduled, once the shift is over, they are given a clock-in at its start and a clock-out at its end, so the day counts as worked for its scheduled hours. A day with a real clocking, a correction or recorded leave is never filled in; a public holiday is left alone unless you say otherwise. Nothing is written to the door history, and the timesheet marks the day "virtual clockings". The legacy program listed each date and time by hand in its Human Resources program, whose source was not supplied; here it follows the shift.
+- **Clocking colours** (Settings, Time Register): up to ten zones of the time of day, each with a colour, for clock-ins, clock-outs or both; a zone may run past midnight. On the daily timesheet on screen a first clock-in or last clock-out inside a zone is shown in that colour, with a key underneath; and time worked can be shown in red where it is short of the day's schedule. Colours are not printed or exported.
+- **Employee notes on the timesheet.** The notes of a day (sick, AWOL and so on, with their text) show in a column of the daily timesheet, on screen and in its CSV.
+- **Three more reports**, on the Time Register screen and under Reports (PDF, Excel, CSV, scheduled by email):
+  - **Scheduled work**: every day a person was scheduled, with the scheduled and worked time, the time over or short, and the outcome (worked, worked short, absent, missing a clocking, on leave).
+  - **Unscheduled work**: time worked on a day with no shift: a day off, a rostered day off, a Sunday or a public holiday.
+  - **Breaks**: how many times a person clocked out and back in, the time away, the break the shift allows, and the time over it; "no break clocked" where none was.
+- **The daily timesheet now always shows the clock-in and clock-out columns.** Before, they went missing from the screen whenever the first person listed was absent that day.
+
+API: `POST /api/tna/clockings/set` with `direction` (`in`, `out` or `reset`) and `note`; `GET/POST /api/tna/virtual`; `GET/POST /api/tna/zones`; `GET /api/tna/report/scheduled|unscheduled|breaks`.
+
 ### Rules for one person (v0.101.0)
 
 From the legacy Time Register's employee record: where one person's time is worked out differently from everyone else's. Set under **Settings, Time Register, Rules for one person**, for one person or for several at once. Every part is optional; a person with no rule, or a part left empty, follows the site's rules, their shift and their pay group exactly as before.
