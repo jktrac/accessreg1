@@ -315,11 +315,29 @@ let showSecretLater;
 let rcStop, rcF = { show: 'missing', q: '' }; // the roll call's own refresh, stopped whenever the screen changes; and which people it is showing
 let camStop; // turns the camera off; called whenever the screen changes so the camera never stays on unseen
 
-/* Meeting rooms from Microsoft 365 (Teams and Outlook): the connection, each room and its terminals, and the meetings read. A card for Settings, Integration. */
+/* What the sub dashboards (WFM, Visitors, Events) are drawn with: panels, bars, columns and legends in the style of the main dashboard. */
+function dashKit() {
+  const go = t => () => { tab = t; render(); }, open = (t, label) => allowedTab(t) ? h('button', { class: 'wd-open', onclick: go(t) }, label) : '';
+  const dayName = dt => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(dt + 'T00:00:00Z').getUTCDay()], shortDate = dt => `${dayName(dt)} ${Number(dt.slice(8))}`;
+  const hbar = (label, n, max, cls, right) => h('div', { class: 'db-hb' }, h('span', { class: 'db-hl', title: label }, label), h('span', { class: 'db-ht' }, h('i', { class: cls || '', style: `width:${max ? Math.max(n ? 3 : 0, Math.min(100, n / max * 100)) : 0}%` })), h('span', { class: 'db-hn' }, right === undefined ? String(n) : right));
+  const leg = items => h('div', { class: 'db-leg' }, items.map(([c, t]) => h('span', {}, h('b', { style: 'background:' + c }), t)));
+  const stack = (parts, total, label) => h('div', { class: 'db-stack', role: 'img', 'aria-label': label }, parts.map(([n, c]) => h('i', { style: `width:${total ? n / total * 100 : 0}%;background:${c}` })));
+  const three = items => h('div', { class: 'db-three' }, items.map(([n, t, bad]) => h('div', {}, h('strong', { class: bad && n ? 'bad' : '' }, String(n)), t)));
+  // Columns for a week: each day a stack of segments, tallest day fills the height.
+  const cols = (days, segs, label, nameOf) => { const max = Math.max(1, ...days.map(x => segs.reduce((t, [k]) => t + x[k], 0))); return h('div', { class: 'db-flow', role: 'img', 'aria-label': label, style: 'min-height:70px' }, days.map(x => { const tot = segs.reduce((t, [k]) => t + x[k], 0);
+    return h('div', { class: 'db-fh', title: `${(nameOf || shortDate)(x.date)}: ` + segs.map(([k, , name, show]) => `${name} ${show ? show(x[k]) : x[k]}`).join(', ') }, h('div', { style: 'flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-height:0' }, segs.slice().reverse().map(([k, c]) => h('i', { style: `display:block;height:${x[k] / max * 100}%;background:${c};min-height:${x[k] ? 1 : 0}px` })), tot ? '' : h('i', { style: 'display:block;height:1px;background:var(--line)' })), h('small', {}, (nameOf || shortDate)(x.date))); })); };
+  const panel = (id, title, w, warn, body, link) => h('section', { class: `db-p w${w}` + (warn ? ' warn' : ''), 'data-id': id }, h('div', { class: 'db-h' }, h('h3', {}, title), link || ''), h('div', { class: 'db-b' }, body));
+  const C = { ok: 'var(--accent)', warn: '#d99a00', bad: 'var(--bad)', mute: '#8a97ab', alt: '#8a5cf6' };
+
+  const grid = (id, list) => h('div', { class: 'db-grid', id, style: 'grid-auto-rows:205px;margin-bottom:18px' }, list), head = (t, sub) => h('h3', { class: 'wd-head', style: 'margin:4px 0 8px;font-size:15px' }, t, sub ? h('span', { class: 'mute', style: 'font-weight:400;font-size:12.5px;margin-left:10px' }, sub) : '');
+  const hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), list = (rows, empty) => h('div', { class: 'db-list' }, rows.length ? rows : h('div', { class: 'mute' }, empty));
+  return { open, shortDate, hbar, leg, stack, three, cols, panel, C, grid, head, hm, list };
+}
+/* Meeting rooms from Microsoft 365 (Teams and Outlook): the connection, each room and its terminals, and the meetings read. A card for Settings, Meetings. */
 async function meetingCard() {
   const card = h('div', { class: 'card', id: 'mr-card' });
   const draw = async note => {
-    let d; try { d = await api('GET', 'meetings'); } catch (e) { card.replaceChildren(h('h3', {}, 'Meeting Register: Microsoft Teams and Outlook rooms'), h('p', { class: 'bad' }, e.message)); return; }
+    let d; try { d = await api('GET', 'meetings'); } catch (e) { card.replaceChildren(h('h3', {}, 'Meetings: Microsoft Teams and Outlook rooms'), h('p', { class: 'bad' }, e.message)); return; }
     const s = d.settings, name = new Map(d.devices.map(x => [x.id, x.name]));
     const on = h('input', { type: 'checkbox', id: 'mr-on' }); on.checked = s.enabled;
     const subj = h('input', { type: 'checkbox', id: 'mr-subjects' }); subj.checked = s.showSubjects; let extra = {};
@@ -339,7 +357,7 @@ async function meetingCard() {
     const addBtn = h('button', { class: 'primary', id: 'mr-radd', onclick: async () => { try { await api('POST', 'meetings/rooms', { id: editing || undefined, name: rn.value, email: re.value, entryDeviceIds: chosen(ein), exitDeviceIds: chosen(eout), ...extra }); say('Room saved.'); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Add room');
     const VISIT = { invited: 'visitor booked', checked_in: 'checked in', checked_out: 'checked out', cancelled: 'visit cancelled', expired: 'did not arrive', denied: 'refused at reception' };
     const STATE = { pending: 'Awaiting the room: no access yet', planned: 'Planned', open: 'Open now', 'exit only': 'Ended: way out only', over: 'Over' };
-    card.replaceChildren(h('h3', {}, 'Meeting Register: Microsoft Teams and Outlook rooms'),
+    card.replaceChildren(h('h3', {}, 'Meetings: Microsoft Teams and Outlook rooms'),
       h('p', { class: 'mute' }, 'Match a meeting room in Microsoft 365 to the terminals at its door. When a meeting is booked in Teams or Outlook with that room, everyone invited who is on file here (matched by email address) can enter from a few minutes before the start until the end. After the end they can still leave by the exit terminals, but cannot come back in. Anyone who declined is left out, and a cancelled or moved meeting takes its access with it.'),
       h('details', { id: 'mr-how' }, h('summary', {}, 'What your Microsoft 365 administrator sets up first'), h('ol', { style: 'font-size:13.5px;line-height:1.5' },
         h('li', {}, 'In the Microsoft Entra admin centre, under App registrations, register a new application (single tenant). Copy its Application (client) ID and Directory (tenant) ID into the boxes below.'),
@@ -1029,6 +1047,28 @@ const views = {
           render(); } catch (e) { warn(e); } } }, 'Add person'), h('button', { id: 'new-full', onclick: () => edit(null), title: 'Open the full form with all details' }, 'Add with full details')), note), cam, ed, imp,
       peopleCard, bulk];
   },
+  /* The Events dashboard: transactions, refusals, alarms and the audit trail at a glance. It sits first under Events. */
+  async evdash() {
+    const d = await api('GET', 'events/dashboard'), { open, hbar, leg, stack, three, cols, panel, C, grid, head, hm, list } = dashKit(), t = d.last24, al = d.alarms, au = d.audit, N = x => x.toLocaleString();
+    const bars = (rows, empty, cls) => { const max = Math.max(1, ...rows.map(x => x.n)); return rows.length ? rows.map(x => hbar(x.name, x.n, max, cls || '', N(x.n))) : [h('div', { class: 'mute', style: 'font-size:13px' }, empty)]; }, wk = k => d.days.reduce((s, x) => s + x[k], 0);
+    const tx = [
+      panel('ed-total', 'Transactions, last 24 hours', 1, false, [h('div', { class: 'db-n' }, N(t.total), h('small', {}, `by ${N(t.people)} people`)), t.total ? stack([[t.in, C.ok], [t.out, C.alt], [t.refused, C.bad], [t.total - t.in - t.out - t.refused, C.mute]], t.total, 'In, out, refused and other') : '',
+        leg([[C.ok, `In ${N(t.in)}`], [C.alt, `Out ${N(t.out)}`], [C.bad, `Refused ${N(t.refused)}`], [C.mute, `Other ${N(t.total - t.in - t.out - t.refused)}`]]), h('div', { class: 'mute', style: 'font-size:12px' }, `${N(t.granted)} allowed in all. Other is a door with no direction set, and terminal notices.`)], open('events', 'Open')),
+      panel('ed-hours', 'Hour by hour, last 24 hours', 2, false, [cols(d.hours.map((x, i) => ({ ...x, date: i })), [['in', C.ok, 'in'], ['out', C.alt, 'out'], ['refused', C.bad, 'refused']], 'Transactions each hour', i => d.hours[i].hour % 3 === 0 ? String(d.hours[i].hour).padStart(2, '0') : '\u00a0'), leg([[C.ok, 'In'], [C.alt, 'Out'], [C.bad, 'Refused']])], open('events', 'Open')),
+      panel('ed-ref', 'Refused, last 24 hours', 1, t.passback > 0, [three([[t.refused, 'refused', true], [t.unknown, 'unknown card or face'], [t.passback, 'anti-passback', true]]), h('div', { class: 'mute', style: 'font-size:12px' }, t.total ? `${(t.refused / t.total * 100).toFixed(1)}% of all transactions were refused.` : 'No transactions yet.')], open('events', 'Open')),
+      panel('ed-week', 'Last 7 days', 2, false, [cols(d.days, [['granted', C.ok, 'allowed'], ['refused', C.bad, 'refused'], ['other', C.mute, 'other']], 'Transactions each day'), leg([[C.ok, `Allowed ${N(wk('granted'))}`], [C.bad, `Refused ${N(wk('refused'))}`], [C.mute, `Other ${N(wk('other'))}`]])], open('events', 'Open')),
+      panel('ed-why', 'Why people were refused', 1, false, bars(d.reasons.slice(0, 5), 'Nobody was refused.', 'bad'), open('events', 'Open')),
+      panel('ed-doors', 'Busiest terminals', 1, false, bars(d.doors, 'No transactions yet.'), open('events', 'Open')),
+      panel('ed-refdoors', 'Most refusals, by terminal', 1, false, bars(d.refusedDoors, 'Nobody was refused.', 'bad'), open('events', 'Open')),
+      panel('ed-refpeople', 'Most refusals, by person', 1, false, bars(d.refusedPeople, 'No known person was refused.', 'bad'), open('events', 'Open')),
+      ...(d.methods.length ? [panel('ed-how', 'How people identified', 1, false, bars(d.methods, ''), open('events', 'Open'))] : [])];
+    const more = [
+      ...(al ? [panel('ed-alarms', 'Open alarms', 1, al.new > 0, [three([[al.open, 'open'], [al.new, 'not yet looked at', true], [al.open - al.new, 'being handled']]), ...(al.byType.length ? bars(al.byType.slice(0, 3), '') : [h('div', { class: 'ok', style: 'font-size:13px' }, 'No alarms are open.')])], open('alarms', 'Open')),
+        panel('ed-latest', 'Latest alarms', 2, false, [list(al.latest.map(x => h('div', {}, h('span', { class: 'pill ' + (x.status === 'new' ? 'bad' : 'mute'), style: 'font-size:11px;padding:0 6px' }, hm(x.at)), h('strong', {}, x.what), h('span', {}, x.device))), 'No alarms are open.')], open('alarms', 'Open'))] : []),
+      ...(au ? [panel('ed-audit', 'Audit trail, last 24 hours', 1, false, [h('div', { class: 'db-n' }, N(au.last24), h('small', {}, `by ${au.users} ${au.users === 1 ? 'user' : 'users'}`)), ...bars(au.byAction.slice(0, 3), 'Nothing recorded.')], open('audit', 'Open'))] : [])];
+    return [h('div', { class: 'db-top' }, h('span', { class: 'mute', id: 'ed-at' }, `Updated ${new Date(d.at).toLocaleTimeString()}.`), h('button', { id: 'ed-refresh', onclick: () => render() }, 'Refresh')),
+      head('Transactions', 'who went through which door, and who was refused'), grid('ed-tx', tx), ...(more.length ? [head(al && au ? 'Alarms and audit' : al ? 'Alarms' : 'Audit', al ? 'what still needs a person to look' : 'what users changed'), grid('ed-more', more)] : [])];
+  },
   async events() {
     const PAGE = 100, qs = new URLSearchParams({ paged: '1', limit: PAGE, offset: evF.offset }), KEYS = ['deviceId', 'areaId', 'type', 'direction', 'method', 'kind', 'department', 'company', 'person', 'reason'];
     for (const k of KEYS) if (evF[k]) qs.set(k, evF[k]);
@@ -1461,6 +1501,32 @@ const views = {
     }
     return out;
   },
+  /* The Visitors dashboard: reception today, the week either side, and the meeting rooms. It sits first under Visitors. */
+  async visdash() {
+    const d = await api('GET', 'visits/dashboard'), { open, shortDate, hbar, leg, stack, three, cols, panel, C, grid, head, hm, list } = dashKit(), n = d.now, m = d.meetings;
+    const past = d.days.filter(x => x.date <= d.today).slice(-7), ahead = d.days.filter(x => x.date >= d.today), sum = (l, k) => l.reduce((t, x) => t + x[k], 0), bars = (rows, empty) => { const max = Math.max(1, ...rows.map(x => x.n)); return rows.length ? rows.map(x => hbar(x.name, x.n, max)) : [h('div', { class: 'mute', style: 'font-size:13px' }, empty)]; };
+    const who = v => [h('strong', { title: v.company ? `${v.name}, ${v.company}` : v.name }, v.name), h('span', {}, `host ${v.host}`)];
+    const panels = [
+      panel('vd-now', 'On site now', 1, n.overstay > 0, [h('div', { class: 'db-n' }, String(n.onSite), h('small', {}, n.onSite === 1 ? 'person signed in' : 'people signed in')), n.onSite ? stack([[n.visitors, C.ok], [n.contractors, C.alt]], n.onSite, `Visitors ${n.visitors}, contractors ${n.contractors}`) : '',
+        leg([[C.ok, `Visitors ${n.visitors}`], [C.alt, `Contractors ${n.contractors}`]]), h('div', { class: n.overstay ? 'bad' : 'mute', style: 'font-size:12px' }, n.overstay ? `${n.overstay} past the time they were expected to leave.` : 'Nobody has overstayed.')], open('visitors', 'Open')),
+      panel('vd-today', 'Today at reception', 1, n.refused > 0, [three([[n.expected, 'still expected'], [n.arrived, 'arrived'], [n.left, 'signed out']]), h('div', { class: n.late ? 'bad' : 'mute', style: 'font-size:12px' }, n.late ? `${n.late} expected more than 15 minutes ago and not here yet.` : 'Nobody is running late.'),
+        n.refused ? h('div', { class: 'bad', style: 'font-size:12px' }, `${n.refused} refused at check-in today.`) : ''], open('visitors', 'Open')),
+      panel('vd-next', 'Expected next', 2, false, [list(d.next.map(v => h('div', {}, h('span', { class: 'pill ' + (v.late ? 'bad' : 'mute'), style: 'font-size:11px;padding:0 6px' }, hm(v.from)), ...who(v), d.prereg ? h('span', { class: v.prereg ? 'ok' : 'mute' }, v.prereg ? 'registered' : 'not registered') : '')), 'Nobody else is expected today.')], open('visitors', 'Open')),
+      panel('vd-week', 'Arrivals, last 7 days', 2, false, [cols(past, [['arrived', C.ok, 'arrived'], ['noShow', C.mute, 'did not come'], ['refused', C.bad, 'refused']], 'Visitors each day'), leg([[C.ok, `Arrived ${sum(past, 'arrived')}`], [C.mute, `Did not come ${sum(past, 'noShow')}`], [C.bad, `Refused ${sum(past, 'refused')}`]])], open('visitors', 'Open')),
+      panel('vd-ahead', 'Booked, next 7 days', 1, false, [h('div', { class: 'db-n' }, String(sum(ahead, 'expected')), h('small', {}, 'visits booked')), cols(ahead, [['expected', C.ok, 'booked']], 'Visits booked each day')], open('visitors', 'Open')),
+      panel('vd-inside', 'Signed in longest', 1, n.overstay > 0, [list(d.onSite.slice(0, 4).map(v => h('div', {}, h('span', { class: 'pill ' + (v.overstay ? 'bad' : 'mute'), style: 'font-size:11px;padding:0 6px' }, v.since ? hm(v.since) : ''), ...who(v))), 'Nobody is signed in.')], open('visitors', 'Open')),
+      panel('vd-hosts', 'Busiest hosts, last 7 days', 1, false, bars(d.hosts, 'No visits in the last 7 days.'), open('visitors', 'Open')),
+      panel('vd-comp', d.companies.length ? 'Companies visiting, last 7 days' : 'Reasons for visiting, last 7 days', 1, false, bars(d.companies.length ? d.companies : d.purposes, 'No visits in the last 7 days.'), open('visitors', 'Open')),
+      ...(d.prereg ? [panel('vd-pre', 'Registered before arriving', 1, false, [h('div', { class: 'db-n' }, String(d.prereg.done), h('small', {}, `of ${d.prereg.invited} still to come`)), hbar('Registered', d.prereg.done, Math.max(1, d.prereg.invited), '', d.prereg.invited ? `${Math.round(d.prereg.done / d.prereg.invited * 100)}%` : '0%'),
+        h('div', { class: 'mute', style: 'font-size:12px' }, 'Visitors who have filled in their details from the link in their invitation.')], open('visitors', 'Open'))] : [])];
+    const rooms = m ? [
+      panel('vd-rooms', 'Meeting rooms now', 1, !m.readOk, [h('div', { class: 'db-n' }, String(m.rooms - m.inUse), h('small', {}, `of ${m.rooms} rooms free`)), m.rooms ? stack([[m.rooms - m.inUse, C.ok], [m.inUse, C.bad]], m.rooms, `Free ${m.rooms - m.inUse}, in use ${m.inUse}`) : '', leg([[C.ok, `Free ${m.rooms - m.inUse}`], [C.bad, `In use ${m.inUse}`]]),
+        h('div', { class: m.readOk && m.enabled ? 'mute' : 'bad', style: 'font-size:12px' }, !m.enabled ? 'Reading from Microsoft 365 is switched off: this is what was last known.' : m.readOk ? `${m.today} ${m.today === 1 ? 'booking' : 'bookings'} today` + (m.pending ? `, ${m.pending} awaiting the room's answer.` : '.') : 'Microsoft 365 could not be read: this is what was last known.')], open('meetingreg', 'Open')),
+      panel('vd-roomlist', 'Rooms', 1, false, [list(m.list.slice(0, 5).map(r => h('div', {}, h('span', { class: 'pill ' + (r.state === 'available' ? 'ok' : 'bad'), style: 'font-size:11px;padding:0 6px' }, r.state === 'available' ? 'Free' : 'In use'), h('strong', {}, r.name), h('span', {}, r.until ? `until ${hm(r.until)}` : 'nothing booked'))), 'No rooms have been set up yet.')], open('meetingreg', 'Open')),
+      panel('vd-meet', 'Meetings coming up', 2, false, [list(m.next.map(b => h('div', {}, h('span', { class: 'pill mute', style: 'font-size:11px;padding:0 6px' }, (b.start.slice(0, 10) === new Date().toISOString().slice(0, 10) ? '' : shortDate(b.start.slice(0, 10)) + ' ') + hm(b.start)), h('strong', {}, b.room), h('span', {}, `${b.title}, to ${hm(b.end)}`))), 'No meetings are booked.')], open('meetingreg', 'Open'))] : [];
+    return [h('div', { class: 'db-top' }, h('span', { class: 'mute', id: 'vd-at' }, `Updated ${new Date(d.at).toLocaleTimeString()}. ${d.weekTotal} ${d.weekTotal === 1 ? 'visit' : 'visits'} in the last 7 days.`), h('button', { id: 'vd-refresh', onclick: () => render() }, 'Refresh')),
+      head('Visitors', 'reception today and the week either side'), grid('vd-vis', panels), ...(m ? [head('Meetings', 'rooms and bookings read from Microsoft 365'), grid('vd-mt', rooms)] : [])];
+  },
   async visitors() {
     if (hostMode) return [...(await views.myVisitors()), ...(licensed('meetings') ? [await meetingGuestCard()] : []), ...(licensed('access') ? [await inviteCard()] : [])];
     const [visits, hosts, groups, vg, bl, notes, permits, hn] = await Promise.all([api('GET', 'visits'), api('GET', 'visits/hosts'), api('GET', 'groups'),
@@ -1726,12 +1792,12 @@ const views = {
     root.replaceChildren(...parts); return [root];
   },
   async meetingreg() {
-    /* Meeting Register: every meeting room, whether it is free now, and its bookings. Read from Microsoft 365; nothing is booked here. */
+    /* Meetings: every meeting room, whether it is free now, and its bookings. Read from Microsoft 365; nothing is booked here. */
     const d = await api('GET', 'meetings/schedule'), root = h('div', { id: 'mg-view' }), hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), dayKey = t => new Date(t).toDateString(), today = dayKey(Date.now());
     const dayName = t => dayKey(t) === today ? 'Today' : new Date(t).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
-    root.append(h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' }, h('h2', { style: 'margin:0 0 4px' }, 'Meeting Register'), h('span', { class: d.status.ok === false ? 'bad' : 'mute', id: 'mg-status', style: 'font-size:13px' }, !d.enabled ? 'Not switched on yet' : d.status.at ? (d.status.ok ? `Read from Microsoft 365 at ${hm(d.status.at)}` : `Microsoft 365 could not be read at ${hm(d.status.at)}: showing what was last known`) : 'Waiting for the first read')),
+    root.append(h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' }, h('h2', { style: 'margin:0 0 4px' }, 'Meetings'), h('span', { class: d.status.ok === false ? 'bad' : 'mute', id: 'mg-status', style: 'font-size:13px' }, !d.enabled ? 'Not switched on yet' : d.status.at ? (d.status.ok ? `Read from Microsoft 365 at ${hm(d.status.at)}` : `Microsoft 365 could not be read at ${hm(d.status.at)}: showing what was last known`) : 'Waiting for the first read')),
       h('p', { class: 'mute' }, 'Rooms are booked in Teams or Outlook as usual. This shows which rooms are free. People invited to a meeting are let in at its door automatically.'));
-    if (!d.rooms.length) root.append(h('div', { class: 'card', id: 'mg-none' }, h('p', { class: 'mute', style: 'margin:0' }, role === 'admin' ? 'No rooms yet. Add them under Settings, Integration.' : 'No rooms have been set up yet.')));
+    if (!d.rooms.length) root.append(h('div', { class: 'card', id: 'mg-none' }, h('p', { class: 'mute', style: 'margin:0' }, role === 'admin' ? ['No rooms yet. Add them under ', h('a', { href: '#', onclick: e => { e.preventDefault(); setCat = 'meetings'; tab = 'settings'; render(); } }, 'Settings, Meetings'), '.'] : 'No rooms have been set up yet.')));
     root.append(h('div', { id: 'mg-grid', style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;align-items:start' }, d.rooms.map(r => {
       const upcoming = r.bookings.filter(b => new Date(b.end) > Date.now()), byDay = new Map(); for (const b of upcoming) byDay.set(dayKey(b.start), [...(byDay.get(dayKey(b.start)) || []), b]);
       return h('section', { class: 'card', 'data-room': r.id, style: 'margin:0' },
@@ -2256,18 +2322,6 @@ const views = {
   /* The WFM dashboard: Time Register and Shift Register at a glance. It sits first under WFM. */
   async wfmdash() {
     const d = await api('GET', 'tna/dashboard'), tf = d.timeFormat, T = m => tf === 'minutes' ? `${m} min` : tf === 'decimal' ? `${(Math.round(m / 60 * 100) / 100).toFixed(2)} h` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, H = m => Math.round(m / 6) / 10;
-    const go = t => () => { tab = t; render(); }, open = (t, label) => allowedTab(t) ? h('button', { class: 'wd-open', onclick: go(t) }, label) : '';
-    const dayName = dt => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(dt + 'T00:00:00Z').getUTCDay()], shortDate = dt => `${dayName(dt)} ${Number(dt.slice(8))}`;
-    const hbar = (label, n, max, cls, right) => h('div', { class: 'db-hb' }, h('span', { class: 'db-hl', title: label }, label), h('span', { class: 'db-ht' }, h('i', { class: cls || '', style: `width:${max ? Math.max(n ? 3 : 0, Math.min(100, n / max * 100)) : 0}%` })), h('span', { class: 'db-hn' }, right === undefined ? String(n) : right));
-    const leg = items => h('div', { class: 'db-leg' }, items.map(([c, t]) => h('span', {}, h('b', { style: 'background:' + c }), t)));
-    const stack = (parts, total, label) => h('div', { class: 'db-stack', role: 'img', 'aria-label': label }, parts.map(([n, c]) => h('i', { style: `width:${total ? n / total * 100 : 0}%;background:${c}` })));
-    const three = items => h('div', { class: 'db-three' }, items.map(([n, t, bad]) => h('div', {}, h('strong', { class: bad && n ? 'bad' : '' }, String(n)), t)));
-    // Columns for a week: each day a stack of segments, tallest day fills the height.
-    const cols = (days, segs, label) => { const max = Math.max(1, ...days.map(x => segs.reduce((t, [k]) => t + x[k], 0))); return h('div', { class: 'db-flow', role: 'img', 'aria-label': label, style: 'min-height:70px' }, days.map(x => { const tot = segs.reduce((t, [k]) => t + x[k], 0);
-      return h('div', { class: 'db-fh', title: `${shortDate(x.date)}: ` + segs.map(([k, , name, show]) => `${name} ${show ? show(x[k]) : x[k]}`).join(', ') }, h('div', { style: 'flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-height:0' }, segs.slice().reverse().map(([k, c]) => h('i', { style: `display:block;height:${x[k] / max * 100}%;background:${c};min-height:${x[k] ? 1 : 0}px` })), tot ? '' : h('i', { style: 'display:block;height:1px;background:var(--line)' })), h('small', {}, shortDate(x.date))); })); };
-    const panel = (id, title, w, warn, body, link) => h('section', { class: `db-p w${w}` + (warn ? ' warn' : ''), 'data-id': id }, h('div', { class: 'db-h' }, h('h3', {}, title), link || ''), h('div', { class: 'db-b' }, body));
-    const C = { ok: 'var(--accent)', warn: '#d99a00', bad: 'var(--bad)', mute: '#8a97ab', alt: '#8a5cf6' };
-
     // ---- Time Register
     const a = d.attendance, hl = d.hotlist, hotTop = Object.entries(hl.counts).sort((x, y) => y[1] - x[1]).slice(0, 4), hotMax = Math.max(1, ...hotTop.map(x => x[1])), ap = d.approve, ot = d.overtime, otAll = ot.plannedMin + ot.unplannedMin + ot.pendingMin;
     const week7 = { n: d.days.reduce((t, x) => t + x.normalMin, 0), o: d.days.reduce((t, x) => t + x.overtimeMin, 0), x: d.days.reduce((t, x) => t + x.otherMin, 0) };
@@ -2299,7 +2353,7 @@ const views = {
         panel('wd-next', `Next week, from ${shortDate(n.start)}`, 1, n.blocks > 0, [three([[ntot('people'), 'shifts rostered'], [n.drafts, 'drafts not published', true], [ntot('open'), 'open places']]), h('div', { class: 'mute', style: 'font-size:12px' }, n.version ? `Published (version ${n.version}).` + (n.drafts ? ' Changes since are waiting.' : '') : ntot('people') || n.drafts ? 'Not published yet: employees cannot see it.' : 'Nothing rostered yet.'), ntot('short') ? h('div', { class: 'bad', style: 'font-size:12px' }, `${ntot('short')} places short of demand.`) : ''], open('shiftreg', 'Open')),
         ...(w.cost ? [panel('wd-cost', 'Roster cost this week', 1, w.cost.over > 0, [h('div', { class: 'db-n' + (w.cost.over > 0 ? ' bad' : '') }, `${w.cost.currency} ${Math.round(w.cost.total).toLocaleString()}`, h('small', {}, 'forecast')), w.cost.budget ? hbar('Against budget', w.cost.total, Math.max(w.cost.budget, w.cost.total), w.cost.over > 0 ? 'bad' : '', `${Math.round(w.cost.total / w.cost.budget * 100)}%`) : h('div', { class: 'mute', style: 'font-size:12px' }, 'No budget set for the week.'),
           h('div', { class: 'mute', style: 'font-size:12px' }, (w.cost.budget ? (w.cost.over > 0 ? `${w.cost.currency} ${Math.round(w.cost.over).toLocaleString()} over the budget. ` : `${w.cost.currency} ${Math.round(-w.cost.over).toLocaleString()} under the budget. `) : '') + (w.cost.unpriced ? `${w.cost.unpriced} people have no rate and are left out.` : 'Planned shifts only: no overtime or allowances.'))], open('shiftreg', 'Open'))] : [])); }
-    const grid = (id, list) => h('div', { class: 'db-grid', id, style: 'grid-auto-rows:205px;margin-bottom:18px' }, list), head = (t, sub) => h('h3', { class: 'wd-head', style: 'margin:4px 0 8px;font-size:15px' }, t, sub ? h('span', { class: 'mute', style: 'font-weight:400;font-size:12.5px;margin-left:10px' }, sub) : '');
+    const { open, shortDate, hbar, leg, stack, three, cols, panel, C, grid, head } = dashKit();
     return [h('div', { class: 'db-top' }, h('span', { class: 'mute', id: 'wd-at' }, `Updated ${new Date(d.at).toLocaleTimeString()}. ${d.people} people on time and attendance.`), h('button', { id: 'wd-refresh', onclick: () => render() }, 'Refresh')),
       head('Time Register', 'attendance, timesheets, overtime and pay'), grid('wd-tr', tr),
       ...(R ? [head('Shift Register', 'the roster for this week and next'), grid('wd-sr', sr)] : [])];
@@ -3050,10 +3104,10 @@ const views = {
       }
     }
     // The settings in categories. Each card goes by what it is; Time Register and Shift Register bring their own configuration.
-    const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : ['wh-card', 'ak-card', 'sso-card', 'mr-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
+    const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : id === 'mr-card' ? 'meetings' : ['wh-card', 'ak-card', 'sso-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
     const by = {}; for (const c of cards) (by[catOf(c)] = by[catOf(c)] || []).push(c);
     const cardsOn = admin && allowedTab('idcards');
-    const CATS = [['general', 'General'], ['access', 'Access'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
+    const CATS = [['general', 'General'], ['access', 'Access'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['meetings', 'Meetings'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
       .filter(([k]) => k === 'tna' ? admin && allowedTab('tna') : k === 'shifts' ? admin && allowedTab('shiftreg') : k === 'board' ? admin && allowedTab('board') : k === 'idcards' ? cardsOn : k === 'ai' ? (by.ai || []).length || cardsOn : (by[k] || []).length);
     if (!CATS.some(([k]) => k === setCat)) setCat = CATS[0][0];
     const shown = setCat === 'tna' ? await views.tna('config') : setCat === 'shifts' ? await views.shiftreg('config') : setCat === 'board' ? await views.board('config') : setCat === 'idcards' ? await views.idcards('design') : setCat === 'ai' ? [...(by.ai || []), ...(cardsOn ? await views.idcards('retouch') : [])] : by[setCat] || [];
@@ -3138,7 +3192,7 @@ const views = {
 const TOURS = {
   start: { label: 'Finding your way around', steps: [
     { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
-    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Events holds Events, Alarms and Audit. WFM holds Time Register and Shift Register.' },
+    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. WFM holds its dashboard, Time Register and Shift Register.' },
     { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings here, with Users, Devices, Sites and Sync beside it.' },
     { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
   dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
@@ -3226,7 +3280,7 @@ const TOURS = {
     { sel: '#set-tabs button[data-cat="shifts"]', title: 'Shift Register', text: 'The roster checks, employment categories, demand, rotating patterns, roster cost, access from the roster, and whether employees may sign in to see their roster.' },
     { sel: '#set-tabs button[data-cat="ai"]', title: 'AI', text: 'The connection for AI assistants, and the optional AI photo retouch for ID cards.' },
     { sel: '#set-tabs button[data-cat="comms"]', title: 'Communication', text: 'The email server, email alerts and their log, WhatsApp and Telegram.' },
-    { sel: '#set-tabs button[data-cat="integration"]', title: 'Integration', text: 'Single sign-on, webhooks and API keys for other systems.' },
+    { sel: '#set-tabs button[data-cat="integration"]', title: 'Integration', text: 'Single sign-on, webhooks and API keys for other systems. Meeting rooms from Microsoft 365 have a section of their own, Meetings.' },
     { sel: '#set-tabs button[data-cat="privacy"]', title: 'Privacy and compliance', text: 'Privacy requests, certificates and permits, and what is kept when a person is deleted.' }] },
 };
 let tourOn = null, tourTick;
@@ -3275,24 +3329,24 @@ async function enrolCode(personId) {
 }
 async function render() {
   camStop?.(); scanStop?.(); rcStop?.(); ioStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'wfmdash' ? allowed('tna') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'wfmdash' ? allowed('tna') : k === 'visdash' ? !hostMode && allowed('visitors') : k === 'evdash' ? allowed('events') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
-  const label = k => k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'wfmdash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meeting Register' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const label = k => k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
-  const GROUPS = { people: ['people', 'idcards', 'selfenrol'], events: ['events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
+  const GROUPS = { people: ['people', 'idcards', 'selfenrol'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
   const members = g => GROUPS[g].filter(k => canSee.includes(k)), top = [];
   for (const k of canSee.filter(x => !IN_MENU.includes(x))) { const g = groupOf(k); if (!g) top.push(navBtn(k)); else if (members(g)[0] === k) { const first = k, hasAlarms = g === 'events' && members(g).includes('alarms');
-    top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, label(g))); } }
+    top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, members(g).length === 1 ? label(first) : label(g))); } }
   $('nav').replaceChildren(...top);
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
   $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
   $('userbtn').className = IN_MENU.includes(tab) ? 'on' : ''; $('username').textContent = userName; $('userwho').replaceChildren(h('strong', {}, userName), h('span', {}, [typeLabel || roleName, tenantName].filter(Boolean).join(' · ')));
   const grp = groupOf(tab), row = grp ? members(grp) : UNDER_SETTINGS.includes(tab) ? under : [];
-  $('subnav').hidden = row.length < 2 && grp !== 'wfm'; /* WFM always names the part you are in */ if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? label(grp) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
+  $('subnav').hidden = row.length < 2 && grp !== 'wfm'; /* WFM always names the part you are in */ if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? (grp === 'visitors' && hostMode ? 'Visitors' : label(grp)) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
   alarmPaint(); if (!alCounts) alarmBadge();
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;

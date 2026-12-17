@@ -83,6 +83,28 @@ Devices > Edit (admins) changes a terminal's name, address, port, password, area
 
 `npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
 
+## Dashboards for Visitors and Events (v0.99.0)
+
+Like WFM, the **Visitors** and **Events** buttons now open on a dashboard of their own. Each panel has an **Open** button to the screen behind it and a red edge when it needs attention. They are read when the screen opens (**Refresh** reads again), change nothing, and show only what the user may see: a user limited to a region gets their own hosts' visits, their own terminals and their own people.
+
+*Visitors* (`GET /api/visits/dashboard`; not shown to a host, who sees only My visitors)
+
+- **On site now**: people signed in, split into visitors and contractors, and how many have overstayed.
+- **Today at reception**: still expected, arrived, signed out; who is more than 15 minutes late; anyone refused at check-in.
+- **Expected next**: the next six arrivals with their host, and whether they registered beforehand when pre-registration is in use.
+- **Arrivals, last 7 days** and **Booked, next 7 days**: a column a day.
+- **Signed in longest**, **Busiest hosts** and **Companies visiting** (or reasons for visiting, when no companies were given).
+- **Registered before arriving**: shown when pre-registration is switched on.
+- **Meetings** (when licensed): rooms free and in use now, each room's state, and the meetings coming up. Subjects follow the same switch as the Meetings screen, so they read "Reserved" unless the client chose otherwise.
+
+*Events* (`GET /api/events/dashboard`)
+
+- **Transactions, last 24 hours**: in, out and refused, and by how many people; **Hour by hour**; **Last 7 days**.
+- **Refused**: the count, unknown cards or faces, anti-passback; **why**; and the terminals and people refused most.
+- **Busiest terminals** and **How people identified** (face, card, fingerprint and so on, where the terminal reports it).
+- **Open alarms** and **Latest alarms**, when E-map and alarms are licensed.
+- **Audit trail, last 24 hours**: for administrators only, as the Audit screen is.
+
 ## Dashboard
 
 The first screen after sign-in. It refreshes every few seconds and shows:
@@ -610,7 +632,7 @@ What is in it, so that nothing is empty:
 - **People**: an extension number and an employment category for every employee and contractor.
 - **ID cards**: a format of its own for employees, contractors and visitors.
 - **Visitors, newer parts**: four staff invitations (in force, planned, with a transaction limit, cancelled); pre-registration switched on with conditions of entry, a warehouse induction with three questions, the address and parking, and a QR code, with half of the expected visitors already registered.
-- **Meeting Register**: three rooms matched to terminals with five sample bookings (one in progress, one awaiting the room, one private). Microsoft 365 is not connected in the demonstration, so it is switched off and the bookings open no doors.
+- **Meetings**: three rooms matched to terminals with five sample bookings (one in progress, one awaiting the room, one private). Microsoft 365 is not connected in the demonstration, so it is switched off and the bookings open no doors.
 - **Time shown as hours and minutes** on timesheets and reports.
 - **IN/OUT Board**: the site gates as the edge of the site, turnstiles and gates confirming passage, three saved views each for `admin`, `reception.naledi`, `reception.megan` and `oper.lindiwe`, one alert running and one notification raised today.
 - **User accounts**: two of every user type (system admin, system operator, receptionist, system user, system support, security guard, host), two each of three custom user types (one limited to the Durban areas), and on the supplier's account two each of platform owner, platform administrator and platform technician. There is one account owner, because an account can have only one.
@@ -903,7 +925,7 @@ A host can be told on WhatsApp, beside the email, when their visitor checks in, 
 - Not built: SMS or WhatsApp to the mobile number, the host approving or refusing a visit, a sign-in for hosts to book their own visitors, host fields in the CSV import, notices for refused doors.
 
 
-## Meeting Register (Microsoft Teams and Outlook rooms)
+## Meetings (Microsoft Teams and Outlook rooms)
 
 A meeting room in Microsoft 365 is matched to the terminals at its door. When someone books a meeting in Teams or Outlook and adds the room, the people invited are let in for that meeting.
 
@@ -911,20 +933,22 @@ A meeting room in Microsoft 365 is matched to the terminals at its door. When so
 - **The way out** stays open after the end, so nobody is locked in when a meeting runs over. Once a person has swiped out after the end they are taken off the exit too, and they cannot come back in. For someone who never swipes out, the way out closes after a set number of hours (4 unless changed).
 - **Who:** the organiser and everyone invited, matched to people on file by email address. Anyone who declined is left out. Outside guests are booked as visitors (below).
 - **Outside guests become visitors.** Each invitee from another organisation is booked as a visitor with the organiser as host, for the meeting's time, exactly as if the host had booked them on the Visitors screen: they appear on reception's expected list and the host is told when they check in. The organiser must be a host ("May host visitors" on their record); if not, the meeting list says so and nobody is booked. A guest who has checked in at reception is let in at the room's door like the other delegates. If the meeting moves, the visit moves; if it is cancelled or the guest is taken off, the visit is cancelled, unless the guest has already checked in. An invitee with the organiser's own email domain who is simply not on file is not treated as a visitor. This can be switched off under Settings.
-- **Guest settings are the client's own** (Settings, Integration): book every outside guest, or only those the host or reception confirms are coming in person (someone joining online needs no visit); make a meeting's organiser a host automatically, or leave that to an administrator; and a list of the client's other email domains (a sister company, say) whose people are never visitors. With "confirmed only", the guests waiting for an answer are listed on the Visitors screen, and on a host's own screen for the meetings they organised.
+- **Guest settings are the client's own** (Settings, Meetings): book every outside guest, or only those the host or reception confirms are coming in person (someone joining online needs no visit); make a meeting's organiser a host automatically, or leave that to an administrator; and a list of the client's other email domains (a sister company, say) whose people are never visitors. With "confirmed only", the guests waiting for an answer are listed on the Visitors screen, and on a host's own screen for the meetings they organised.
 - **Changes:** a moved meeting moves its access; a cancelled one loses it at the next read. The calendars are read every minute.
-- **Rooms:** under Settings, Integration, each room is entered with its name, its email address in Microsoft 365, its entry terminals and its exit terminals. A room with no exit terminal is taken to have free exit. "Find rooms in Microsoft 365" lists the organisation's rooms to pick from, with building, floor and seats where the administrator has filled them in; it needs the extra permission `Place.Read.All`.
+- **Rooms:** under Settings, Meetings, each room is entered with its name, its email address in Microsoft 365, its entry terminals and its exit terminals. A room with no exit terminal is taken to have free exit. "Find rooms in Microsoft 365" lists the organisation's rooms to pick from, with building, floor and seats where the administrator has filled them in; it needs the extra permission `Place.Read.All`.
 - **The room must accept.** A booking counts only once the room has accepted it. A request the room has not answered yet (a room that needs approval) is shown as awaiting the room's answer and opens no door; one the room declined is not a booking.
-- **The Meeting Register screen** (in the menu) shows every room, whether it is free now and until when, and its bookings for today and tomorrow. It is read-only: rooms are still booked in Teams or Outlook. By default every booking reads "Reserved"; a switch under Settings shows the subject and who booked it instead. Who is invited is never shown there.
+- **The Meetings screen** (under Visitors in the menu) shows every room, whether it is free now and until when, and its bookings for today and tomorrow. It is read-only: rooms are still booked in Teams or Outlook. By default every booking reads "Reserved"; a switch under Settings shows the subject and who booked it instead. Who is invited is never shown there.
 - **Meeting access is on top of normal access.** It puts the delegate on the room's terminals for the meeting whatever their access groups say, at any hour, and takes nothing away from what they already have. A person who is suspended or on the block list is still refused.
 - **If Microsoft cannot be reached**, the meetings last read stay in force and the fault is shown under Settings.
 - **Private meetings** are shown as "Private meeting": the subject is not kept.
 
-What the client's Microsoft 365 administrator sets up: an app registration with the Microsoft Graph application permission `Calendars.Read` (admin consent given; it can be limited to the room mailboxes with an application access policy) and a client secret. The directory (tenant) ID, application (client) ID and secret are entered under Settings, Integration; the secret is stored encrypted and never shown again. "Test the connection" signs in and reads the first room's calendar. Access Register only reads calendars; it writes nothing to Microsoft.
+What the client's Microsoft 365 administrator sets up: an app registration with the Microsoft Graph application permission `Calendars.Read` (admin consent given; it can be limited to the room mailboxes with an application access policy) and a client secret. The directory (tenant) ID, application (client) ID and secret are entered under Settings, Meetings; the secret is stored encrypted and never shown again. "Test the connection" signs in and reads the first room's calendar. Access Register only reads calendars; it writes nothing to Microsoft.
 
 It is in the Enterprise level and needs access control. It has been tested against a stand-in for Microsoft Graph only, not yet against a real Microsoft 365 account or a real terminal.
 
-Not built yet from the Meeting Register proposal: change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
+Not built yet from the meeting rooms proposal: change notifications from Microsoft (the calendars are read every minute instead, which needs no address open to the internet); booking, extending or releasing a room from here; and room door displays (Fanvil).
+
+**Where it sits (v0.99.0).** Meetings is no longer a button of its own in the top menu: it is the third screen under **Visitors**, after the Visitors dashboard and Visitors, because a room booking is what brings most visitors in. Its settings (the Microsoft 365 connection, the rooms and their terminals, the guest rules and the subject switch) have a section of their own, **Settings, Meetings**, in place of a card under Integration. Where Visitors is not licensed, the button in the top menu reads Meetings and opens the room schedule. The licence, the API paths (`/api/meetings…`) and everything the feature does are unchanged.
 
 ## Visitor pre-registration
 
