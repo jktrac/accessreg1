@@ -49,7 +49,8 @@ test('a visitor pre-registers from their link: details, terms and conditions, an
   assert.deepEqual([saved.prereg.at, saved.prereg.termsAt, saved.prereg.inductionAt, saved.prereg.vehicle, saved.prereg.qr, person.phone], [done.at, done.at, done.at, 'CA 123-456', undefined, '082 555 0142']);
   assert.equal(pr.view(link, NOW + 2 * 60_000).state, 'done'); assert.equal(visits.checkIn(T, v.id, {}, 'rec', NOW + 2 * H).status, 'checked_in');
   // the link is the key: a changed one opens nothing, and it stops when the visit is over or cancelled
-  fails(() => pr.view(link.slice(0, -2) + 'xx', NOW), 404, /link is not valid/); fails(() => pr.view(pr.token('other', v.id), NOW), 404, /link is not valid/); fails(() => pr.view('', NOW), 404, /link is not valid/);
+  const cut = link.lastIndexOf('.') + 1, forged = link.slice(0, cut) + (link[cut] === 'A' ? 'B' : 'A') + link.slice(cut + 1);   /* the first character of the signature, changed to one it is not: the last characters carry spare bits and can by chance read the same */
+  fails(() => pr.view(forged, NOW), 404, /link is not valid/); fails(() => pr.view(pr.token('other', v.id), NOW), 404, /link is not valid/); fails(() => pr.view('', NOW), 404, /link is not valid/);
   fails(() => pr.submit(link, { phone: '082 555 0142', vehicle: 'X', acceptTerms: true, acceptInduction: true }, NOW + 3 * H), 409, /visit is over/);
   const c = book({ firstName: 'Mary', email: 'mary@other.example' }); visits.cancel(T, c.id, 'rec'); assert.equal(pr.view(pr.token(T, c.id), NOW).state, 'cancelled'); fails(() => pr.submit(pr.token(T, c.id), {}, NOW), 409, /has been cancelled/);
 });

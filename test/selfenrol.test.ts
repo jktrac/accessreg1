@@ -49,7 +49,7 @@ test('self-enrolment: a changing QR code, a one-time code per person, and a self
 
   // the QR code for the reception screen: a link to the phone page, changing with time, and only this server can make one
   const qr = (await call(look, 'GET', 'selfenrol/qr')).json; assert.match(qr.link, new RegExp(`^${base}/enrol#`)); assert.match(qr.svg, /^<svg /); assert.ok(qr.changesIn > 0 && qr.changesIn <= 60);
-  const now = Date.now(), t0 = se.token(T, now).token; assert.notEqual(se.token(T, now + 61_000).token, t0);
+  const now = Math.floor(Date.now() / 600_000) * 600_000, t0 = se.token(T, now).token;   /* the start of a code's life: taken at any moment, 61 seconds on is now and then two codes later, and the check below fails once in a while */ assert.notEqual(se.token(T, now + 61_000).token, t0);
   const page = await fetch(`${base}/enrol`); assert.equal(page.status, 200); assert.match(await page.text(), /Enrol your face/); assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'nonce-/);
 
   // a code for a person: shown once, kept as a hash, a new one replaces the old
