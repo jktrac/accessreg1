@@ -39,6 +39,8 @@ import type { PayPeriodService } from '../payperiods.ts';
 import type { HourCategoryService } from '../hourcats.ts';
 import type { NoteService } from '../notes.ts';
 import type { RecognitionService } from '../recognise.ts';
+import type { PayFormatService } from '../payformats.ts';
+import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
 import { summarise, ROLL_STATES, type RollCallService } from '../rollcall.ts';
 import type { InOutService } from '../inout.ts';
@@ -72,6 +74,7 @@ export interface ApiOptions {
   /** The client's own hour categories, their allocation, and hours added by hand. */ hours?: HourCategoryService;
   /** Employee notes, note types and the rating. */ notes?: NoteService;
   /** Automatic shift recognition. */ recognise?: RecognitionService;
+  /** The legacy payroll file formats. */ payformats?: PayFormatService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -722,6 +725,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'recognise' && opts.recognise) {                          // automatic shift recognition: profiles and their rules
           if (m === 'GET') { need('admin'); return send(200, opts.recognise.settings(tenant)); }
           if (m === 'POST') { need('admin'); if (scope) throw new HttpError(403, 'forbidden'); return send(200, wrap(() => opts.recognise!.set(tenant, body, actor))); }
+        }
+        if (b === 'payformats' && opts.payformats) {                        // the payroll file formats of the legacy Time Register
+          need('admin'); if (scope) throw new HttpError(403, 'forbidden'); const pf = opts.payformats, view = () => ({ settings: pf.settings(tenant), formats: Object.entries(FORMATS).map(([id, f]) => ({ id, ...f })), columns: COLUMNS.map(c => ({ id: c, name: COLUMN_NAMES[c] })) });
+          if (!c && m === 'GET') return send(200, view());
+          if (!c && m === 'POST') { wrap(() => pf.set(tenant, body, actor)); return send(200, view()); }
+          if (c === 'file' && m === 'GET') return send(200, wrap(() => pf.file(tenant, String(q('format') ?? ''), String(q('period') ?? ''), actor)));
         }
         if (b === 'clockings') {                                             // the clockings of one person's day, and changing them by hand
           const pid = String(q('personId') ?? body?.personId ?? ''); if (scope && !scope.hasPerson(pid)) throw new HttpError(404, 'no such person');
