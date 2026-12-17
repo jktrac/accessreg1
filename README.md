@@ -83,6 +83,26 @@ Devices > Edit (admins) changes a terminal's name, address, port, password, area
 
 `npm test` runs the tests; `npm run typecheck` checks the TypeScript (needs `npm install` once, for the two development-only packages; the app itself still has no dependencies). Both run automatically on GitHub for every push, on Node 22 and 24 (`.github/workflows/test.yml`).
 
+## Dashboard for Access (v0.103.0)
+
+The **Access** button now opens on a dashboard of its own, with the Access screen beside it. It is read-only, has a **Refresh** button, shows only the people, areas and terminals the user may see, and is there wherever access control is licensed (`GET /api/areas/dashboard`).
+
+*Who may go where*
+
+- **Who has access**: active people in at least one access group and those in none, with the suspended and blocked counts.
+- **Access ending in the next 30 days**: how many, and the first three by date.
+- **Access groups**: the number of groups, schedules and profiles; groups that open no area, have nobody in them, or have no schedule (open at any time).
+- **Largest access groups** and **People on each access profile**.
+- **Profile changes in the next 7 days**: who moves to which profile on which date, from the access profile roster.
+
+*Areas and terminals*
+
+- **Inside now**: people counted inside, and the three busiest areas.
+- **Areas with an occupancy limit**: how full each is; and **Area rules**: areas with anti-passback or a limit, and any whose rule cannot work for want of an entry or exit reader.
+- **Terminals**: online and offline, with the offline ones named.
+- **Breaches of the area rules, last 7 days**: anti-passback and area-full events by day, and who broke anti-passback most.
+- **Public holidays coming up**: the next four that count for access control.
+
 ## Dashboards for Visitors and Events (v0.99.0)
 
 Like WFM, the **Visitors** and **Events** buttons now open on a dashboard of their own. Each panel has an **Open** button to the screen behind it and a red edge when it needs attention. They are read when the screen opens (**Refresh** reads again), change nothing, and show only what the user may see: a user limited to a region gets their own hosts' visits, their own terminals and their own people.

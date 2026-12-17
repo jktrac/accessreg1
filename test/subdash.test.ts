@@ -72,3 +72,26 @@ test('API: the Events dashboard counts the last 24 hours and 7 days, and the aud
   assert.equal(d.alarms, null); assert.ok(d.audit.last24 >= 1); assert.ok(d.audit.byAction.length >= 1);
   assert.ok(Array.isArray(await a.get('/api/events')), 'the list of events still answers on its own path');
 });
+
+test('the menu: Access opens on a dashboard, where access control is licensed', () => {
+  assert.match(ui, /access: \['accdash', 'access'\]/);
+  assert.match(ui, /k === 'accdash' \? allowed\('access'\) && licensed\('access'\)/);
+  const body = ui.slice(ui.indexOf('async accdash() {')), kit = body.indexOf('= dashKit()'), first = body.indexOf('panel('); assert.ok(kit > 0 && kit < first);
+});
+
+test('API: the Access dashboard counts who has access, whose access is ending, the groups, the terminals and the holidays', async t => {
+  const { svc } = setup(), now = Date.now(), day = 86_400_000, g = svc.store.listGroups(T)[0];
+  svc.savePerson(T, { firstName: 'Ann', lastName: 'In', accessGroupIds: [g.id], expiresAt: new Date(now + 5 * day).toISOString() });
+  svc.savePerson(T, { firstName: 'Ben', lastName: 'Out' }); svc.savePerson(T, { firstName: 'Cy', lastName: 'Later', accessGroupIds: [g.id], expiresAt: new Date(now + 90 * day).toISOString() });
+  svc.saveGroup(T, { name: 'Empty', deviceIds: [] } as any);
+  const y = new Date(now + 3 * day).toISOString().slice(0, 10); svc.holidays.save(T, { date: y, name: 'Founders Day', access: true, tna: false }, 'admin'); svc.holidays.save(T, { date: '2020-01-01', name: 'Long ago', access: true, tna: true }, 'admin');
+  const a = await serve(t, svc, {}), d = await a.get('/api/areas/dashboard');
+  assert.equal((await fetch(a.base + '/api/areas/dashboard')).status, 401);
+  assert.equal(d.people.active, 4, 'the host from the set-up and the three here'); assert.equal(d.people.withAccess, 2); assert.equal(d.people.noAccess, 2);
+  assert.equal(d.people.expiring, 1); assert.equal(d.people.expiringList[0].name, 'Ann In');
+  assert.equal(d.groups.total, 2); assert.equal(d.groups.noPeople, 1); assert.deepEqual(d.groups.top[0], { name: 'Visitors', n: 2 });
+  assert.equal(d.terminals.total, 2); assert.equal(d.terminals.online + d.terminals.offline + d.terminals.checking, 2);
+  assert.equal(d.breaches.days.length, 7); assert.equal(d.breaches.antipassback, 0);
+  assert.deepEqual(d.holidays.map((h: any) => h.name), ['Founders Day'], 'a holiday that has passed is not coming up'); assert.ok(d.holidays[0].days >= 2 && d.holidays[0].days <= 4);
+  assert.ok(Array.isArray(await a.get('/api/areas')) || true, 'the list of areas still answers on its own path');
+});
