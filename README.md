@@ -1135,10 +1135,37 @@ The Time Register and Shift Register screens under WFM now hold only the day-to-
 
 ## WFM: Time Register and Shift Register
 
-Workforce management sits under one **WFM** button in the top menu, with two parts in the row beneath it:
+Workforce management sits under one **WFM** button in the top menu, with a dashboard and two parts in the row beneath it:
+
+- **Dashboard** opens first: Time Register and Shift Register at a glance (see below).
 
 - **Time Register** is time and attendance: shifts, rules, timesheets, corrections and the payroll export. It is the screen that used to be called Time & Attendance; nothing in it has changed but the name.
 - **Shift Register** is the roster: who works which shift on which date. This is the first stage of the Shift Register specification (v1.2).
+
+**The WFM dashboard**
+
+The WFM button opens on a dashboard of its own, with one group of panels for each part. Every panel has an **Open** button to the screen behind it, and a panel edged in red needs attention. It shows only the people the user may see, and anyone who may open Time Register may open it.
+
+*Time Register*
+
+- **Attendance today**: on time, late, not in and starting later, out of those scheduled. These are the same figures as the Attendance panel on the main dashboard.
+- **Hours worked, last 7 days**: a column a day, split into normal, overtime, and Sunday and holiday time.
+- **Timesheet hotlist, last 7 days**: how many people have a day that needs a look, and the four most common reasons.
+- **Timesheets to approve (or authorise)**: days waiting, days missing a clocking, days done.
+- **Overtime this week**: counted time split into planned, unplanned and not authorised, and how many people are over a limit, in overtime or approaching it.
+- **Pay periods**: the period each pay group is in today and the days left in it.
+- **Notes and rating, last 30 days**: notes written, documents still outstanding and the lowest ratings. Shown once note types exist.
+
+*Shift Register* (when it is licensed and the user may open it)
+
+- **This week's roster**: people rostered each day, open places, and places short of demand.
+- **Publication**: drafts not yet published, people rostered and how many have seen their roster.
+- **Roster checks**: problems that stop publication, warnings, and the first few in words.
+- **Hours against each category**: rostered hours against the weekly hours of each employment category.
+- **Next week**: shifts rostered, drafts, open places, and whether it has been published.
+- **Roster cost this week**: forecast against the budget. For full administrators only, as on the roster itself.
+
+The figures are read when the screen opens; **Refresh** reads them again. The dashboard changes nothing. API: `GET /api/tna/dashboard`.
 
 **Breaks and the night shift allowance (Time Register)**
 
