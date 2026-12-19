@@ -1632,7 +1632,7 @@ const views = {
       const sel = h('select', {}, groups.map(gopt));
       out.push(h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
         h('div', { class: 'row' }, sel, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'settings/visitor-group', { groupId: sel.value }); render(); } catch (e) { warn(e); } } }, 'Save'))));
-      if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access Register screen first.'));
+      if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group under Access Register, Access rules first.'));
       return out;
     }
     const f = h('input', { id: 'vi-first', placeholder: 'First name' }), l = h('input', { id: 'vi-last', placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Email' });
@@ -3478,7 +3478,7 @@ const views = {
 const TOURS = {
   start: { label: 'Finding your way around', steps: [
     { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
-    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Access holds its dashboard and the Access Register screen. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. WFM holds its dashboard, Time Register and Shift Register.' },
+    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. Each opens on a dashboard of its own. People holds its dashboard, People, ID cards and Self-enrol. Access Register holds its dashboard and Access rules. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. Reports holds its dashboard and Reports. WFM holds its dashboard, Time Register and Shift Register.' },
     { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings here, with Users, Devices, Sites and Sync beside it.' },
     { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
   dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
