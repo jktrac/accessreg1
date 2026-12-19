@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $here = $env:AR_HERE.TrimEnd('\')
 $app = Join-Path $here 'app'; $db = Join-Path $here 'demo-data.db'; $logins = Join-Path $here 'demo-logins.txt'; $port = 8095
 $key = 'demo-data-key-not-a-secret'   # not a secret: the sample data holds nothing real
-$zipUrl = 'https://github.com/jktrac/tracregisterone/archive/refs/heads/main.zip'
+$zipUrl = 'https://github.com/jktrac/accessreg1/archive/refs/heads/main.zip'
 function Say($m) { Write-Host ''; Write-Host $m }
 function Halt($m) { Say $m; throw 'stopped' }
 function VersionOf($dir) { $f = Join-Path $dir 'package.json'; if (Test-Path $f) { try { return (Get-Content -Raw $f | ConvertFrom-Json).version } catch { return '' } } return '' }
