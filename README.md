@@ -1481,6 +1481,27 @@ People, Events, Access, Visitors, Reports and Roll call. A tour rings one contro
 Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
 passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
 
+## The People dashboard (v0.107.0)
+
+**People** in the menu now opens on a dashboard, with People, ID cards and Self-enrol beside it.
+
+- **Who is on file**: people by type (employees, contractors, visitors), employees and contractors by status (active,
+  suspended, block list, suspended by the system for no activity, planned absences), active people by department and
+  by branch, and contractors by company. Click a department or branch to open People with it chosen.
+- **How they get in and clock**: how many active people have a face, a fingerprint, a card and a PIN; who has none
+  and so cannot use a terminal; access given (a profile, groups of their own, none); and Time Register (on it, not on
+  it, on it with no shift, and by employment category).
+- **Needs attention**: people with a certificate or permit expired or due, access that ends within 30 days, people not
+  started yet, people away today, records to complete (no email, mobile number, photo, employee number or department),
+  and visitor hosts without an email address.
+
+A panel appears only where the licence includes its subject. A user limited to a region sees the figures for their own
+people. The figures are counts and a few names; no card number, PIN or ID number is in them. Deleted people kept on
+record are left out.
+
+- Checked by automated tests (`test/peopledash.test.ts`) and in a browser on the demo data as an administrator and an
+  operator limited to a region. Not yet tried on a live site.
+
 ## The Reports dashboard (v0.106.0)
 
 **Reports** in the menu now opens on a dashboard, with the Reports screen beside it in the row beneath the menu.

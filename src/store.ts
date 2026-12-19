@@ -128,6 +128,12 @@ export class Store {
   // Without this, checks that look across everyone (duplicate numbers, card holders) cost one database read per person per check.
   private peopleCache = new Map<string, Person[]>();
   private credCache = new Map<string, { id: string; type: string; value: string; personId: string; validTo?: string }[]>();
+  /** For each person, the kinds of credential they hold that are not withdrawn (card, pin, face…). No values are read. */
+  credentialKinds(t: string): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    for (const r of this.db.prepare('select json from credential where tenant=?').all(t) as any[]) { const c = JSON.parse(r.json); if (c.revokedAt || !c.personId) continue; (out.get(c.personId) ?? out.set(c.personId, new Set()).get(c.personId)!).add(c.type); }
+    return out;
+  }
   /** Live (not withdrawn) credentials of a type across the tenant. */
   liveCredentials(t: string, type: string) {
     let all = this.credCache.get(t);
