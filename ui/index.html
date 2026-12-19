@@ -42,6 +42,13 @@
   button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   input, select { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; min-width:0; }
   main { padding:16px; max-width:1760px; margin:0 auto; }
+  #msgbar { display:grid; gap:6px; padding:8px 16px 0; } #msgbar[hidden], #chg-toast[hidden] { display:none; }
+  .msgb { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; background:var(--card); border:1px solid var(--line); border-left:5px solid #2f6fdb; border-radius:8px; padding:8px 12px; font-size:14.5px; } .msgb.read { opacity:.72; } #mi-list { display:grid; gap:8px; }
+  .msgb.k-maintenance { border-left-color:#d08a00; } .msgb.k-change { border-left-color:#0f8f7a; } .msgb.k-billing { border-left-color:#7a4fd0; } .msgb.k-product { border-left-color:#5b6a83; } .msgb.k-urgent { border-left-color:#c2362f; background:color-mix(in srgb, #c2362f 9%, var(--card)); }
+  .mb-text { min-width:0; } .mb-kind { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; border:1px solid var(--line); border-radius:999px; padding:1px 8px; margin-right:8px; white-space:nowrap; } .mb-body { white-space:pre-wrap; overflow-wrap:anywhere; } .mb-body.clip { display:inline-block; max-width:60ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }
+  .mb-from { display:block; font-size:12.5px; opacity:.75; margin-top:2px; } .mb-more { font-size:12px; padding:0 8px; margin-left:6px; } .mb-ok { white-space:nowrap; } #userbtn.has-msg { box-shadow:0 0 0 2px #d08a00; }
+  .mg-ticks { display:flex; flex-wrap:wrap; gap:4px 16px; margin:6px 0 0; max-height:180px; overflow:auto; font-size:14px; } .mg-ticks[hidden] { display:none; }
+  #chg-toast { position:fixed; left:18px; bottom:18px; z-index:59; display:flex; gap:10px; align-items:center; flex-wrap:wrap; max-width:min(560px, calc(100vw - 36px)); background:var(--card); color:var(--ink); border:1px solid var(--line); border-left:5px solid #0f8f7a; border-radius:10px; padding:10px 14px; box-shadow:0 10px 30px rgba(0,0,0,.3); font-size:14.5px; }
   #as-fab { position:fixed; right:18px; bottom:18px; z-index:60; border-radius:999px; padding:10px 18px; background:var(--accent); color:#fff; border:none; font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,.3); } #as-fab[hidden], #as-panel[hidden] { display:none; }
   #as-panel { position:fixed; right:18px; bottom:18px; z-index:61; width:min(430px, calc(100vw - 24px)); height:min(640px, calc(100vh - 36px)); display:flex; flex-direction:column; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 44px rgba(0,0,0,.4); }
   #as-head { display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); } #as-head button { padding:2px 10px; font-size:13px; }
@@ -205,7 +212,9 @@
   <div id="subnav" hidden></div>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <div id="supmsg" class="card" role="status" hidden style="margin:10px 0 0;border-color:var(--accent)"></div>
+  <div id="msgbar" class="no-print" hidden aria-label="Messages"></div>
   <main id="view"></main>
+  <div id="chg-toast" class="no-print" hidden role="status"></div>
   <button id="as-fab" class="no-print" hidden aria-haspopup="dialog" title="Ask how to do something">Assistant</button>
   <section id="as-panel" class="no-print" hidden role="dialog" aria-label="Assistant">
     <div id="as-head"><strong>Assistant</strong><span><button id="as-new" title="Start again">New</button> <button id="as-close" aria-label="Close the assistant">&times;</button></span></div>
@@ -244,6 +253,7 @@ async function api(method, path, body) {
   const r = await fetch('/api/' + path, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
+  try { chgMaybe(method, path); } catch { /* the offer to tell users is a convenience only */ }
   return j;
 }
 // An access group in a pick-list. A role limited to some areas cannot give or take away a group that also reaches other areas.
@@ -3556,6 +3566,91 @@ async function enrolCode(personId) {
       h('div', { class: 'row', style: 'justify-content:center' }, h('button', { onclick: async () => { try { await navigator.clipboard.writeText(r.code); } catch { /* copy by hand */ } } }, 'Copy'), h('button', { class: 'primary', id: 'se-code-ok', onclick: shut }, 'Done'))));
   document.body.append(back);
 }
+/* ---- Messages: banners from the supplier and from the administrator, a Messages screen, and "tell users about this change" ---- */
+let msgNow = [], msgCanSend = false, msgAt = 0, msgOpen = new Set();
+const MSG_FROM = { supplier: 'From your supplier', client: 'From your administrator' };
+const msgWhen = m => m.endsAt ? `until ${fmt(m.endsAt)}` : '';
+async function msgSeen(id) { try { await api('POST', `messages/${id}/seen`); } catch (e) { alert(e.message); } await msgRefresh(true); if (tab === 'messages') render(); }
+function msgBanner(m) {
+  const long = m.body.length > 170 || m.body.includes('\n'), open = msgOpen.has(m.id), body = h('span', { class: 'mb-body' + (long && !open ? ' clip' : '') }, m.body);
+  return h('div', { class: 'msgb k-' + m.kind, 'data-msg': m.id, role: m.kind === 'urgent' ? 'alert' : 'status' },
+    h('div', { class: 'mb-text' }, h('span', { class: 'mb-kind' }, m.kindLabel), h('b', {}, m.title), m.changed ? h('span', { class: 'mb-kind' }, 'Updated') : '', m.body ? [' ', body] : '', long ? h('button', { class: 'mb-more', onclick: () => { open ? msgOpen.delete(m.id) : msgOpen.add(m.id); msgPaint(); } }, open ? 'Less' : 'More') : '',
+      h('span', { class: 'mb-from' }, MSG_FROM[m.from] + (m.about ? ` \u00b7 about ${m.about}` : '') + (msgWhen(m) ? ` \u00b7 ${msgWhen(m)}` : ''))),
+    h('button', { class: 'mb-ok' + (m.mustConfirm ? ' primary' : ''), onclick: () => msgSeen(m.id) }, m.mustConfirm ? 'I have read this' : 'Dismiss'));
+}
+function msgPaint() {
+  const bar = $('msgbar'); if (!bar) return; const show = msgNow.slice(0, 3), more = msgNow.length - show.length;
+  bar.replaceChildren(...show.map(msgBanner), more > 0 ? h('div', { class: 'msgb k-info' }, h('div', { class: 'mb-text' }, `and ${more} more message${more > 1 ? 's' : ''}.`), h('button', { onclick: () => { tab = 'messages'; render(); } }, 'See all')) : '');
+  bar.hidden = !msgNow.length; const b = document.querySelector('#useritems [data-tab="messages"]'); if (b) b.textContent = 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '');
+  const dot = $('userbtn'); if (dot) dot.classList.toggle('has-msg', msgNow.length > 0);
+}
+async function msgRefresh(force) { if (!token) return; if (!force && Date.now() - msgAt < 60000) return msgPaint(); msgAt = Date.now(); try { const r = await api('GET', 'messages'); msgNow = r.current; msgCanSend = r.canSend; } catch { /* the banner is not worth an error on screen */ } msgPaint(); }
+setInterval(() => { if (token && !document.hidden) msgRefresh(true); }, 5 * 60000);
+
+// After a setting is saved, the administrator is asked whether users need to be told.
+let chgTimer = null;
+function chgOffer(about) {
+  const t = $('chg-toast'); if (!t) return; clearTimeout(chgTimer);
+  t.replaceChildren(h('span', {}, h('b', {}, 'Saved' + (about ? `: ${about}` : '') + '.'), ' Do users need to know about this change?'), h('button', { class: 'primary', id: 'chg-tell', onclick: () => { t.hidden = true; window.msgPreset = { kind: 'change', about: about || '', title: about ? `Change to ${about}` : '' }; tab = 'messages'; render(); } }, 'Tell users'), h('button', { id: 'chg-no', onclick: () => { t.hidden = true; } }, 'Not needed'));
+  t.hidden = false; chgTimer = setTimeout(() => { t.hidden = true; }, 30000);
+}
+const CHG_SKIP = /^(messages|assistant|me\b|prefs|login|logout)|\/(check|try|test|preview|seen)(\b|$)|test$/;
+function chgMaybe(method, path) { if (method === 'GET' || tab !== 'settings' || !msgCanSend || platformType || CHG_SKIP.test(path)) return; const card = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.card') : null, h3 = card && card.querySelector('h3'); chgOffer(h3 ? h3.textContent.trim() : ''); }
+
+const msgLocal = iso => { if (!iso) return ''; const d = new Date(iso), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const msgFor = (m, O) => { const u = m.audience.users, c = m.audience.clients, who = u === 'all' ? 'all users' : u.types ? u.types.map(t => (O.types.find(x => x.id === t) || { name: t }).name).join(', ') : u.usernames.join(', '); return (c ? (c === 'all' ? 'every client' : c.join(', ')) + ': ' : '') + who; };
+/** The form that sends or changes a message. `supplier`: the supplier's form, with a choice of clients. */
+function msgForm(O, supplier, was, done) {
+  const base = supplier ? 'platform/messages' : 'messages', pre = was || window.msgPreset || {}; if (!was) window.msgPreset = null;
+  const kind = h('select', { id: 'mg-kind' }, O.kinds.map(k => h('option', { value: k.id }, k.name))); kind.value = pre.kind || 'info';
+  const title = h('input', { id: 'mg-title', maxlength: '120', placeholder: 'Heading, e.g. Planned maintenance on Sunday 02:00 to 04:00', style: 'flex:1;min-width:320px', value: pre.title || '' }), body = h('textarea', { id: 'mg-body', maxlength: '2000', rows: '4', placeholder: 'The message. Plain text.', style: 'width:100%;font:inherit;padding:8px' }); body.value = pre.body || '';
+  const about = h('input', { id: 'mg-about', maxlength: '120', placeholder: 'What was changed (optional)', style: 'width:300px', value: pre.about || '' }), aboutRow = h('label', { style: 'font-size:13.5px' }, 'About ', about); const showAbout = () => { aboutRow.hidden = kind.value !== 'change' && !about.value; }; kind.onchange = showAbout; showAbout();
+  const starts = h('input', { id: 'mg-from', type: 'datetime-local', value: was ? msgLocal(was.startsAt) : '' }), ends = h('input', { id: 'mg-until', type: 'datetime-local', value: was ? msgLocal(was.endsAt) : '' }), must = h('input', { type: 'checkbox', id: 'mg-must' }); must.checked = !!pre.mustConfirm;
+  const again = h('input', { type: 'checkbox', id: 'mg-again' }), msg = h('span', { id: 'mg-msg', class: 'mute' });
+  const a0 = was ? was.audience : { users: 'all', clients: 'all' }, radio = (name, value, label, on) => { const r = h('input', { type: 'radio', name, value }); r.checked = on; return h('label', { style: 'margin-right:14px' }, r, ' ' + label); };
+  const ticks = (cls, items, picked) => h('div', { class: 'mg-ticks ' + cls }, items.map(([v, label]) => { const c = h('input', { type: 'checkbox', value: v }); c.checked = picked.includes(v); return h('label', {}, c, ' ' + label); }));
+  const cMode = a0.clients === 'all' || !a0.clients ? 'all' : 'some', clientBox = supplier ? ticks('mg-clients', O.clients.map(c => [c, c]), Array.isArray(a0.clients) ? a0.clients : []) : null;
+  const uMode = a0.users === 'all' ? 'all' : a0.users.types ? 'types' : 'users', typeBox = ticks('mg-types', O.types.map(t => [t.id, t.name + (t.users !== undefined ? ` (${t.users})` : '')]), a0.users.types || []), userBox = h('div', { id: 'mg-users' });
+  const picked = cls => [...form.querySelectorAll(`.${cls} input:checked`)].map(i => i.value), mode = name => (form.querySelector(`input[name="${name}"]:checked`) || {}).value;
+  const loadUsers = async () => { let list = O.users || []; if (supplier) { const c = picked('mg-clients'); if (mode('mg-c') !== 'some' || c.length !== 1) return userBox.replaceChildren(h('p', { class: 'mute', style: 'font-size:13px' }, 'Chosen users are for one client: tick that one client above.')); try { list = await api('GET', 'platform/messages/users?client=' + encodeURIComponent(c[0])); } catch (e) { return userBox.replaceChildren(h('p', { class: 'bad' }, e.message)); } }
+    userBox.replaceChildren(ticks('mg-userlist', list.map(u => [u.username.toLowerCase(), `${u.username} (${u.typeLabel})`]), (a0.users.usernames || []))); };
+  const sync = () => { if (clientBox) clientBox.hidden = mode('mg-c') !== 'some'; typeBox.hidden = mode('mg-u') !== 'types'; userBox.hidden = mode('mg-u') !== 'users'; if (mode('mg-u') === 'users') loadUsers(); };
+  const send = async () => { try {
+      const users = mode('mg-u') === 'types' ? { types: picked('mg-types') } : mode('mg-u') === 'users' ? { usernames: picked('mg-userlist') } : 'all', audience = { users, ...(supplier ? { clients: mode('mg-c') === 'some' ? picked('mg-clients') : 'all' } : {}) };
+      const p = { kind: kind.value, title: title.value, body: body.value, about: kind.value === 'change' || about.value ? about.value : '', audience, mustConfirm: must.checked, ...(starts.value ? { startsAt: new Date(starts.value).toISOString() } : {}), endsAt: ends.value ? new Date(ends.value).toISOString() : '', ...(was ? { showAgain: again.checked } : {}) };
+      await api('POST', was ? `${base}/${was.id}` : base, p); await msgRefresh(true); done(was ? 'The message is changed.' : starts.value && new Date(starts.value) > new Date() ? 'The message is saved and will show from its start time.' : 'The message is sent.');
+    } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } };
+  const form = h('div', { id: 'mg-form' },
+    h('div', { class: 'row', style: 'align-items:center' }, kind, title), h('div', { style: 'margin-top:8px' }, body), h('div', { class: 'row', style: 'margin-top:6px' }, aboutRow),
+    supplier ? h('div', { style: 'margin-top:10px' }, h('b', { style: 'font-size:13.5px' }, 'Which clients  '), radio('mg-c', 'all', 'Every client', cMode === 'all'), radio('mg-c', 'some', 'Chosen clients', cMode === 'some'), clientBox) : '',
+    h('div', { style: 'margin-top:10px' }, h('b', { style: 'font-size:13.5px' }, 'Which users  '), radio('mg-u', 'all', 'All users', uMode === 'all'), radio('mg-u', 'types', 'Chosen user types', uMode === 'types'), radio('mg-u', 'users', 'Chosen users', uMode === 'users'), typeBox, userBox),
+    h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('label', { style: 'font-size:13.5px' }, 'Show from ', starts), h('label', { style: 'font-size:13.5px' }, 'until ', ends), h('span', { class: 'mute', style: 'font-size:13px' }, 'Leave "from" empty for now, and "until" empty to show it until you withdraw it.')),
+    h('label', { style: 'display:block;margin-top:8px' }, must, ' Each user must press "I have read this" (you see who has)'),
+    was ? h('label', { style: 'display:block;margin-top:4px' }, again, ' Show it again to people who have already seen it') : '',
+    h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('button', { class: 'primary', id: 'mg-send', onclick: send }, was ? 'Save the change' : 'Send'), was ? h('button', { id: 'mg-cancel', onclick: () => done('') }, 'Cancel') : '', msg));
+  form.addEventListener('change', e => { if (e.target.name === 'mg-c' || e.target.name === 'mg-u' || e.target.closest('.mg-clients')) sync(); }); setTimeout(sync, 0);
+  return form;
+}
+views.messages = async () => {
+  const supplier = !!platformType, cards = [], flash = h('p', { id: 'mg-flash', class: 'ok' });
+  if (!supplier) { const box = await api('GET', 'messages/inbox');
+    cards.push(h('div', { class: 'card', id: 'mi-card' }, h('h3', {}, 'Messages for you'), h('p', { class: 'mute' }, 'Notices from your supplier and from your administrator. A new message also shows as a banner at the top of every screen until you dismiss it.'),
+      box.length ? h('div', { id: 'mi-list' }, box.map(m => h('div', { class: 'msgb k-' + m.kind + (m.seenAt || !m.running ? ' read' : ''), 'data-msg': m.id }, h('div', { class: 'mb-text' }, h('span', { class: 'mb-kind' }, m.kindLabel), h('b', {}, m.title), m.body ? h('div', { class: 'mb-body', style: 'margin-top:4px' }, m.body) : '',
+          h('span', { class: 'mb-from' }, `${MSG_FROM[m.from]}${m.about ? ' \u00b7 about ' + m.about : ''} \u00b7 ${fmt(m.startsAt)}${m.endsAt ? ' to ' + fmt(m.endsAt) : ''}${m.seenAt ? ` \u00b7 ${m.mustConfirm ? 'confirmed' : 'dismissed'} ${fmt(m.seenAt)}` : ''}${m.running ? '' : ' \u00b7 ended'}`)),
+        m.running && !m.seenAt ? h('button', { class: 'mb-ok' + (m.mustConfirm ? ' primary' : ''), onclick: () => msgSeen(m.id) }, m.mustConfirm ? 'I have read this' : 'Dismiss') : ''))) : h('p', { class: 'mute', id: 'mi-none' }, 'No messages.'))); }
+  if (supplier || msgCanSend) { let S; try { S = supplier ? await api('GET', 'platform/messages') : await api('GET', 'messages/sent'); } catch { S = null; }
+    if (S) { const O = supplier ? { kinds: S.kinds, clients: S.clients, types: S.types } : S.options, mayWrite = !readOnly && (!supplier || platformType !== 'tech'), base = supplier ? 'platform/messages' : 'messages', slot = h('div', { id: 'mg-slot' });
+      const fresh = text => { if (text) { window.msgFlash = text; } render(); }; if (window.msgFlash) { flash.textContent = window.msgFlash; window.msgFlash = null; }
+      if (mayWrite) slot.append(msgForm(O, supplier, null, fresh));
+      const stateLabel = { running: 'Showing now', waiting: 'Waiting for its start', ended: 'Ended', withdrawn: 'Withdrawn' };
+      cards.push(h('div', { class: 'card', id: 'mg-card' }, h('h3', {}, supplier ? 'Send a message to clients' : 'Send a message to users'), h('p', { class: 'mute' }, supplier ? 'A general message to every client, such as planned maintenance, or a message to chosen clients, such as billing or a product notice. Within those clients it goes to all users, to chosen user types, or to chosen users of one client. It shows as a banner at the top of every screen.' : 'Shows as a banner at the top of every screen, to all users, to chosen user types, or to chosen users. Use the kind "Change" to tell users that a setting or rule has changed: after you save a setting you are offered this form with the setting filled in.'), flash, slot),
+        h('div', { class: 'card', id: 'ms-card' }, h('h3', {}, 'Messages sent'), S.sent.length ? table(['Kind', 'Heading', 'For', 'Shown', 'State', 'Seen', ''], S.sent.map(m => [m.kindLabel, h('span', { title: m.body }, m.title + (m.about ? ` (about ${m.about})` : '')), msgFor(m, O), fmt(m.startsAt) + (m.endsAt ? ' to ' + fmt(m.endsAt) : ''), stateLabel[m.state],
+            h('span', { class: 'ms-seen', title: m.notSeen ? (m.notSeen.length ? 'Not yet: ' + m.notSeen.join(', ') : 'Everyone has') : (m.perClient || []).map(p => `${p.client}: ${p.seenBy} of ${p.reaches}`).join('\n') }, `${m.seenBy} of ${m.reaches}` + (m.mustConfirm ? ' confirmed' : '')),
+            mayWrite && m.state !== 'withdrawn' ? h('span', { class: 'acts' }, h('button', { class: 'ms-edit', onclick: () => { slot.replaceChildren(msgForm(O, supplier, m, fresh)); $('mg-card').scrollIntoView({ block: 'start' }); } }, 'Change'), ' ', h('button', { class: 'ms-withdraw', onclick: async () => { if (!confirm(`Withdraw "${m.title}"? It comes off every screen at once.`)) return; try { await api('POST', `${base}/${m.id}/withdraw`); await msgRefresh(true); fresh('The message is withdrawn.'); } catch (e) { alert(e.message); } } }, 'Withdraw')) : ''])) : h('p', { class: 'mute' }, 'Nothing sent yet.'),
+          S.sent.some(m => m.notSeen) ? h('p', { class: 'mute', style: 'font-size:13px' }, 'Hover over "Seen" to see who has not yet.') : '')); } }
+  return cards;
+};
+
 /* ---- The assistant: a panel on every screen that answers "how do I…?" with the steps and a button to the right screen ---- */
 let asInfo = null, asTurns = [], asLoaded = false, asBusy = false;
 async function asRefresh() { asInfo = await api('GET', 'assistant?tab=' + encodeURIComponent(tab || '')).catch(() => null); const f = $('as-fab'); if (f) f.hidden = !(asInfo && asInfo.enabled) || !$('as-panel').hidden; if (!(asInfo && asInfo.enabled)) $('as-panel').hidden = true; }
@@ -3595,13 +3690,14 @@ window.asOpen = asOpen;
 
 async function render() {
   camStop?.(); scanStop?.(); rcStop?.(); ioStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'wfmdash' ? allowed('tna') : k === 'accdash' ? allowed('access') && licensed('access') : k === 'visdash' ? !hostMode && allowed('visitors') : k === 'evdash' ? allowed('events') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'messages' ? true : k === 'wfmdash' ? allowed('tna') : k === 'accdash' ? allowed('access') && licensed('access') : k === 'visdash' ? !hostMode && allowed('visitors') : k === 'evdash' ? allowed('events') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
+  msgRefresh(false);                                                         // banner messages: read at most once a minute, and after every action on one
   if (!asLoaded) { asLoaded = true; asRefresh(); }                          // the assistant: asked once after signing in whether it is switched on
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
-  const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
-  const label = k => k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', 'messages', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
+  const label = k => k === 'messages' ? 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '') : k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
   const GROUPS = { people: ['people', 'idcards', 'selfenrol'], access: ['accdash', 'access'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
@@ -3610,7 +3706,7 @@ async function render() {
     top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, members(g).length === 1 ? label(first) : label(g))); } }
   $('nav').replaceChildren(...top);
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
-  $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
+  $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(canSee.includes('messages') ? [navBtn('messages')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
   $('userbtn').className = IN_MENU.includes(tab) ? 'on' : ''; $('username').textContent = userName; $('userwho').replaceChildren(h('strong', {}, userName), h('span', {}, [typeLabel || roleName, tenantName].filter(Boolean).join(' · ')));
   const grp = groupOf(tab), row = grp ? members(grp) : UNDER_SETTINGS.includes(tab) ? under : [];
   $('subnav').hidden = row.length < 2 && grp !== 'wfm'; /* WFM always names the part you are in */ if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? (grp === 'visitors' && hostMode ? 'Visitors' : label(grp)) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
@@ -3639,7 +3735,7 @@ async function enterClient(client) {
   try { const j = await api('POST', `platform/tenants/${encodeURIComponent(client)}/enter`); homeToken = token; token = j.token; alCounts = null; shown = ''; await loadMe(); tab = 'dashboard'; render(); } catch (e) { warn(e); }
 }
 async function leaveClient() { if (!homeToken) return signOut(); try { await api('POST', 'logout'); } catch { /* it ends by itself */ } token = homeToken; homeToken = ''; alCounts = null; shown = ''; await loadMe(); tab = 'platform'; render(); }
-function signOut() { tourStop(); closeDetail(); asLoaded = false; asInfo = null; asTurns = []; $('as-panel').hidden = true; $('as-fab').hidden = true; prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { tourStop(); closeDetail(); asLoaded = false; asInfo = null; asTurns = []; msgNow = []; msgCanSend = false; msgAt = 0; $('msgbar').hidden = true; $('chg-toast').hidden = true; $('as-panel').hidden = true; $('as-fab').hidden = true; prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {

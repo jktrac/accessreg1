@@ -1481,6 +1481,44 @@ People, Events, Access, Visitors, Reports and Roll call. A tour rings one contro
 Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
 passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
 
+## Messages: banners to users (v0.105.0)
+
+A message shows as a banner at the top of every screen to the users who sign in, and stays in each user's **Messages**
+list (in the menu under their name). There are two senders.
+
+- **The supplier** (signed in to the supplier's own account, Messages): a **general message to every client**, such as
+  planned maintenance, or a message to **chosen clients**, such as billing or a notice about one product. Within those
+  clients it goes to all users, to chosen user types (the account owner and administrators, say), or, for one client,
+  to chosen users. Platform owners and administrators send; a platform technician can look.
+- **A client's administrator** (Messages): to **all users**, **chosen user types** (the client's own user types too), or
+  **individually chosen users**.
+
+**Telling users about a changed setting.** When an administrator saves something on the Settings screen, an offer
+appears: "Saved: Shifts. Do users need to know about this change?" **Tell users** opens the message form with the
+kind "Change" and the setting filled in; the administrator writes what changed and chooses who is told. **Not needed**
+closes the offer, as does half a minute.
+
+- **Kinds**: information, planned maintenance, change, billing, product notice, urgent. Each has its own colour; an
+  urgent message is shown first.
+- **From and until**: a message can wait for its start time and comes off by itself at its end. With no end it shows
+  until it is withdrawn.
+- **Dismiss or confirm**: a user dismisses a message for themselves. With "Each user must press I have read this",
+  there is no plain dismissal, the confirmation is on the audit trail, and the sender sees who has and who has not.
+  The supplier sees counts by client, not the names of a client's users.
+- **Change or withdraw**: a message can be corrected; "Show it again" brings it back for people who had already
+  dismissed it. Withdrawing takes it off every screen at once.
+- Every signed-in user sees and dismisses their own messages, including view-only users, hosts, and users of an account
+  whose licence has lapsed (so a billing message still reaches them). Only an administrator sends.
+- Text is plain text, shown as text. Sending, changing and withdrawing are on the audit trail.
+
+The banner is read when a screen opens (at most once a minute) and every five minutes, so a new message appears within
+minutes, not instantly. Messages are shown inside the system only: they are not emailed. The offer to tell users appears
+on the Settings screen; settings kept on other screens (Users, Devices, alarm settings, visitor pre-registration) do
+not raise it, and the administrator opens Messages there by hand.
+
+- Checked by automated tests (`test/messages.test.ts`) and in a browser on the demo data as supplier, account owner,
+  operator, guard and view-only user. **Not yet tried on a live site.**
+
 ## The assistant (v0.104.0)
 
 The **Assistant** button at the bottom right of every screen opens a panel where a user asks "how do I…?" in their own

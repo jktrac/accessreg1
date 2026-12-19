@@ -27,7 +27,7 @@ function setup() {
 const admin = { actor: 'ann', isAdmin: true }, guard = { actor: 'gus', isAdmin: false };
 
 test('the help topics are sound: each has steps and a screen, and guided tours are ones that exist', () => {
-  const ids = new Set<string>(), tabs = new Set(['people', 'idcards', 'events', 'alarms', 'audit', 'access', 'devices', 'visitors', 'meetingreg', 'reports', 'rollcall', 'board', 'tna', 'shiftreg', 'settings', 'admins', 'account', 'dashboard']);
+  const ids = new Set<string>(), tabs = new Set(['people', 'idcards', 'events', 'alarms', 'audit', 'access', 'devices', 'visitors', 'meetingreg', 'reports', 'rollcall', 'board', 'tna', 'shiftreg', 'settings', 'admins', 'account', 'dashboard', 'messages']);
   for (const t of TOPICS) { assert.ok(!ids.has(t.id), t.id); ids.add(t.id); assert.ok(tabs.has(t.tab), `${t.id}: ${t.tab}`); assert.ok(t.steps.length >= 2 && t.steps.length <= 7, t.id); assert.equal(!!t.cat, t.tab === 'settings', t.id); }
   assert.ok(TOPICS.length >= 35);
 });
@@ -117,3 +117,5 @@ test('the screens: the assistant is on every screen, its settings sit under AI, 
   assert.match(ui, /asLoaded = false; asInfo = null; asTurns = \[\]/, 'signing out clears the conversation');
   assert.doesNotMatch(ui.slice(ui.indexOf('function asPaint'), ui.indexOf('async function render()')), /innerHTML/, 'answers are put on the page as text, never as markup');
 });
+
+test('the assistant knows about messages', () => { assert.equal(match('how do I send a notice to all users')[0].topic.id, 'message-users'); assert.equal(match('tell users about a rule change')[0].topic.id, 'message-users'); });
