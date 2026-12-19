@@ -43,6 +43,8 @@ import type { RecognitionService } from '../recognise.ts';
 import type { PayFormatService } from '../payformats.ts';
 import type { JobCostService } from '../jobcost.ts';
 import type { PersonRuleService } from '../personrules.ts';
+import type { PayScriptService } from '../payscript.ts';
+import type { AssistantService } from '../assistant.ts';
 import { COST_COLUMNS } from '../jobcost.ts';
 import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
@@ -81,6 +83,8 @@ export interface ApiOptions {
   /** The legacy payroll file formats. */ payformats?: PayFormatService;
   /** Job costing: activities, projects, and what each day's hours were for. */ jobcost?: JobCostService;
   /** Time rules for one person where they differ from everyone else's. */ personRules?: PersonRuleService;
+  /** The client's own pay rate rules, written as formulas. */ payscripts?: PayScriptService;
+  /** The help assistant inside the application. */ assistant?: AssistantService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -307,10 +311,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         }
       }
       // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
-      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
-      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings')) need('operator');   // in an emergency anyone who can sign in may tick people off
+      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai', 'assistant'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings') && !(a === 'assistant' && b === 'ask')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
-      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
+      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'assistant' && b === 'ask') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
       const hostOnly = me.hostPersonId;
       if (hostOnly) {
@@ -342,7 +346,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       // supplier-side standing: a static token for the platform tenant counts as an owner, as it always has
       const platform = superAdmin ? me.platform ?? 'owner' : undefined;
       if (lic) {
-        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
+        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key') && !(a === 'assistant' && b === 'ask')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
           ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
@@ -450,6 +454,12 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           return send(200, saved); }
         if (b === 'tenants' && c && d === 'renew' && m === 'POST') return send(200, lic.renew(c, actor));
         if (b === 'levels' && m === 'POST') return send(200, lic.setLevels(body, actor));
+      }
+      if (a === 'assistant' && opts.assistant) {                            // the help assistant: how do I…?, and a draft of a pay rate rule from a description
+        const as = opts.assistant;
+        if (!b && m === 'GET') { const st = as.settings(tenant); return send(200, { enabled: st.enabled, ai: as.aiLive(tenant), topics: st.enabled ? as.topics(url.searchParams.get('tab') ?? undefined) : [] }); }
+        if (b === 'ask' && m === 'POST') return send(200, await as.ask(tenant, body ?? {}, { actor, isAdmin: me.role === 'admin' && !me.readOnly }));
+        if (b === 'settings') { need('admin'); if (m === 'GET') return send(200, { ...as.settings(tenant), allowedBySupplier: as.allowedBySupplier(tenant), live: as.aiLive(tenant) }); if (m === 'POST') { const st = await as.set(tenant, body ?? {}, actor); return send(200, { ...st, allowedBySupplier: as.allowedBySupplier(tenant), live: as.aiLive(tenant) }); } }
       }
       if (a === 'ai' && opts.ai) {
         // The client's half of the double knock: switch the AI connection on, and hand out keys. Admins only.
@@ -776,6 +786,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (!c && m === 'GET') return send(200, view());
           if (!c && m === 'POST') { wrap(() => pf.set(tenant, body, actor)); return send(200, view()); }
           if (c === 'file' && m === 'GET') return send(200, wrap(() => pf.file(tenant, String(q('format') ?? ''), String(q('period') ?? ''), actor, Date.now(), { week: q('week') ?? undefined })));
+        }
+        if (b === 'payscripts' && opts.payscripts) {                         // the client's own pay rate rules: formulas that send a day's hours to a category
+          const ps = opts.payscripts;
+          if (!c && m === 'GET') return send(200, { ...ps.settings(tenant), reference: ps.reference(tenant), canEdit: me.role === 'admin' && !me.readOnly });
+          if (!c && m === 'POST') { need('admin'); return send(200, wrap(() => ps.set(tenant, body ?? {}, actor))); }
+          if (c === 'check' && m === 'POST') return send(200, ps.check(body ?? {}));
+          if (c === 'try' && m === 'POST') { if (scope && !scope.hasPerson(String(body?.personId ?? ''))) throw new HttpError(404, 'no such person'); return send(200, wrap(() => ps.tryOut(tenant, body ?? {}))); }
         }
         if (b === 'personrules' && opts.personRules) {                       // time rules for one person where they differ from everyone else's
           const pr = opts.personRules;
