@@ -118,3 +118,12 @@ test('the screens: a banner bar on every screen, Messages under the user menu, a
   const part = ui.slice(ui.indexOf('/* ---- Messages: banners'), ui.indexOf('/* ---- The assistant: a panel')); assert.ok(part.length > 2000); assert.doesNotMatch(part, /innerHTML/, 'a message is put on the page as text, never as markup');
   assert.match(ui, /msgNow = \[\]; msgCanSend = false; msgAt = 0;/, 'signing out clears the banners');
 });
+
+test('names: the product is TracRegisterOne and its access control part is Access Register', async () => {
+  const fs = await import('node:fs'), ui = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8'), { PRODUCT } = await import('../src/branding.ts');
+  assert.equal(PRODUCT, 'TracRegisterOne'); assert.match(ui, /<title>TracRegisterOne<\/title>/); assert.match(ui, /<span class="wordmark">Trac<b>Register<\/b>One<\/span>/);
+  assert.match(ui, /g === 'access' && licensed\('access'\) \? 'Access Register' : label\(g\)/); assert.match(ui, /k === 'access' \? \(licensed\('access'\) \? 'Access rules' : 'Holidays'\)/); assert.match(ui, /\['access', 'Access Register'\]/);
+  const left = ui.match(/Access Register/g)!.length; assert.ok(left >= 4 && left <= 12, `Access Register now names the access control part only (${left} places)`);
+  for (const f of ['logo.png', 'mark.png', 'favicon.png', 'logo-print.png']) assert.ok(fs.statSync(new URL('../ui/brand/' + f, import.meta.url)).size > 1000, f);
+  const { TOPICS } = await import('../src/assistant.ts'); assert.equal(JSON.stringify(TOPICS).includes('Open Access.'), false);
+});

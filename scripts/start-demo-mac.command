@@ -1,5 +1,5 @@
 #!/bin/bash
-# Access Register: demonstration with sample data (macOS).
+# TracRegisterOne: demonstration with sample data (macOS).
 #
 # Put this file in any folder and double-click it. It downloads the latest version next to this file, builds a sample
 # database (a made-up company: 3 campuses, 100 terminals, 500 employees, contractors, visitors and 90 days of transactions

@@ -48,7 +48,7 @@ export function readPublicKey(text: string): KeyObject {
 /** Check a key's signature and shape. Says why when it is not good. Whether it has run out, or is for another installation, is the caller's to judge. */
 export function verifyLicence(key: string, publicKeys: KeyObject[]): KeyLicence {
   const parts = String(key ?? '').replace(/\s+/g, '').split('.');
-  if (parts.length !== 3 || parts[0] !== PREFIX) throw new KeyError('That is not an Access Register licence key. A key starts with "ARL1." and has three parts.');
+  if (parts.length !== 3 || parts[0] !== PREFIX) throw new KeyError('That is not a TracRegisterOne licence key. A key starts with "ARL1." and has three parts.');
   const body = Buffer.from(`${parts[0]}.${parts[1]}`); let sig: Buffer; try { sig = Buffer.from(parts[2], 'base64url'); } catch { throw new KeyError('The key is damaged. Copy it again, all of it.'); }
   if (!publicKeys.some(k => { try { return verify(null, body, k, sig); } catch { return false; } })) throw new KeyError('The key is not valid: it was changed, cut short, or was not issued by your supplier.');
   let lic: any; try { lic = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { throw new KeyError('The key is damaged. Copy it again, all of it.'); }

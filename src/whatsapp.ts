@@ -14,11 +14,11 @@ import type { Person } from './types.ts';
 export type WaKind = 'arrived' | 'left' | 'overstay' | 'door' | 'test';
 /** The templates to create in WhatsApp Manager (category Utility). Names can be changed per sender; the number of {{n}} parts cannot. */
 export const WA_TEMPLATES: Record<WaKind, { name: string; params: string[]; text: string }> = {
-  arrived: { name: 'visitor_arrived', params: ['visitor', 'time'], text: 'Access Register: your visitor {{1}} has arrived and checked in at {{2}}. Please meet them at reception.' },
-  left: { name: 'visitor_left', params: ['visitor', 'time'], text: 'Access Register: your visitor {{1}} checked out at {{2}}. No reply is needed.' },
-  overstay: { name: 'visitor_overstay', params: ['visitor'], text: 'Access Register: your visitor {{1}} has not checked out by the end of the booked visit. Please check with reception.' },
-  door: { name: 'visitor_door', params: ['visitor', 'what happened', 'time'], text: 'Access Register: movement by your visitor {{1}}. They {{2}} at {{3}}. No reply is needed.' },
-  test: { name: 'access_register_test', params: ['account'], text: 'Access Register: this is a test message for the account {{1}}. WhatsApp notices are working.' },
+  arrived: { name: 'visitor_arrived', params: ['visitor', 'time'], text: 'TracRegisterOne: your visitor {{1}} has arrived and checked in at {{2}}. Please meet them at reception.' },
+  left: { name: 'visitor_left', params: ['visitor', 'time'], text: 'TracRegisterOne: your visitor {{1}} checked out at {{2}}. No reply is needed.' },
+  overstay: { name: 'visitor_overstay', params: ['visitor'], text: 'TracRegisterOne: your visitor {{1}} has not checked out by the end of the booked visit. Please check with reception.' },
+  door: { name: 'visitor_door', params: ['visitor', 'what happened', 'time'], text: 'TracRegisterOne: movement by your visitor {{1}}. They {{2}} at {{3}}. No reply is needed.' },
+  test: { name: 'tracregisterone_test', params: ['account'], text: 'TracRegisterOne: this is a test message for the account {{1}}. WhatsApp notices are working.' },
 };
 export interface WaSender { phoneNumberId: string; token: string; apiVersion: string; language: string; /** Put in front of a number written the local way (082…): 27 for South Africa. */ countryCode: string; templates: Record<string, string> }
 export interface WaSettings { enabled: boolean; /** Also send a message at every door the visitor enters or leaves by. Off by default: each one is charged. */ doors: boolean }

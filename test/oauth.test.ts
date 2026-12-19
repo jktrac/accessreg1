@@ -71,7 +71,7 @@ test('sign-in for assistants: discovery, registration, the sign-in and consent p
   assert.equal(first.status, 401); assert.equal(first.headers.get('www-authenticate'), `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp", scope="read"`);
   for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
     const r = await fetch(base + p); assert.equal(r.headers.get('access-control-allow-origin'), '*');
-    assert.deepEqual(await r.json(), { resource: base + '/mcp', authorization_servers: [base], scopes_supported: ['read'], bearer_methods_supported: ['header'], resource_name: 'Access Register' });
+    assert.deepEqual(await r.json(), { resource: base + '/mcp', authorization_servers: [base], scopes_supported: ['read'], bearer_methods_supported: ['header'], resource_name: 'TracRegisterOne' });
   }
   const meta = (await (await fetch(base + '/.well-known/oauth-authorization-server')).json()) as any;
   assert.deepEqual([meta.issuer, meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint, meta.code_challenge_methods_supported, meta.token_endpoint_auth_methods_supported, meta.client_id_metadata_document_supported, meta.authorization_response_iss_parameter_supported, meta.grant_types_supported],
@@ -92,7 +92,7 @@ test('sign-in for assistants: discovery, registration, the sign-in and consent p
   const q = { client_id: reg.json.client_id, redirect_uri: CLAUDE, response_type: 'code', state: 'st-1 &=?', code_challenge: challenge, code_challenge_method: 'S256', resource: base + '/mcp', scope: 'read offline_access' };
   const open = async (over: Record<string, string | undefined>) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ ...q, ...over })) if (v !== undefined) p.set(k, v); const r = await fetch(base + '/oauth/authorize?' + p, { redirect: 'manual' }); return { status: r.status, text: await r.text(), to: r.headers.get('location') ? new URL(r.headers.get('location')!) : undefined, csp: r.headers.get('content-security-policy') ?? '', frame: r.headers.get('x-frame-options') }; };
   const page = await open({});
-  assert.equal(page.status, 200); assert.ok(page.text.includes('Connect Claude to Access Register') && page.text.includes('name="state" value="st-1 &amp;=?"') && page.text.includes('/brand/logo.png'));
+  assert.equal(page.status, 200); assert.ok(page.text.includes('Connect Claude to TracRegisterOne') && page.text.includes('name="state" value="st-1 &amp;=?"') && page.text.includes('/brand/logo.png'));
   assert.ok(page.csp.includes("default-src 'none'") && page.csp.includes("frame-ancestors 'none'") && page.frame === 'DENY' && !page.text.includes('<script'));
   for (const over of [{ client_id: 'arc_doesnotexist00' }, { client_id: undefined }, { redirect_uri: 'https://evil.example/cb' }, { redirect_uri: CLAUDE + '?x=1' }, { redirect_uri: undefined }, { client_id: 'https://unknown.example/client.json' }]) {
     const r = await open(over); assert.deepEqual([r.status, r.to], [400, undefined], JSON.stringify(over)); assert.ok(r.text.includes('Nothing was shared'));
@@ -120,7 +120,7 @@ test('sign-in for assistants: discovery, registration, the sign-in and consent p
   // 5. the consent page says who and where; cancel tells the assistant no
   const role = s.roles.save(T, { name: 'Cape Town desk', base: 'viewer', access: Object.fromEntries(Object.keys(AREAS).map(k => [k, 'view'])), areas: ['cpt'] }, 'boss');
   const seen = await s.authorise(q, undefined, 'viewer', 'deny'), consent = seen.signed.text;
-  assert.ok(consent.includes('Allow Claude to read from Access Register?') && consent.includes('<dd id="where">claude.ai<') && consent.includes('not checked') && consent.includes('Cape Town desk') && consent.includes('signed in as boss for the account acme'));
+  assert.ok(consent.includes('Allow Claude to read from TracRegisterOne?') && consent.includes('<dd id="where">claude.ai<') && consent.includes('not checked') && consent.includes('Cape Town desk') && consent.includes('signed in as boss for the account acme'));
   assert.ok((seen.signed.headers.get('content-security-policy') ?? '').includes("form-action 'self' https://claude.ai;"), 'the form may be sent on to the checked address only');
   assert.deepEqual([seen.done!.status, seen.to!.searchParams.get('error'), seen.to!.searchParams.get('code'), seen.to!.searchParams.get('state')], [303, 'access_denied', null, 'st-1 &=?']);
   const stale = await s.form('/oauth/authorize', { step: 'decide', ticket: /name="ticket" value="([^"]+)"/.exec(consent)![1], role: 'viewer', decision: 'allow' });

@@ -55,11 +55,11 @@ test('Telegram notices: a bot is set up, a host joins by a personal link, and ge
   // the old link no longer works; the new one does, from a private chat only
   fake.says(555, '/start ' + code(l1.url)); fake.says(-900, '/start ' + code(l2.url), 'group'); assert.deepEqual(await tg.poll(), { linked: 0, sent: 0, failed: 0 }); assert.match(fake.sent.at(-1)!.text, /no longer valid/);
   fake.says(555, '/start ' + code(l2.url)); assert.equal((await tg.poll()).linked, 1);
-  assert.deepEqual([store.getPerson('acme', hana.id)!.telegramChatId, store.getPerson('acme', hana.id)!.telegramName, fake.sent.at(-1)], ['555', 'Hana Host', { chat: 555, text: 'Thank you, Hana. You will now get Access Register notices about your visitors here. Send /stop to end them.' }]);
+  assert.deepEqual([store.getPerson('acme', hana.id)!.telegramChatId, store.getPerson('acme', hana.id)!.telegramName, fake.sent.at(-1)], ['555', 'Hana Host', { chat: 555, text: 'Thank you, Hana. You will now get TracRegisterOne notices about your visitors here. Send /stop to end them.' }]);
   assert.equal((await tg.poll()).linked, 0, 'an update is handled once'); fake.says(555, '/start ' + code(l2.url)); await tg.poll(); assert.match(fake.sent.at(-1)!.text, /no longer valid/, 'a link works once');
   // a visitor checks in: she is told on Telegram
   await book(); assert.match(store.listNotifications('acme')[0].status, /Telegram queued/); assert.deepEqual(await tg.poll(), { linked: 0, sent: 1, failed: 0 });
-  assert.deepEqual([fake.sent.at(-1)!.chat, /^Access Register: your visitor Vera Visitor has arrived and checked in at .+\. Please meet them at reception\.$/.test(fake.sent.at(-1)!.text)], ['555', true]);
+  assert.deepEqual([fake.sent.at(-1)!.chat, /^TracRegisterOne: your visitor Vera Visitor has arrived and checked in at .+\. Please meet them at reception\.$/.test(fake.sent.at(-1)!.text)], ['555', true]);
   assert.deepEqual((await call(boss, 'GET', 'settings/telegram')).json.log.map((x: any) => [x.to, x.result]), [['Hana Host', 'sent']]);
   // a test message, and something else typed at the bot
   assert.equal((await call(oper, 'POST', `people/${hana.id}/telegram/test`)).status, 200); await tg.poll(); assert.match(fake.sent.at(-1)!.text, /this is a test message/);

@@ -217,7 +217,7 @@ test('Time Register Business and Business Plus: terminals, enrolment and hours w
   const tok = ((await (await fetch(url + 'login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'acme', username: 'boss', password: PW }) })).json()) as any).token as string;
   const call = async (m: string, path: string, body?: any) => { const r = await fetch(url + path, { method: m, headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
   for (const [path, body] of [['groups', { name: 'G', areaIds: ['yard'] }], ['schedules', { name: 'S' }], ['profiles', { name: 'P', groupIds: [] }]] as const) {
-    const r = await call('POST', path, body); assert.equal(r.status, 403, path); assert.match(r.json.error, /Access control.* is not part of your licence \(Time Register Business\)/);
+    const r = await call('POST', path, body); assert.equal(r.status, 403, path); assert.match(r.json.error, /Access Register \(access control\).* is not part of your licence \(Time Register Business\)/);
     assert.equal((await call('GET', path)).status, 200, path + ' can still be read');
   }
   assert.equal((await call('GET', 'tna/shifts')).status, 200); assert.equal((await call('POST', 'people', { firstName: 'New', lastName: 'Starter' })).status, 201);

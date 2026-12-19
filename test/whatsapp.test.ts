@@ -33,7 +33,7 @@ test('whatsapp: numbers, templates that Meta will accept, and a sender whose tok
   const { wa, store } = world();
   for (const [bad, why] of [[{ phoneNumberId: '+27 82 555 0101', token: TOKEN }, /phone number ID/], [{ phoneNumberId: '1065403', token: 'short' }, /access token/], [{ ...sender, apiVersion: 'latest' }, /API version/], [{ ...sender, language: 'English' }, /language/], [{ ...sender, countryCode: '0' }, /country code/], [{ ...sender, templates: { arrived: 'Visitor Arrived!' } }, /template names/]] as const) assert.throws(() => wa.setSender(T, bad, 'boss'), why);
   const shown = wa.setSender(T, { ...sender, countryCode: '+27' }, 'boss');
-  assert.deepEqual(shown, { phoneNumberId: '106540352242922', apiVersion: 'v25.0', language: 'en', countryCode: '27', templates: { arrived: 'visitor_arrived', left: 'visitor_left', overstay: 'visitor_overstay', door: 'visitor_door', test: 'access_register_test' }, hasToken: true });
+  assert.deepEqual(shown, { phoneNumberId: '106540352242922', apiVersion: 'v25.0', language: 'en', countryCode: '27', templates: { arrived: 'visitor_arrived', left: 'visitor_left', overstay: 'visitor_overstay', door: 'visitor_door', test: 'tracregisterone_test' }, hasToken: true });
   assert.equal(JSON.stringify([shown, store.auditLog(T), store.getSetting(T, 'whatsapp.sender'), store.getSetting(T, 'whatsapp.token')]).includes(TOKEN), false, 'not on screen, not in the audit trail, and encrypted in the database');
   assert.equal(wa.sender(T)!.token, TOKEN);
   assert.equal(wa.setSender(T, { phoneNumberId: '106540352242922', language: 'en_US', templates: { arrived: 'host_visitor_here' } }, 'boss').templates.arrived, 'host_visitor_here'); assert.equal(wa.sender(T)!.token, TOKEN, 'an empty token box keeps the saved one');
@@ -68,7 +68,7 @@ test('whatsapp notices: only to hosts who agreed, through the account\'s own sen
   assert.deepEqual([calls[0].url, calls[0].token], ['https://graph.facebook.com/v25.0/106540352242922/messages', TOKEN]);
   const b = calls[0].body; assert.deepEqual([b.messaging_product, b.recipient_type, b.to, b.type, b.template.name, b.template.language], ['whatsapp', 'individual', '27825550101', 'template', 'visitor_arrived', { code: 'en' }]);
   assert.equal(b.template.components[0].type, 'body'); assert.equal(b.template.components[0].parameters[0].text, 'Vic Visitor'); assert.match(b.template.components[0].parameters[1].text, /^\d\d:\d\d$/);
-  assert.ok(store.waLog(T)[0].sentAt && /^Access Register: your visitor Vic Visitor has arrived and checked in at \d\d:\d\d\. Please meet them at reception\.$/.test(store.waLog(T)[0].text));
+  assert.ok(store.waLog(T)[0].sentAt && /^TracRegisterOne: your visitor Vic Visitor has arrived and checked in at \d\d:\d\d\. Please meet them at reception\.$/.test(store.waLog(T)[0].text));
   assert.deepEqual(await wa.pump(), { sent: 0, failed: 0 }, 'sent once');
   assert.equal(wa.billedThisMonth(T), 1, 'counted for the supplier, who pays Meta');
 
@@ -121,7 +121,7 @@ test('whatsapp over the API: admins only, a licensed module, a test message, and
   assert.deepEqual((await call(boss, 'POST', 'settings/whatsapp', { enabled: true, doors: false })).json.settings, { enabled: true, doors: false });
   const sent = await call(boss, 'POST', 'settings/whatsapp/test', { to: '082 555 0101' }); assert.deepEqual([sent.status, sent.json.result], [200, 'queued for …0101']);
   assert.equal((await call(boss, 'POST', 'settings/whatsapp/test', { to: 'not a number' })).status, 400);
-  await wa.pump(); const after = (await call(boss, 'GET', 'settings/whatsapp')).json; assert.deepEqual([after.log.length, after.log[0].kind, !!after.log[0].sentAt, after.billedThisMonth, after.log[0].text], [1, 'test', true, 1, 'Access Register: this is a test message for the account acme. WhatsApp notices are working.']);
+  await wa.pump(); const after = (await call(boss, 'GET', 'settings/whatsapp')).json; assert.deepEqual([after.log.length, after.log[0].kind, !!after.log[0].sentAt, after.billedThisMonth, after.log[0].text], [1, 'test', true, 1, 'TracRegisterOne: this is a test message for the account acme. WhatsApp notices are working.']);
   // who may not
   assert.deepEqual([(await call(await login('acme', 'oper'), 'GET', 'settings/whatsapp')).status, (await call(tech, 'GET', 'settings/whatsapp')).status, (await call(tech, 'POST', 'settings/whatsapp/sender', sender)).status, (await call(tech, 'POST', 'settings/whatsapp/test', { to: '0825550101' })).status], [403, 200, 403, 403]);
   const no = await call(small, 'POST', 'settings/whatsapp', { enabled: true, doors: false }); assert.equal(no.status, 403); assert.match(no.json.error, /WhatsApp notices/);

@@ -1,4 +1,4 @@
-// A small PostgreSQL client: just what Access Register needs, with no package to install.
+// A small PostgreSQL client: just what TracRegisterOne needs, with no package to install.
 // Speaks the server's wire protocol (version 3): TLS, password sign-in (SCRAM-SHA-256, MD5 or clear text), and statements with parameters.
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';

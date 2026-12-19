@@ -79,7 +79,7 @@ export class VirdiHub {
     this.port = port;
     return new Promise(done => {
       const srv = net.createServer(sock => this.accept(sock));
-      srv.on('error', e => { this.problem = `Access Register cannot listen for VIRDI terminals on port ${port}: ${(e as any).code === 'EADDRINUSE' ? 'another program (UNIS?) is using that port on this computer' : e.message}`; if (this.server === srv) this.server = undefined; done(); });
+      srv.on('error', e => { this.problem = `TracRegisterOne cannot listen for VIRDI terminals on port ${port}: ${(e as any).code === 'EADDRINUSE' ? 'another program (UNIS?) is using that port on this computer' : e.message}`; if (this.server === srv) this.server = undefined; done(); });
       srv.listen(port, () => { this.problem = undefined; const a = srv.address(); if (a && typeof a === 'object') this.port = a.port; done(); });
       srv.unref(); this.server = srv;
       this.timer = setInterval(() => this.tick(), 5_000); this.timer.unref();

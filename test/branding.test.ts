@@ -42,7 +42,7 @@ test('branding: the name and logo are printed on PDF reports and served to the p
   const store = new Store(), svc = new AccessService(store, { async driverFor() { throw new Error('none'); } } as any, [1]), reports = new ReportService(store), auth = new AuthService(store);
   svc.savePerson(T, { firstName: 'Ann', lastName: 'Test' });
   const plain = reportPdf(store, T, runReport({ store, reports }, T, 'masterfile'));
-  assert.ok(xrefOk(plain) && plain.includes('/Subtype /Image') && plain.includes('/Width 520') && plain.includes('/Producer'), 'no client logo: the Access Register logo is printed instead');
+  assert.ok(xrefOk(plain) && plain.includes('/Subtype /Image') && plain.includes('/Width 520') && plain.includes('/Producer'), 'no client logo: the TracRegisterOne logo is printed instead');
   setBranding(store, T, { name: '  Trac-Tech Access Systems ', logo: fx('logo-rgba.png') }, 'adm');
   assert.deepEqual([getBranding(store, T).name, getBranding(store, T).logo?.width], ['Trac-Tech Access Systems', 240]);
   const pdf = reportPdf(store, T, runReport({ store, reports }, T, 'masterfile')), raw = pdf.toString('latin1');

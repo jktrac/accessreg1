@@ -1,4 +1,4 @@
-// The MCP endpoint: how a client's AI assistant asks Access Register questions.
+// The MCP endpoint: how a client's AI assistant asks TracRegisterOne questions.
 //
 // One URL (/mcp), POST only, JSON in and JSON out. It speaks the current stateless revision of the Model Context Protocol
 // (2026-07-28: every request carries its own version, no handshake) and also answers assistants that still open with the
@@ -103,8 +103,8 @@ const TOOLS: Tool[] = [
 /** Filter names as the tools call them. */
 const ARG_OF: Record<string, string> = { userId: 'person_id', deviceId: 'terminal_id', areaId: 'area', type: 'event', personKind: 'person_type' };
 
-const serverInfo = (d: McpDeps) => ({ name: 'access-register', title: 'Access Register', version: d.version });
-const INSTRUCTIONS = 'Access Register is an access control and time & attendance system. This connection is read-only: it can look up who is on site, people, terminals, events and reports, and cannot change anything. '
+const serverInfo = (d: McpDeps) => ({ name: 'tracregisterone', title: 'TracRegisterOne', version: d.version });
+const INSTRUCTIONS = 'TracRegisterOne is an access control and time & attendance system. This connection is read-only: it can look up who is on site, people, terminals, events and reports, and cannot change anything. '
   + 'It sees only what the user type behind its key may see. Dates and times are in the site\'s own time zone, given with each answer. Start with list_reports to see which reports exist.';
 const listed = (c: Ctx) => TOOLS.filter(t => t.on(c)).map(t => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
 
@@ -147,7 +147,7 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, deps:
   catch (e: any) {
     const st = e instanceof HttpError ? e.status : 500;
     // A 401 tells an assistant that can sign in where to find out how. One with a bad or expired token is told so, and renews it.
-    const challenge = deps.resourceMetadata ? `Bearer resource_metadata="${deps.resourceMetadata}", scope="read"` + (presented ? ', error="invalid_token"' : '') : 'Bearer realm="Access Register"';
+    const challenge = deps.resourceMetadata ? `Bearer resource_metadata="${deps.resourceMetadata}", scope="read"` + (presented ? ', error="invalid_token"' : '') : 'Bearer realm="TracRegisterOne"';
     return send(st, { error: st === 500 ? 'internal error' : e.message }, st === 401 ? { 'www-authenticate': challenge } : {});
   }
 

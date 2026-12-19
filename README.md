@@ -1,4 +1,15 @@
-# Access Register
+# TracRegisterOne
+
+**Names (v0.108.0).** The product is **TracRegisterOne** (short: TR1). It was called Access Register until v0.107.0.
+Its parts keep names of their own: **Access Register** is the access control part (locations, schedules, access groups
+and profiles, anti-passback), **Time Register** is time and attendance, **Shift Register** is the roster, and the last
+two together are **WFM**. In the menu, Access Register opens its dashboard and the screen **Access rules**.
+
+What did not change, so that existing installations and keys keep working: the server settings (`ACCESSCTL_…`), the
+package name, the database, and licence keys (`ARL1.…`). What did change for anything connected from outside: webhook
+headers are now `x-tracregisterone-event`, `-delivery` and `-signature`; the AI connection names itself
+`tracregisterone`; and the WhatsApp message templates now begin "TracRegisterOne:" and the test template is
+`tracregisterone_test`, so templates approved by Meta under the old wording must be submitted again.
 Vendor-neutral access control core. Run tests: `npm test` (Node 22.18+, no dependencies).
 - src/types.ts        domain model (tenant-scoped), normalised events, driver capabilities
 - src/drivers/        DeviceDriver contract, registry, host (local now; remote site-agent later), simulator
@@ -424,7 +435,7 @@ Hosted assistants such as Claude do not take a pasted key. They send the person 
 **What the client's administrator does**
 
 1. In Claude: add a custom connector with the address `https://<your server>/mcp`, then choose Connect.
-2. Claude opens the Access Register sign-in page. Sign in as an administrator of the account (2FA code if used).
+2. Claude opens the TracRegisterOne sign-in page. Sign in as an administrator of the account (2FA code if used).
 3. The next page says which app is asking and where you will be sent afterwards. Pick the user type the assistant acts as, then Allow.
 4. The assistant is listed under Settings > "AI connection" > "Assistants that signed in", with who allowed it, when it was last used and a Disconnect button.
 
@@ -444,7 +455,7 @@ Hosted assistants such as Claude do not take a pasted key. They send the person 
 
 **How it works (for whoever maintains it)**
 
-- Access Register is both the protected resource (`/mcp`) and the authorization server (`/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`). A request to `/mcp` without a valid token gets `401` with `WWW-Authenticate: Bearer resource_metadata="…"`; discovery is at `/.well-known/oauth-protected-resource/mcp` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414).
+- TracRegisterOne is both the protected resource (`/mcp`) and the authorization server (`/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`). A request to `/mcp` without a valid token gets `401` with `WWW-Authenticate: Bearer resource_metadata="…"`; discovery is at `/.well-known/oauth-protected-resource/mcp` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414).
 - Follows the MCP authorization rules (2025-06-18, 2025-11-25 and 2026-07-28): authorization code with PKCE S256 only, public clients only, tokens bound to this server's `/mcp` address (RFC 8707) and checked on every call, the `iss` value on the way back (RFC 9207), refresh tokens replaced at every use.
 - Who is asking is established in one of two ways. **Client ID Metadata Document**: the assistant's id is an https address where it publishes its name and return addresses; this server fetches it. **Dynamic registration** (RFC 7591, now deprecated in the MCP rules but still what many assistants use): the assistant registers a name and return addresses. Claude uses the first when the server offers it and otherwise the second.
 - Fetching a document from an address a stranger supplies is guarded: https only, public addresses only (never this server, the local network or cloud metadata addresses), the checked address is the one connected to, no redirects followed, 64 KB and 5 seconds at most, results remembered so it cannot be made to fetch in a loop.
@@ -566,12 +577,12 @@ Settings > "Company name and logo" (admins). Each tenant sets its own.
 
 ## Single sign-on for users (Microsoft, Google, OpenID Connect)
 
-Users can sign in with their organisation's own sign-in instead of a password kept in Access Register. An Enterprise module. Set up under **Settings > Single sign-on for users** by the account owner or a system admin; the card lists the steps to take at Microsoft Entra ID, Google Workspace or another OpenID Connect provider (Okta, Keycloak, AD FS and others), and shows the redirect URI to enter there.
+Users can sign in with their organisation's own sign-in instead of a password kept in TracRegisterOne. An Enterprise module. Set up under **Settings > Single sign-on for users** by the account owner or a system admin; the card lists the steps to take at Microsoft Entra ID, Google Workspace or another OpenID Connect provider (Okta, Keycloak, AD FS and others), and shows the redirect URI to enter there.
 
-- **Who a person is** comes from the email address on their user account (Users screen). Signing in never creates a user: no account with that address, no entry. The user type and rights stay as set in Access Register.
+- **Who a person is** comes from the email address on their user account (Users screen). Signing in never creates a user: no account with that address, no entry. The user type and rights stay as set in TracRegisterOne.
 - **On the sign-in page** the user fills in the account name and presses **Sign in with single sign-on**. Each account also has a direct link, `/sso/start?tenant=<account>`, shown in the settings.
 - **Passwords off** (optional): everyone must use single sign-on, except the account owner, who can always sign in with a password so there is a way in when the provider is down or the client secret has expired.
-- **2FA**: with single sign-on the 2FA code of Access Register is not asked. The second step is the provider's job; switch multi-factor sign-in on there.
+- **2FA**: with single sign-on the 2FA code of TracRegisterOne is not asked. The second step is the provider's job; switch multi-factor sign-in on there.
 - **Email domains** (optional): only addresses from the listed domains may sign in. Recommended with Google.
 
 What is checked on every sign-in: the standard authorization-code flow with PKCE, state and nonce; the provider's signature on its answer (RS256 or ES256, against the keys the provider publishes); that the answer comes from the configured issuer, is meant for this application, has not expired and belongs to this very sign-in attempt; and that the provider has not marked the email address as unconfirmed. The first single sign-on ties the user account to that identity at the provider; a different identity that later turns up with the same email address is refused until an admin presses **Reset SSO link** on the Users screen (changing the account's email address also clears the tie). Microsoft's shared issuers (`common`, `organizations`) are refused, because they accept sign-ins from any Microsoft customer: use your own directory's issuer. The client secret is stored encrypted and never shown again. Failed attempts and their reasons are in the audit log (`login.sso_fail`).
@@ -582,7 +593,7 @@ Microsoft and Google accept a redirect URI on plain http only for `localhost`. F
 
 ## Licence keys for on-premises installations
 
-Where the customer runs Access Register on their own server, there is no supplier tenant to set the licence from. Instead the supplier issues a **signed licence key**, and the customer pastes it in under **Settings > Licence key**.
+Where the customer runs TracRegisterOne on their own server, there is no supplier tenant to set the licence from. Instead the supplier issues a **signed licence key**, and the customer pastes it in under **Settings > Licence key**.
 
 How it works: the supplier holds a private key and signs each licence with it (Ed25519). The installation holds only the matching public key. It can check a key, but nobody at the customer can make one or alter one: changing a single character, such as the number of people or the end date, makes the key invalid.
 
@@ -679,13 +690,13 @@ Still there from before: a schedule's own *extra closed dates* (for a company sh
 
 ## PostgreSQL
 
-By default the data is in one SQLite file, which suits a single site well. For a hosted service, or where the customer's IT department wants the data in a database server they already run and back up, Access Register can keep its data in **PostgreSQL** instead. It has been tested on PostgreSQL 16 only; other recent versions should behave the same but have not been tried.
+By default the data is in one SQLite file, which suits a single site well. For a hosted service, or where the customer's IT department wants the data in a database server they already run and back up, TracRegisterOne can keep its data in **PostgreSQL** instead. It has been tested on PostgreSQL 16 only; other recent versions should behave the same but have not been tried.
 
 ```
 ACCESSCTL_DATABASE_URL=postgres://user:password@host:5432/database
 ```
 
-- Nothing extra is installed: the PostgreSQL client is part of Access Register. The tables are created at the first start. The database user needs rights to create tables in the database (or in the schema named below).
+- Nothing extra is installed: the PostgreSQL client is part of TracRegisterOne. The tables are created at the first start. The database user needs rights to create tables in the database (or in the schema named below).
 - **Encryption of the connection**: for any host other than the same machine, the connection must be encrypted or the app does not start (`sslmode=require` is the default). `?sslmode=verify-full&sslrootcert=/path/ca.pem` also checks the server's certificate and name, which is what to use over the internet (for Amazon RDS, download Amazon's certificate bundle and name it there). `?sslmode=disable` switches encryption off, for a private network you trust. The start-up log says whether the connection is encrypted.
 - **Sign-in to the database**: SCRAM-SHA-256 (PostgreSQL's default), MD5 or a plain password. A password with characters such as `@ / : #` must be percent-encoded in the address, or leave it out of the address and set `ACCESSCTL_DATABASE_PASSWORD`.
 - `?schema=name` keeps all tables in a schema of that name instead of `public`.
@@ -806,7 +817,7 @@ A schedule is an access time zone: the times at which people may transact. Acces
 
 A terminal enforces a schedule only if its driver supports it.
 
-**Uni-Ubi uFace terminals** hold no weekly schedules, only a few time windows per person that apply every day. So with **Enforce schedules on this terminal** ticked (Devices > Edit), Access Register works out each person's allowed times for today from every schedule that gives them that terminal, sends them (`person/createPasstime`), and sends the next day's just after midnight, site time.
+**Uni-Ubi uFace terminals** hold no weekly schedules, only a few time windows per person that apply every day. So with **Enforce schedules on this terminal** ticked (Devices > Edit), TracRegisterOne works out each person's allowed times for today from every schedule that gives them that terminal, sends them (`person/createPasstime`), and sends the next day's just after midnight, site time.
 
 - A band that began yesterday and runs past midnight counts for this morning. A holiday in a schedule gives no time that day.
 - A person who also has a group with no schedule is not restricted, and any windows are taken off the terminal.
@@ -903,11 +914,11 @@ A host can be told on WhatsApp, beside the email, when their visitor checks in, 
 
 | Template name | Body |
 |---|---|
-| `visitor_arrived` | Access Register: your visitor {{1}} has arrived and checked in at {{2}}. Please meet them at reception. |
-| `visitor_left` | Access Register: your visitor {{1}} checked out at {{2}}. No reply is needed. |
-| `visitor_overstay` | Access Register: your visitor {{1}} has not checked out by the end of the booked visit. Please check with reception. |
-| `visitor_door` | Access Register: movement by your visitor {{1}}. They {{2}} at {{3}}. No reply is needed. |
-| `access_register_test` | Access Register: this is a test message for the account {{1}}. WhatsApp notices are working. |
+| `visitor_arrived` | TracRegisterOne: your visitor {{1}} has arrived and checked in at {{2}}. Please meet them at reception. |
+| `visitor_left` | TracRegisterOne: your visitor {{1}} checked out at {{2}}. No reply is needed. |
+| `visitor_overstay` | TracRegisterOne: your visitor {{1}} has not checked out by the end of the booked visit. Please check with reception. |
+| `visitor_door` | TracRegisterOne: movement by your visitor {{1}}. They {{2}} at {{3}}. No reply is needed. |
+| `tracregisterone_test` | TracRegisterOne: this is a test message for the account {{1}}. WhatsApp notices are working. |
 
 3. Signed in to the supplier's account: Settings > "WhatsApp notices to hosts" > enter the phone number ID and the token, Save sender, then "Send a test message" to your own phone.
 
@@ -963,7 +974,7 @@ A meeting room in Microsoft 365 is matched to the terminals at its door. When so
 - **If Microsoft cannot be reached**, the meetings last read stay in force and the fault is shown under Settings.
 - **Private meetings** are shown as "Private meeting": the subject is not kept.
 
-What the client's Microsoft 365 administrator sets up: an app registration with the Microsoft Graph application permission `Calendars.Read` (admin consent given; it can be limited to the room mailboxes with an application access policy) and a client secret. The directory (tenant) ID, application (client) ID and secret are entered under Settings, Meetings; the secret is stored encrypted and never shown again. "Test the connection" signs in and reads the first room's calendar. Access Register only reads calendars; it writes nothing to Microsoft.
+What the client's Microsoft 365 administrator sets up: an app registration with the Microsoft Graph application permission `Calendars.Read` (admin consent given; it can be limited to the room mailboxes with an application access policy) and a client secret. The directory (tenant) ID, application (client) ID and secret are entered under Settings, Meetings; the secret is stored encrypted and never shown again. "Test the connection" signs in and reads the first room's calendar. TracRegisterOne only reads calendars; it writes nothing to Microsoft.
 
 It is in the Enterprise level and needs access control. It has been tested against a stand-in for Microsoft Graph only, not yet against a real Microsoft 365 account or a real terminal.
 
@@ -984,7 +995,7 @@ Everything is the client's choice, under **Visitor pre-registration** on the Vis
 - **Induction:** on or off, built with the induction tool on the same card. An induction is a heading, optional opening words, any number of **parts** (each a heading and what the visitor must know), an optional link to a video or document, and optional **questions**, each with two to six answers and the right one ticked. "Start from an example" loads a ready-made induction for an office, a warehouse or distribution centre, or a construction site, to adapt. The client sets how many questions must be right (all, unless a number is given) and **how many days an induction stays valid**: a visitor with the same email address is not asked again within that time. An induction that is reworded must be done again. A visitor who gets too few right is told the score and asked to read it again; which answers were wrong is not said.
 - **Where to come:** the site's address, parking instructions and an optional map link, shown on the visitor's page and in their email. For a visit made from a Teams or Outlook meeting, the meeting room, building and floor are shown too.
 - **QR code for the entrance:** off, or shown on the visitor's page once they have registered. The code holds a nine-digit number, which is given to the terminals as the visitor's card when they are checked in, so a QR scanner at the entrance reads it like a card. Either it works **after reception has checked the visitor in**, or it works **without reception**: a visitor who has pre-registered is then checked in automatically when their visit starts, and their host is told.
-- **Vehicle registration** can be not asked, optional or required. Make it required where vehicles are let in by number plate recognition; it is kept on the visit and shown to reception. Access Register does not yet pass it to a number plate system.
+- **Vehicle registration** can be not asked, optional or required. Make it required where vehicles are let in by number plate recognition; it is kept on the visit and shown to reception. TracRegisterOne does not yet pass it to a number plate system.
 
 Reception sees "Done" (with the vehicle registration, if given) or "Not yet" against each visit, with a **Copy link** button to send the link by WhatsApp or any other way. When and what the visitor accepted is kept on the visit and in the audit trail.
 
@@ -1017,9 +1028,9 @@ It is part of the Visitors module and needs access control, so it is not offered
 - Not built: changing the order of the parts, a different convention per report, free text between parts, naming of the database backup files and the people import template.
 
 ## Product branding
-- The product is **Access Register**: its logo is on the sign-in page, its mark and name in the header of every page, and it is the browser tab icon. Colours come from the logo: deep navy header, bright blue for buttons and the active tab, lighter blue for highlights. Light and dark mode both follow it.
+- The product is **TracRegisterOne**: its logo is on the sign-in page, its mark and name in the header of every page, and it is the browser tab icon. Colours come from the logo: deep navy header, bright blue for buttons and the active tab, lighter blue for highlights. Light and dark mode both follow it.
 - The client's own name and logo (Settings, "Company name and logo") sit beside the product's in the header, on a white plate so any logo stays readable on the navy bar. They are separate things: a client can never replace the product logo.
-- PDF reports print the client's logo when they have set one, and the Access Register logo when they have not. The footer always names Access Register. Emails are signed "Access Register".
+- PDF reports print the client's logo when they have set one, and the TracRegisterOne logo when they have not. The footer always names TracRegisterOne. Emails are signed "TracRegisterOne".
 - Files: `ui/brand/logo.png` (sign-in page), `mark.png` (header), `favicon.png`, `logo-print.png` (PDFs, on white). To change the artwork, replace those four files.
 
 ## Certificates, medicals, inductions and permits
@@ -1110,11 +1121,11 @@ Information Officer's job; this is a tool for carrying the decision out.
 
 ## VIRDI terminals (stages 1 and 2)
 
-Access Register talks to VIRDI / UNION terminals in their own protocol, with no Windows program in between. This was read from two network captures of one UBio-X Face Pro (firmware 61.01-070.00) and is **not yet run against a real terminal**; every message it sends is byte for byte what UNIS sent in those captures.
+TracRegisterOne talks to VIRDI / UNION terminals in their own protocol, with no Windows program in between. This was read from two network captures of one UBio-X Face Pro (firmware 61.01-070.00) and is **not yet run against a real terminal**; every message it sends is byte for byte what UNIS sent in those captures.
 
 | Works | Not yet |
 |---|---|
-| The terminal signs on and shows as online, with model, firmware and hardware (MAC) address | Faces, fingerprints and PINs from Access Register |
+| The terminal signs on and shows as online, with model, firmware and hardware (MAC) address | Faces, fingerprints and PINs from TracRegisterOne |
 | Its clock is set, in the zone chosen for it, each time it signs on | Schedules and access groups on the terminal |
 | Live events: who, when, by card, fingerprint, face or PIN, granted or refused | The snapshot photo the terminal takes at each event (received, not kept) |
 | An unknown card is recorded with its number, so it can be given to a person | QR codes, messages on the terminal's screen |
@@ -1126,16 +1137,16 @@ How people are handled:
 - The terminal knows a person by a number of up to 8 digits. That number is the person's **user number**. Events are matched the same way.
 - A person is on the terminal only while they are active and have a card. Their name is sent in plain letters, 15 at most.
 - **Card numbers.** The two terminal families write the same card differently: a Uni-Ubi terminal as a decimal number (3207779226), a VIRDI terminal as 8 hexadecimal characters with the bytes the other way round (9AD332BF). Keep the decimal form on a person's record; it is converted for each terminal, and an unknown card swiped at a VIRDI terminal is recorded in the decimal form too. A number typed in the VIRDI form is understood when it has a letter in it, or `0x` in front.
-- **A user who was already on the terminal is never overwritten or removed**, whether enrolled at the terminal or by UNIS: the terminal may hold their fingerprints and face, which Access Register has no copy of. The Sync screen says so for that person. Their events still arrive, under the person with that user number.
-- Access Register keeps a list of the people it put on each terminal, and only ever removes those.
+- **A user who was already on the terminal is never overwritten or removed**, whether enrolled at the terminal or by UNIS: the terminal may hold their fingerprints and face, which TracRegisterOne has no copy of. The Sync screen says so for that person. Their events still arrive, under the person with that user number.
+- TracRegisterOne keeps a list of the people it put on each terminal, and only ever removes those.
 
-A VIRDI terminal is not called: **it calls its server**. Access Register listens on port 9870 (`ACCESSCTL_VIRDI_PORT` to change it) from the moment a VIRDI terminal is on file.
+A VIRDI terminal is not called: **it calls its server**. TracRegisterOne listens on port 9870 (`ACCESSCTL_VIRDI_PORT` to change it) from the moment a VIRDI terminal is on file.
 
 1. Under **Devices**, add a terminal of type **VIRDI (UBio-X)** with its **terminal ID** (the number set on the terminal). The IP address is for your reference. The MAC address is optional: left empty, it is taken from the terminal's first sign-on.
 2. On the terminal, set the **server IP** to this computer's address and the port to 9870. A terminal has one server: while it points here it is no longer in UNIS, and UNIS must not be running on the same computer (it uses the same port).
 3. The terminal shows as online within a few seconds. Events from people the terminal already holds arrive at once, and people with a card and an access group that covers the terminal's area are sent to it.
 
-Security: the protocol has no password and no encryption, as with UNIS. Access Register accepts only terminals on file, by terminal ID and MAC address: a device that uses a terminal's ID with another MAC is refused and a tamper event is recorded. A MAC can be faked by someone on the same network, and anyone on that network can read the traffic, so keep terminals on a network of their own. If a terminal is replaced, tick "Forget the address on file" under Edit.
+Security: the protocol has no password and no encryption, as with UNIS. TracRegisterOne accepts only terminals on file, by terminal ID and MAC address: a device that uses a terminal's ID with another MAC is refused and a tamper event is recorded. A MAC can be faked by someone on the same network, and anyone on that network can read the traffic, so keep terminals on a network of their own. If a terminal is replaced, tick "Forget the address on file" under Edit.
 
 ## ID cards
 
@@ -1254,7 +1265,7 @@ Six of the legacy payroll files, made for a pay period: on the Time Register scr
 - **Adcorp (`AdcorpExport.csv`).** For a pay period of exactly 7 days: quoted fields with the employee number, the cost centre as the assignment reference, the week-ending date, the hours, and the first clocking, time away and last clocking of each day.
 - **DWAF (`DWAFPayRollExport.csv`).** Fills its columns by the name of the pay group (Admin hourly, Construction hourly, Admin monthly, Construction monthly, Technical) and by a cost centre of "Contract" or "Contract Alt", as the legacy file did with the report centre. Time short of the pay group's normal hours goes in the two "payment" columns.
 - **VIP leave batch (`LEAVE.ASC`).** One fixed-width line for each note in the period whose note type has a VIP leave type and reason (set beside the formats), with the VIP company code, one day taken, whether the document was received, its reference, issuer and practice number, and the note's text.
-- **Where they differ from the legacy files, and what to check.** The legacy program read fields Access Register does not have under the same names: Adcorp's temp number, assignment reference and clock group; DWAF's report centre; Paywell's and Buildsmart's cost code from an activity. The employee number and the cost centre stand in for them as said above, and Adcorp's clock group is left empty with no second ".0" control file. VIP leave always writes one day taken. **Compare a file with one from the legacy program, or load it into a test company in the payroll package, before using it for a pay run.**
+- **Where they differ from the legacy files, and what to check.** The legacy program read fields TracRegisterOne does not have under the same names: Adcorp's temp number, assignment reference and clock group; DWAF's report centre; Paywell's and Buildsmart's cost code from an activity. The employee number and the cost centre stand in for them as said above, and Adcorp's clock group is left empty with no second ".0" control file. VIP leave always writes one day taken. **Compare a file with one from the legacy program, or load it into a test company in the payroll package, before using it for a pay run.**
 - The files that cost hours to activities (Paywell by activity, VIP job costing, Emwin job costing, Buildsmart) are described under "Job costing" below.
 - **Not built:** PayRollTranslator, whose source was not supplied.
 - Checked by automated tests that pin each file character for character against the legacy code's layout (`test/payformats.test.ts`), and in a browser on the demo data. **Not yet compared with files produced by the legacy program itself.**
@@ -1460,7 +1471,7 @@ For a **visitor**, the selfie is also their check-in: the terminals let them in 
 
 Things to know:
 
-- The phone must be able to reach this server, so open Access Register by its network address (not `localhost`) on the reception screen. Set `ACCESSCTL_PUBLIC_URL` if the address people should use differs from the one in the browser.
+- The phone must be able to reach this server, so open TracRegisterOne by its network address (not `localhost`) on the reception screen. Set `ACCESSCTL_PUBLIC_URL` if the address people should use differs from the one in the browser.
 - On an `https` address the page shows a live camera preview with an oval. On plain `http`, phones do not allow that, so the page opens the phone's own camera app instead. The result is the same.
 - The server checks that the picture is a JPEG of a sensible size. It cannot judge whether the face is clear: a terminal that rejects the photo says so on the Sync screen.
 - Guessing is limited: a code allows 6 wrong photos, and calls from one address are counted per minute.

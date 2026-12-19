@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
-export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access', reports: 'Reports', visitors: 'Visitors', tna: 'WFM (Time Register and Shift Register)', emap: 'E-map', alarms: 'Alarm panel' };
+export const AREAS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access Register', reports: 'Reports', visitors: 'Visitors', tna: 'WFM (Time Register and Shift Register)', emap: 'E-map', alarms: 'Alarm panel' };
 /**
  * What a role may do on one screen: letters from "vaed" (view, add, edit, delete); empty means the screen is hidden.
  * Older roles stored none / view / edit; those are read as "", "v" and every right the screen has.
