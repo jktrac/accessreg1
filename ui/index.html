@@ -24,7 +24,7 @@
   header button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   /* the user menu: account, settings (with users, devices and sync under it) and sign out */
   #userbox { position:relative; } #userbtn { display:flex; align-items:center; gap:7px; border-color:rgba(255,255,255,.3); } #userbtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  #tourmenu { position:absolute; right:0; top:calc(100% + 6px); min-width:250px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; } #tourmenu button { display:block; width:100%; text-align:left; border:none; background:none; padding:8px 10px; border-radius:6px; } #tourmenu button:hover { background:rgba(127,127,127,.15); } #tourmenu .grp { font-size:12px; color:var(--mute); padding:6px 10px 2px; }
+  #tourmenu { position:absolute; right:0; top:calc(100% + 6px); min-width:250px; max-height:calc(100vh - 90px); overflow:auto; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; } #tourmenu button { display:block; width:100%; text-align:left; border:none; background:none; padding:8px 10px; border-radius:6px; } #tourmenu button:hover { background:rgba(127,127,127,.15); } #tourmenu .grp { font-size:12px; color:var(--mute); padding:6px 10px 2px; }
   @media (max-width:1700px) { #tourbtn .tb-l { display:none; } }
   #tour-ring { position:fixed; border:3px solid #ffcc33; border-radius:10px; box-shadow:0 0 0 9999px rgba(4,10,20,.55); z-index:9000; pointer-events:none; transition:all .2s; }
   #tour-card { position:fixed; z-index:9001; width:min(380px, calc(100vw - 24px)); background:var(--card); color:var(--ink); border:1px solid var(--accent); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:14px 16px; } #tour-card h4 { margin:2px 0 6px; font-size:16px; } #tour-card p { margin:0 0 10px; font-size:14px; line-height:1.45; white-space:normal; } #tour-card small { color:var(--mute); } #tour-card .row { margin:0; justify-content:space-between; align-items:center; }
@@ -3557,6 +3557,55 @@ const TOURS = {
     { sel: '#sr-fair', title: 'How the work is shared', text: 'Hours, night shifts and weekend days for each person over recent weeks, against the average of their category.' },
     { sel: '#sr-history', title: 'What was published', text: 'Every published version is kept, with what was added, changed and removed, by whom and when.' },
     { sel: '#sr-cfglink', title: 'The settings', text: 'Roster checks, category hours and order, demand numbers, patterns, pay rates, access from the roster and the employee self-service switch are under Settings, Shift Register.' }] },
+  peopledash: { tab: 'peopledash', label: 'The People dashboard', steps: [
+    { sel: '[data-id="pd-total"]', title: 'Who is on file', text: 'Employees, contractors and visitors, with how many are active. Open goes to the People list.' },
+    { sel: '[data-id="pd-dept"]', title: 'By department and branch', text: 'Click a department or branch to open its people.' },
+    { sel: '[data-id="pd-nomethod"]', title: 'People with no way to identify', text: 'Active people with no card, PIN, face or fingerprint cannot use a door or a clock. A red edge means someone needs attention.' },
+    { sel: '[data-id="pd-items"]', title: 'Certificates and permits', text: 'What has expired and what is about to. Coming up, beside it, lists the next dates.' },
+    { sel: '[data-id="pd-records"]', title: 'Records to complete', text: 'People whose record is missing details your organisation asks for.' },
+    { sel: '#pd-refresh', title: 'Refresh', text: 'The dashboard reads the figures when it opens. Refresh reads them again. It changes nothing.' }] },
+  accdash: { tab: 'accdash', label: 'The Access Register dashboard', steps: [
+    { sel: '[data-id="ad-people"]', title: 'Who has access', text: 'Active people with and without access. Someone without a group or profile cannot open a door.' },
+    { sel: '[data-id="ad-expiry"]', title: 'Access about to end', text: 'Whose access ends in the next 30 days, so it can be extended in time.' },
+    { sel: '[data-id="ad-groups"]', title: 'Groups and profiles', text: 'How many access groups and profiles there are, and how many people are on each.' },
+    { sel: '[data-id="ad-inside"]', title: 'Inside now', text: 'People inside each area, and areas that are near or over their occupancy limit.' },
+    { sel: '[data-id="ad-terminals"]', title: 'Terminals', text: 'How many terminals are online, and which need attention.' },
+    { sel: '[data-id="ad-breaches"]', title: 'Breaches of the area rules', text: 'Anti-passback and other area rule breaches over the last 7 days.' },
+    { sel: '#ad-refresh', title: 'Refresh', text: 'Reads the figures again. Access rules, beside Dashboard under the menu, is where access is set up.' }] },
+  evdash: { tab: 'evdash', label: 'The Events dashboard', steps: [
+    { sel: '[data-id="ed-total"]', title: 'Transactions', text: 'How many times a door or clock was used in the last 24 hours, and hour by hour beside it.' },
+    { sel: '[data-id="ed-ref"]', title: 'Refusals', text: 'Who was refused and why. A sudden rise usually means a schedule, a card or a terminal needs a look.' },
+    { sel: '[data-id="ed-doors"]', title: 'Busiest terminals', text: 'Where most of the movement is, and where most refusals happen.' },
+    { sel: '[data-id="ed-alarms"]', title: 'Open alarms', text: 'Alarms nobody has closed yet. Open goes to the alarm panel.' },
+    { sel: '[data-id="ed-audit"]', title: 'Audit trail', text: 'What users changed in the last 24 hours. Administrators only.' },
+    { sel: '#ed-refresh', title: 'Refresh', text: 'Reads the figures again.' }] },
+  visdash: { tab: 'visdash', label: 'The Visitors dashboard', steps: [
+    { sel: '[data-id="vd-now"]', title: 'On site now', text: 'Visitors who have checked in and not yet left.' },
+    { sel: '[data-id="vd-today"]', title: 'Today at reception', text: 'Who is expected, who has arrived and who has left today.' },
+    { sel: '[data-id="vd-next"]', title: 'Expected next', text: 'The next arrivals, so reception can be ready.' },
+    { sel: '[data-id="vd-pre"]', title: 'Registered before arriving', text: 'How many visitors gave their details and read the conditions before they came.' },
+    { sel: '[data-id="vd-rooms"]', title: 'Meeting rooms', text: 'Which rooms are free or in use now, where meetings are licensed.' },
+    { sel: '#vd-refresh', title: 'Refresh', text: 'Reads the figures again.' }] },
+  wfmdash: { tab: 'wfmdash', label: 'The WFM dashboard', steps: [
+    { sel: '[data-id="wd-att"]', title: 'Attendance today', text: 'Who is in, late or not in, of the people due today.' },
+    { sel: '[data-id="wd-hot"]', title: 'Timesheet hotlist', text: 'Days from the last week that need a look: a missing clocking, an absence, short time or overtime to authorise.' },
+    { sel: '[data-id="wd-ot"]', title: 'Overtime', text: 'Overtime worked this week and what is waiting to be authorised.' },
+    { sel: '[data-id="wd-pay"]', title: 'Pay periods', text: 'Where each pay period stands: open, being authorised, or sealed and ready for payroll.' },
+    { sel: '[data-id="wd-pub"]', title: 'The roster', text: 'Whether this week is published, with the roster checks and cost beside it, where Shift Register is licensed.' }] },
+  repdash: { tab: 'repdash', label: 'The Reports dashboard', steps: [
+    { sel: '[data-id="rd-popular"]', title: 'Most popular reports', text: 'The reports used most over the last 30 days. Open runs one with one click.' },
+    { sel: '[data-id="rd-days"]', title: 'Use day by day', text: 'How many reports were run on each of the last 14 days.' },
+    { sel: '[data-id="rd-formats"]', title: 'Downloads', text: 'How reports were taken: PDF, Excel or CSV.' },
+    { sel: '[data-id="rd-mine"]', title: 'Your own reports', text: 'The reports you use most, and your latest ones.' },
+    { sel: '[data-id="rd-sched"]', title: 'By email, on a schedule', text: 'Reports that are emailed automatically, for administrators.' },
+    { sel: '[data-id="rd-unused"]', title: 'Not used', text: 'Reports nobody has run in 90 days.' }] },
+  messages: { tab: 'messages', label: 'Messages', steps: [
+    { sel: '#mi-card', title: 'Messages for you', text: 'Everything sent to you, including what you have dismissed. A new message also shows as a banner at the top of every screen.' },
+    { sel: '#mg-card', title: 'Send a message', text: 'Administrators write a message here: what it is about, a heading and the text.' },
+    { sel: 'input[name="mg-u"][value="types"]', title: 'Who receives it', text: 'All users, chosen user types, or chosen users.' },
+    { sel: '#mg-must', title: 'Ask for confirmation', text: 'Tick this when each user must press "I have read this". Every dismissal and confirmation goes into the audit trail.' },
+    { sel: '#mg-send', title: 'Send', text: 'The message appears for its users at once, or from the date you set.' },
+    { sel: '#ms-card', title: 'Messages sent', text: 'How many users each message reaches and how many have seen it. Change edits a message and Withdraw takes it down.' }] },
   settings: { tab: 'settings', label: 'Settings', steps: [
     { sel: '#set-tabs', title: 'Settings by category', text: 'Settings are grouped. Press a category to see its settings; you only see the categories you may change.' },
     { sel: '#set-tabs button[data-cat="general"]', title: 'General', text: 'How people are numbered and what a new person starts with, your company name and logo, file names, your licence and the database backup.' },
