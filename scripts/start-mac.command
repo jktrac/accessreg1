@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/app"                                   # the program lives here; replaced on each update
 SETTINGS="$HERE/settings.txt"
 DB="$HERE/accessctl.db"
-ZIP_URL="https://github.com/jktrac/accessreg1/archive/refs/heads/main.zip"
+ZIP_URL="https://github.com/jktrac/tracregisterone/archive/refs/heads/main.zip"
 say() { printf '\n%s\n' "$*"; }
 stop() { say "$*"; echo; read -r -p "Press Return to close this window." _; exit 1; }
 
@@ -46,12 +46,12 @@ KEY="$(grep '^SECRET_KEY=' "$SETTINGS" | head -1 | cut -d= -f2-)"
 # ---- update: fetch the latest version; keep the one already here if the download fails
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 say "Looking for the latest version…"
-if curl -fsSL --max-time 60 -o "$TMP/app.zip" "$ZIP_URL" && unzip -q "$TMP/app.zip" -d "$TMP/new" && [ -f "$TMP/new/accessreg1-main/src/main.ts" ]; then
-  NEW="$(grep -o '"version": *"[^"]*"' "$TMP/new/accessreg1-main/package.json" | head -1 | cut -d'"' -f4)"
+if curl -fsSL --max-time 60 -o "$TMP/app.zip" "$ZIP_URL" && unzip -q "$TMP/app.zip" -d "$TMP/new" && SRC="$(ls -d "$TMP/new"/*/ 2>/dev/null | head -1)" && SRC="${SRC%/}" && [ -f "$SRC/src/main.ts" ]; then   # the folder in the download carries the repository's name: take whichever it is
+  NEW="$(grep -o '"version": *"[^"]*"' "$SRC/package.json" | head -1 | cut -d'"' -f4)"
   OLD="$( [ -f "$APP/package.json" ] && grep -o '"version": *"[^"]*"' "$APP/package.json" | head -1 | cut -d'"' -f4 )"
   if [ "$NEW" != "${OLD:-}" ]; then
     rm -rf "$APP.previous"; [ -d "$APP" ] && mv "$APP" "$APP.previous"     # the last version is kept, in case the new one misbehaves
-    mv "$TMP/new/accessreg1-main" "$APP"; echo "Updated ${OLD:-(nothing)} -> $NEW."
+    mv "$SRC" "$APP"; echo "Updated ${OLD:-(nothing)} -> $NEW."
   else echo "Already on the latest version ($NEW)."; fi
 elif [ -f "$APP/src/main.ts" ]; then echo "Could not download (no internet?). Starting the version already here."
 else stop "Could not download the app and there is no earlier copy here. Check the internet connection and try again."; fi

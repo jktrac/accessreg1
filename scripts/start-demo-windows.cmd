@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $here = $env:AR_HERE.TrimEnd('\')
 $app = Join-Path $here 'app'; $db = Join-Path $here 'demo-data.db'; $logins = Join-Path $here 'demo-logins.txt'; $port = 8095
 $key = 'demo-data-key-not-a-secret'   # not a secret: the sample data holds nothing real
-$zipUrl = 'https://github.com/jktrac/accessreg1/archive/refs/heads/main.zip'
+$zipUrl = 'https://github.com/jktrac/tracregisterone/archive/refs/heads/main.zip'
 function Say($m) { Write-Host ''; Write-Host $m }
 function Halt($m) { Say $m; throw 'stopped' }
 function VersionOf($dir) { $f = Join-Path $dir 'package.json'; if (Test-Path $f) { try { return (Get-Content -Raw $f | ConvertFrom-Json).version } catch { return '' } } return '' }
@@ -45,14 +45,15 @@ try {
       $ProgressPreference = 'SilentlyContinue'
       Invoke-WebRequest -Uri $zipUrl -OutFile (Join-Path $tmp 'app.zip') -UseBasicParsing -TimeoutSec 90
       Expand-Archive -Path (Join-Path $tmp 'app.zip') -DestinationPath (Join-Path $tmp 'new') -Force
-      $got = Test-Path (Join-Path $tmp 'new\accessreg1-main\src\main.ts')
+      $src = (Get-ChildItem -Directory (Join-Path $tmp 'new') | Select-Object -First 1).FullName   # the folder in the download carries the repository's name
+      $got = $src -and (Test-Path (Join-Path $src 'src\main.ts'))
     } catch { $got = $false }
     if ($got) {
-      $new = VersionOf (Join-Path $tmp 'new\accessreg1-main'); $old = VersionOf $app
+      $new = VersionOf $src; $old = VersionOf $app
       if ($new -ne $old) {
         if (Test-Path "$app.previous") { Remove-Item -Recurse -Force "$app.previous" }
         if (Test-Path $app) { Move-Item $app "$app.previous" }
-        Move-Item (Join-Path $tmp 'new\accessreg1-main') $app
+        Move-Item $src $app
         if ($old) { Write-Host "Updated $old -> $new." } else { Write-Host "Downloaded version $new." }
         $updated = $true
       } else { Write-Host "Already on the latest version ($new)." }
