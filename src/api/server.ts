@@ -46,6 +46,7 @@ import type { PersonRuleService } from '../personrules.ts';
 import type { PayScriptService } from '../payscript.ts';
 import type { AssistantService } from '../assistant.ts';
 import type { MessageService } from '../messages.ts';
+import type { ReportUseService } from '../reportuse.ts';
 import { COST_COLUMNS } from '../jobcost.ts';
 import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
@@ -87,6 +88,7 @@ export interface ApiOptions {
   /** The client's own pay rate rules, written as formulas. */ payscripts?: PayScriptService;
   /** The help assistant inside the application. */ assistant?: AssistantService;
   /** Banner messages from the supplier and from a client's administrator to the users who sign in. */ messages?: MessageService;
+  /** Which reports are used, for the Reports dashboard. */ reportUse?: ReportUseService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -928,10 +930,18 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'reports' && b && opts.reports && m === 'GET') {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance };
+        const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time Register' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time Register' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+          const reports = mayRun();
           return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
+        }
+        if (b === 'dashboard') {                                     // the Reports dashboard: the most popular reports, how reports are used, and what is sent on a schedule
+          if (!opts.reportUse) return send(404, { error: 'not available' });
+          const defs = Object.fromEntries(Object.entries(mayRun()).map(([k, d]: [string, any]) => [k, { label: d.label, group: d.group }])), d = opts.reportUse.dashboard(tenant, actor, defs);
+          const sched = opts.schedules && roleAtLeast(me.role, 'admin') ? opts.schedules.list(tenant) : undefined;
+          return send(200, { ...d, schedules: sched ? { total: sched.length, on: sched.filter(x => x.enabled).length, failed: sched.filter(x => x.enabled && !!x.lastResult && /^(not sent|failed|error)/i.test(x.lastResult)).length,
+            next: sched.filter(x => x.enabled && x.nextRunAt).sort((x, y) => x.nextRunAt! < y.nextRunAt! ? -1 : 1).slice(0, 4).map(x => ({ name: x.name, report: defs[x.report]?.label ?? x.report, at: x.nextRunAt, frequency: x.frequency, recipients: x.recipients.length + (x.users?.length ?? 0) })) } : undefined });
         }
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
         if (def.admin) need('admin');                                // full ID numbers: admins only
@@ -939,6 +949,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
           type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch'), itemStatus: q('itemStatus'), itemType: q('itemType') }, Date.now(), limit));
         const fmt = q('format'), file = named(b.replace('.', '-'), r.label);
+        opts.reportUse?.note(tenant, actor, b, fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx' ? fmt : 'run');   // counted for the Reports dashboard: which report, never what was in it
         if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
           svc.store.audit(tenant, actor, 'report.export', { report: b, format: fmt, rows: r.rows.length }); // exports contain personal data: keep a record
           if (fmt === 'xlsx') {
