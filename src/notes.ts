@@ -18,6 +18,8 @@ export interface NoteType {
   resetsRating?: boolean;
   /** A document is expected with it, such as a sick note: the note records whether it was received, with its particulars. */
   wantsDocument?: boolean;
+  /** A note of this type means the person had permission to be away that day. Pay rate rules read it (absentNoPermission). */
+  permission?: boolean;
   /** The hour category that hours given with a note of this type are added to (sick leave, say). */
   categoryId?: string;
   retired?: boolean;
@@ -47,7 +49,7 @@ export class NoteService {
       const points = t?.points === undefined || t?.points === null || t?.points === '' ? 0 : Number(t.points); if (!Number.isFinite(points) || Math.abs(points) > 1000) throw new HttpError(400, `${at}: points are from -1000 to 1000`);
       const categoryId = tidy(t?.categoryId, 80); if (categoryId && !cats.has(categoryId)) throw new HttpError(400, `${at}: the hour category is not in the list`);
       const id = typeof t.id === 'string' && known.has(t.id) && !seen.has(t.id) ? t.id : randomUUID(); seen.add(id);
-      return { id, code, name, points, ...(t?.resetsRating === true ? { resetsRating: true } : {}), ...(t?.wantsDocument === true ? { wantsDocument: true } : {}), ...(categoryId ? { categoryId } : {}), ...(t?.retired === true ? { retired: true } : {}) };
+      return { id, code, name, points, ...(t?.resetsRating === true ? { resetsRating: true } : {}), ...(t?.wantsDocument === true ? { wantsDocument: true } : {}), ...(t?.permission === true ? { permission: true } : {}), ...(categoryId ? { categoryId } : {}), ...(t?.retired === true ? { retired: true } : {}) };
     });
     const gone = cur.filter(t => !seen.has(t.id));
     if (gone.length) { const used = new Set(this.everyNote(tenant).map(n => n.typeId)), hit = gone.find(t => used.has(t.id)); if (hit) throw new HttpError(409, `${hit.code} has notes written with it: retire the note type instead of removing it`); }

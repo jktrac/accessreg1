@@ -18,7 +18,7 @@ function setup() {
   svc.addDevice(T, { id: 'out1', name: 'Gate Out', vendor: 'simulator', host: 'h', areaId: 'yard', direction: 'out' });
   svc.addDevice(T, { id: 'lab', name: 'Lab door', vendor: 'simulator', host: 'h', areaId: 'lab', direction: 'in' });
   svc.addDevice(T, { id: 'clock', name: 'Clock', vendor: 'simulator', host: 'h' });
-  let seq = 0, now = Date.parse('2026-12-11T06:00:00Z');
+  let seq = 0, now = Date.parse(new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10) + 'T06:00:00Z');   // two days back from the real clock: one test asks the API, which runs on the real clock, about swipes that must not have been forgotten yet
   const person = (first: string) => svc.savePerson(T, { firstName: first, lastName: 'Test' });
   /** A swipe `sec` seconds after the previous one. Returns the event id. */
   const swipe = (p: { id: string }, dev: string, sec = 60, type: any = 'access_granted') => { now += sec * 1000; const id = String(++seq); svc.ingestEvent(T, { deviceId: dev, deviceEventId: id, time: new Date(now).toISOString(), type, userId: p.id, credentialType: 'card' }); return id; };

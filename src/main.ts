@@ -30,6 +30,8 @@ import { RecognitionService } from './recognise.ts';
 import { PayFormatService } from './payformats.ts';
 import { JobCostService } from './jobcost.ts';
 import { PersonRuleService } from './personrules.ts';
+import { PayScriptService } from './payscript.ts';
+import { AssistantService } from './assistant.ts';
 import { ShiftRegisterService } from './shiftreg.ts';
 import { SelfService } from './me.ts';
 import { AlertService } from './alerts.ts';
@@ -118,6 +120,7 @@ visits.whatsapp = (t, host, kind, params, now) => whatsapp.hostNotice(t, host, k
 const telegram = new TelegramService(store, { platformTenant: process.env.ACCESSCTL_PLATFORM }); visits.telegram = (t, host, kind, params, now) => telegram.hostNotice(t, host, kind, params, now);   // hosts are emailed about their visitors
 const reports = new ReportService(store), tna = new TnaService(svc), shiftreg = new ShiftRegisterService(svc, tna); tna.roster = shiftreg; const pay = new PayPeriodService(svc, tna), hours = new HourCategoryService(svc, tna, pay), notes = new NoteService(svc, hours), recognise = new RecognitionService(svc, tna), payformats = new PayFormatService(svc, tna, pay, hours, notes), jobcost = new JobCostService(svc, tna, hours, pay); tna.recog = recognise;
 payformats.jobcost = jobcost; jobcost.columns = t => payformats.settings(t).columns;
+const payscripts = new PayScriptService(svc, tna, hours, notes); hours.scripts = payscripts;
 const personRules = new PersonRuleService(svc, hours); tna.personRules = personRules; hours.personRules = personRules; pay.limitFor = (t, id, g, from, to) => personRules.limitFor(t, id, g, from, to);
 shiftreg.notify = (t, subject, text) => { try { lifecycle.notify(t, 'roster_access', subject, text, []); } catch (e) { console.error('roster access notice error', e); } };
 const areas = new AreaMonitor(svc, reports);
@@ -143,6 +146,7 @@ const backup = new BackupJob(onPg ? ':memory:' : dbPath, onPg ? '' : process.env
 if (onPg) console.log('backups: the built-in daily backup is for SQLite only. Back this database up with pg_dump or your host\'s snapshots.');
 
 const ai = new AiService(store, licence);
+const assistant = new AssistantService(svc, payscripts); assistant.allowedBySupplier = t => ai.allowedBySupplier(t);
 // Assistants that sign in rather than hold a key. ACCESSCTL_OAUTH=off removes it; ACCESSCTL_PUBLIC_URL is the address the world reaches this server at.
 let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
@@ -168,7 +172,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

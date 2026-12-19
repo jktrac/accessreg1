@@ -1481,6 +1481,70 @@ People, Events, Access, Visitors, Reports and Roll call. A tour rings one contro
 Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
 passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
 
+## The assistant (v0.104.0)
+
+The **Assistant** button at the bottom right of every screen opens a panel where a user asks "how do I…?" in their own
+words. The answer is the steps, a **Take me there** button to the right screen (and section of Settings), and where the
+screen has a guided tour, **Show me on the screen**. A job that only an administrator can do says so, and a screen the
+user's type does not include is not offered. The assistant explains; it never changes anything, and any signed-in user
+may ask, also on a view-only user type.
+
+It works in two ways.
+
+- **Built in** (on by default; Settings, AI, Assistant switches it off). The question is matched against about 40 help
+  topics that are part of the application (`src/assistant.ts`). Nothing leaves the server and no outside service is used.
+- **AI answers** (optional). The AI service words the answer from the same help topics and can draft a pay rate rule
+  from a description. It needs the double knock: the supplier has enabled AI for the account, and the client's
+  administrator switches it on with the client's own key. Claude (Anthropic) is the default; a service with the OpenAI
+  chat format can be used instead. The address must be https and is refused if it is a private address.
+
+What goes to the AI service: the user's question and the last few turns, the help topics, the list of what a formula
+may use, and the codes and names of the hour categories and note types. **No person, clocking, visit or timesheet is
+sent**, but a user can type anything into a question, so tell users not to type personal details. The audit trail
+records that the AI service was used, never what was asked. The key is stored encrypted and never shown again. If the
+service fails or answers in the wrong form, the built-in answer is given with the reason.
+
+- Checked by automated tests (`test/assistant.test.ts`, with a stand-in for the AI service) and, for the built-in help,
+  in a browser on the demo data. **AI answers have not been tried against a real AI service**, and how well a real
+  service words answers and drafts rules is not known until that is done.
+
+### Pay rate rules: the scripting function (Time Register)
+
+Under Settings, Time Register, **Pay rate rules**: the client's own rules for which hours go to which hour category,
+each written as two short formulas: how many minutes of the day, and when. The example it was built for, "Rate 5 is all
+the hours worked in the day over the standard hours, unless the employee was absent without permission on the previous
+working day":
+
+    How many:  max(0, worked - standard)
+    When:      not prev.absentNoPermission
+
+- A rule either **moves** hours the day already has (from overtime first, or from the kind of time you choose), so the
+  day's total never changes, or **adds** hours on top, as an allowance.
+- Rules are worked out for each day, from the top of the list, from each rule's own start date, before any period
+  overtime. A rule asks for minutes and gets what is there: a later rule gets what an earlier one left.
+- A formula can read the day as the timesheet worked it out (`worked`, `standard`, `normal`, `overtime`, `late`,
+  `absent`, `dayOfWeek`, `isHoliday`, `shift` and so on), the same for `prev.` (the previous day the person was due to
+  work) and `yesterday.` (the calendar day before), and `note("CODE")` and `added("CODE")` for notes and hours added by
+  hand. Times are minutes: `8h`, `30m`, `8:30`.
+- **Permission**: a note type can be ticked "Permission to be away". A day is `absentNoPermission` when the person was
+  absent with no such note and no hours added by hand. Recorded leave is not an absence.
+- **Safety**: a formula only calculates. It is parsed and worked out by the application's own small interpreter
+  (`src/payscript.ts`); nothing is ever handed to the JavaScript engine to run, and it cannot read or change anything,
+  loop, or use a name outside the list. A mistake is explained in words ("standrd is not known. Did you mean standard?").
+- **Try the rules on a day** shows what the formulas saw, what each rule did and the day's hours before and after, for
+  a rule not yet saved too. Nothing is changed.
+- The assistant drafts a rule from a description where AI answers are on. The draft is checked by the same parser,
+  shown with anything that is wrong, and saved only when an administrator saves it on this card.
+- Every change to the rules is in the audit trail with the formulas. Totals by category, the payroll files and job
+  costing all use the rules.
+
+Changing or removing a rule changes the totals of every day from its start date that is worked out afresh, including
+periods already paid. Give a new rule a start date at the beginning of a pay period, and rest an old rule by unticking
+it only once its last period is paid. The rules are not legal advice: check them against your agreements.
+
+- Checked by automated tests (`test/payscript.test.ts`) and in a browser on the demo data. **Not yet tried on a live
+  site or checked against a real payroll run.** Try every rule on real days before relying on it for payroll.
+
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),
 T&A, reports, anti-passback, vendor drivers.
