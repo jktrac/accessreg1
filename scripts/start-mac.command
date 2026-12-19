@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/app"                                   # the program lives here; replaced on each update
 SETTINGS="$HERE/settings.txt"
 DB="$HERE/accessctl.db"
-ZIP_URL="https://github.com/jktrac/tracregisterone/archive/refs/heads/main.zip"
+ZIP_URL="https://github.com/jktrac/accessreg1/archive/refs/heads/main.zip"
 say() { printf '\n%s\n' "$*"; }
 stop() { say "$*"; echo; read -r -p "Press Return to close this window." _; exit 1; }
 
