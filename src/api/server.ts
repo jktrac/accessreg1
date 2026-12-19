@@ -45,6 +45,7 @@ import type { JobCostService } from '../jobcost.ts';
 import type { PersonRuleService } from '../personrules.ts';
 import type { PayScriptService } from '../payscript.ts';
 import type { AssistantService } from '../assistant.ts';
+import type { MessageService } from '../messages.ts';
 import { COST_COLUMNS } from '../jobcost.ts';
 import { FORMATS, COLUMNS, COLUMN_NAMES } from '../payformats.ts';
 import { showTimes, showTime, TIME_UNIT } from '../tna.ts';
@@ -85,6 +86,7 @@ export interface ApiOptions {
   /** Time rules for one person where they differ from everyone else's. */ personRules?: PersonRuleService;
   /** The client's own pay rate rules, written as formulas. */ payscripts?: PayScriptService;
   /** The help assistant inside the application. */ assistant?: AssistantService;
+  /** Banner messages from the supplier and from a client's administrator to the users who sign in. */ messages?: MessageService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -311,16 +313,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         }
       }
       // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
-      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai', 'assistant'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
-      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings') && !(a === 'assistant' && b === 'ask')) need('operator');   // in an emergency anyone who can sign in may tick people off
+      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai', 'assistant', 'messages'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
-      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'assistant' && b === 'ask') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
+      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
       const hostOnly = me.hostPersonId;
       if (hostOnly) {
         const ok = a === 'me' || a === 'logout' || (a === 'branding' && m === 'GET') || (a === 'settings' && b === 'visitor-group' && m === 'GET')
           || (a === 'visits' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'hosts' && m === 'GET') || (b && c === 'cancel' && m === 'POST')))
           || (a === 'meetings' && b === 'guests' && (m === 'GET' || m === 'POST'))
+          || (a === 'messages' && ((m === 'GET' && (!b || b === 'inbox')) || (b && c === 'seen' && m === 'POST')))
           || (a === 'invites' && ((!b && (m === 'GET' || m === 'POST')) || (b === 'guests' && m === 'GET') || (b && c === 'cancel' && m === 'POST')));
         if (!ok) throw new HttpError(403, 'A host account can only see and book its own visitors.');
         if (a === 'visits' && b && b !== 'hosts' && (opts.visits?.list(tenant) as any[] | undefined)?.find(x => x.id === b)?.hostPersonId !== hostOnly) throw new HttpError(404, 'visit not found');
@@ -346,7 +349,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       // supplier-side standing: a static token for the platform tenant counts as an owner, as it always has
       const platform = superAdmin ? me.platform ?? 'owner' : undefined;
       if (lic) {
-        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key') && !(a === 'assistant' && b === 'ask')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
+        if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
           ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
@@ -437,6 +440,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         // owner: everything. Administrator: clients and licences, not the level table. Technician: looks only (refused above for any change).
         if (m !== 'GET' && b === 'levels' && platform !== 'owner') throw new HttpError(403, 'only a platform owner changes what each level contains');
         if (b === 'tenants' && c && d === 'enter' && m === 'POST' && opts.auth) return send(200, opts.auth.enterClient(me, c));
+        if (b === 'messages' && opts.messages) {                             // the supplier's messages: to every client, or to chosen clients, user types or users
+          const ms = opts.messages;
+          if (!c && m === 'GET') return send(200, { sent: ms.sent('supplier', tenant), kinds: ms.options(tenant).kinds, clients: lic.overview().map((t: any) => t.tenant), types: Object.entries(TENANT_TYPES).map(([id, t]) => ({ id, name: t.label })) });
+          if (c === 'users' && m === 'GET') { const client = url.searchParams.get('client') ?? ''; if (!lic.overview().some((t: any) => t.tenant === client)) throw new HttpError(404, 'client not found'); return send(200, ms.options(client).users); }
+          if (!c && m === 'POST') return send(201, ms.send('supplier', tenant, body ?? {}, actor));
+          if (c && !d && m === 'POST') return send(200, ms.change('supplier', tenant, c, body ?? {}, actor));
+          if (c && d === 'withdraw' && m === 'POST') return send(200, ms.withdraw('supplier', tenant, c, actor));
+        }
         if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
           // with each client, what a technician needs to see to help: nothing personal
           tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time, whatsappThisMonth: opts.whatsapp?.billedThisMonth(t.tenant) ?? 0 } })) });
@@ -454,6 +465,17 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           return send(200, saved); }
         if (b === 'tenants' && c && d === 'renew' && m === 'POST') return send(200, lic.renew(c, actor));
         if (b === 'levels' && m === 'POST') return send(200, lic.setLevels(body, actor));
+      }
+      if (a === 'messages' && opts.messages) {                              // banner messages: what this user is shown, and for an administrator what was sent
+        const ms = opts.messages, canSend = me.role === 'admin' && !me.readOnly && !me.supplier && !me.hostPersonId;
+        const viewer = { tenant, username: actor, type: me.supplier ? undefined : opts.auth?.listAdmins(tenant).find(u => u.username === actor)?.type };
+        if (!b && m === 'GET') return send(200, { current: me.supplier ? [] : ms.current(viewer), canSend });
+        if (b === 'inbox' && m === 'GET') return send(200, me.supplier ? [] : ms.inbox(viewer));
+        if (b && c === 'seen' && m === 'POST') { if (me.supplier) throw new HttpError(403, 'you are looking into a client: messages are for its own users'); return send(200, ms.markSeen(viewer, b)); }
+        if (b === 'sent' && m === 'GET') { need('admin'); return send(200, { sent: ms.sent('client', tenant), options: ms.options(tenant) }); }
+        if (!b && m === 'POST') { need('admin'); if (!canSend) throw new HttpError(403, 'only an administrator of this account sends messages'); return send(201, ms.send('client', tenant, body ?? {}, actor)); }
+        if (b && !c && m === 'POST') { need('admin'); if (!canSend) throw new HttpError(403, 'only an administrator of this account sends messages'); return send(200, ms.change('client', tenant, b, body ?? {}, actor)); }
+        if (b && c === 'withdraw' && m === 'POST') { need('admin'); if (!canSend) throw new HttpError(403, 'only an administrator of this account sends messages'); return send(200, ms.withdraw('client', tenant, b, actor)); }
       }
       if (a === 'assistant' && opts.assistant) {                            // the help assistant: how do I…?, and a draft of a pay rate rule from a description
         const as = opts.assistant;

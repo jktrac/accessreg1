@@ -32,6 +32,7 @@ import { JobCostService } from './jobcost.ts';
 import { PersonRuleService } from './personrules.ts';
 import { PayScriptService } from './payscript.ts';
 import { AssistantService } from './assistant.ts';
+import { MessageService } from './messages.ts';
 import { ShiftRegisterService } from './shiftreg.ts';
 import { SelfService } from './me.ts';
 import { AlertService } from './alerts.ts';
@@ -128,6 +129,7 @@ const areas = new AreaMonitor(svc, reports);
 // Licence keys: the supplier's public key, from the environment or from licence-public.pem beside the program. Only used where there is no platform tenant.
 const licencePublic = [process.env.ACCESSCTL_LICENCE_PUBLIC_KEY ?? '', (() => { try { return readFileSync(process.env.ACCESSCTL_LICENCE_PUBLIC_KEY_FILE ?? new URL('../licence-public.pem', import.meta.url), 'utf8'); } catch { return ''; } })()].filter(Boolean);
 const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM, { publicKeys: licencePublic });
+const messages = new MessageService(store, process.env.ACCESSCTL_PLATFORM); messages.usersOf = t => auth.listAdmins(t).map(a => ({ username: a.username, type: a.type, typeLabel: a.typeLabel })); messages.clients = () => licence.overview().map(t => t.tenant);
 svc.engine.everyone = t => licence.timeOnly(t);   // a Time Register level has no access control: every active person is on every terminal
 if (licence.keyMode) console.log(`licensed by signed keys; installation ID ${licence.installId()}`);
 const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance }, t => !!alerts.mailSettings(t));
@@ -172,7 +174,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
