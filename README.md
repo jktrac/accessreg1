@@ -1481,6 +1481,28 @@ People, Events, Access, Visitors, Reports and Roll call. A tour rings one contro
 Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
 passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
 
+## The Reports dashboard (v0.106.0)
+
+**Reports** in the menu now opens on a dashboard, with the Reports screen beside it in the row beneath the menu.
+
+- **Most popular reports, last 30 days**: the six most used, counted by runs on screen and downloads together. Click a
+  report to open it on the Reports screen.
+- Reports used in the last 30 days (run on screen against downloaded), day by day for 14 days, downloads by file type
+  (PDF, Excel, CSV), and use by kind of report.
+- **The reports you use most** and **your latest reports**: each user's own.
+- **Not used in 90 days**: how many reports nobody has opened, with some of them named.
+- For administrators, **reports sent by email on a schedule**: how many are switched on, how many were not sent last
+  time, and what goes out next.
+
+A user sees only the reports their user type and the licence include. What is counted is which report was used, when,
+and by which user: never the filters or the contents. Counting starts with this version. So that the dashboard is not
+empty on the first day, downloads of the last 90 days are read once from the audit trail, where they were always
+recorded; reports only run on screen before this version were not recorded and cannot be shown. Counts are kept for 90
+days. Reports sent on a schedule are not counted as use.
+
+- Checked by automated tests (`test/repdash.test.ts`) and in a browser on the demo data as an administrator and a
+  view-only user. Not yet tried on a live site.
+
 ## Messages: banners to users (v0.105.0)
 
 A message shows as a banner at the top of every screen to the users who sign in, and stays in each user's **Messages**
@@ -1503,7 +1525,8 @@ closes the offer, as does half a minute.
 - **From and until**: a message can wait for its start time and comes off by itself at its end. With no end it shows
   until it is withdrawn.
 - **Dismiss or confirm**: a user dismisses a message for themselves. With "Each user must press I have read this",
-  there is no plain dismissal, the confirmation is on the audit trail, and the sender sees who has and who has not.
+  there is no plain dismissal, and the sender sees who has and who has not. Every dismissal and every confirmation is
+  on the audit trail (`messages.dismiss`, `messages.confirm`): which user, which message, and when.
   The supplier sees counts by client, not the names of a client's users.
 - **Change or withdraw**: a message can be corrected; "Show it again" brings it back for people who had already
   dismissed it. Withdrawing takes it off every screen at once.

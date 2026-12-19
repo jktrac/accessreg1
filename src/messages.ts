@@ -128,7 +128,7 @@ export class MessageService {
     seen[id] = { v: m.version, at: new Date(now).toISOString() };
     const live = new Set(this.addressed(v).map(x => x.id)); for (const k of Object.keys(seen)) if (!live.has(k)) delete seen[k];          // forget messages that are gone, so this stays small
     this.store.setSetting(v.tenant, seenKey(v.username), JSON.stringify(seen));
-    if (m.mustConfirm) this.store.audit(v.tenant, v.username, 'messages.confirm', { id, title: m.title });
+    this.store.audit(v.tenant, v.username, m.mustConfirm ? 'messages.confirm' : 'messages.dismiss', { id, title: m.title, from: m.from });   // who read which message, and when, is on the audit trail
     return { ok: true };
   }
 

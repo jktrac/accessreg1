@@ -33,6 +33,7 @@ import { PersonRuleService } from './personrules.ts';
 import { PayScriptService } from './payscript.ts';
 import { AssistantService } from './assistant.ts';
 import { MessageService } from './messages.ts';
+import { ReportUseService } from './reportuse.ts';
 import { ShiftRegisterService } from './shiftreg.ts';
 import { SelfService } from './me.ts';
 import { AlertService } from './alerts.ts';
@@ -174,7 +175,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, reportUse: new ReportUseService(store), shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
