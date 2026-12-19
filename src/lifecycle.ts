@@ -71,13 +71,13 @@ export class LifecycleService {
   private recipients(tenant: string, notice: string): string[] { const want = new Set(this.settings(tenant).notices[notice] ?? []); return [...new Set(this.users(tenant).filter(u => want.has(u.username) && u.email).map(u => u.email!))]; }
   private mail(tenant: string, notice: string, subject: string, text: string, now: number) {
     const to = this.recipients(tenant, notice); if (!to.length) return false;
-    this.store.queueEmail(tenant, { to, subject, text: text + `\n\n--\nAutomatic notice from Access Register: "${NOTICES[notice]}". An administrator chooses who receives it under Settings.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now);
+    this.store.queueEmail(tenant, { to, subject, text: text + `\n\n--\nAutomatic notice from TracRegisterOne: "${NOTICES[notice]}". An administrator chooses who receives it under Settings.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now);
     return true;
   }
   /** Send one of the automatic notices: to the users who chose it, and to any other addresses given (a manager, say). */
   notify(tenant: string, notice: string, subject: string, text: string, extraTo: string[], now = Date.now()) {
     if (!extraTo.length) return this.mail(tenant, notice, subject, text, now);
-    this.store.queueEmail(tenant, { to: extraTo, subject, text: text + `\n\n--\nAutomatic notice from Access Register: "${NOTICES[notice]}". You receive it as a manager or supervisor of these people.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now); return true;
+    this.store.queueEmail(tenant, { to: extraTo, subject, text: text + `\n\n--\nAutomatic notice from TracRegisterOne: "${NOTICES[notice]}". You receive it as a manager or supervisor of these people.`, rule: NOTICES[notice], at: new Date(now).toISOString() }, now); return true;
   }
   private today(tenant: string, now: number) { return new Date(now + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 10); }
   private localTime(tenant: string, iso: string) { return new Date(Date.parse(iso) + siteOffset(this.store, tenant) * 60_000).toISOString().slice(0, 16).replace('T', ' '); }

@@ -1,5 +1,5 @@
 @echo off
-rem Access Register: demonstration with sample data (Windows 10 or 11).
+rem TracRegisterOne: demonstration with sample data (Windows 10 or 11).
 rem
 rem Put this file in any folder and double-click it. It downloads the latest version next to this file, builds a sample
 rem database (a made-up company: 3 campuses, 100 terminals, 500 employees, contractors, visitors and 90 days of
@@ -10,7 +10,7 @@ rem password are shown in this window and saved in "demo-logins.txt". To stop th
 rem
 rem The lines below hand over to PowerShell, which is part of Windows. Nothing is installed and nothing outside this
 rem folder is changed.
-title Access Register demonstration
+title TracRegisterOne demonstration
 set "AR_SELF=%~f0"
 set "AR_HERE=%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:AR_SELF); $i = $t.IndexOf('#POWERSHELL' + '#'); Invoke-Expression $t.Substring($i + 12)"

@@ -102,7 +102,7 @@ export function pdfLogo(b: Branding): PdfImage | undefined {
 }
 
 /** The product name, on every screen, email and report. The customer's own name and logo (above) sit beside it, never in its place. */
-export const PRODUCT = 'Access Register';
+export const PRODUCT = 'TracRegisterOne';
 let product: PdfImage | undefined | null = null;
 /** The product's logo for a PDF: printed when the customer has not set a logo of their own. */
 export function productPdfLogo(): PdfImage | undefined {

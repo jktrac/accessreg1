@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Access Register</title>
+<title>TracRegisterOne</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
-  /* Access Register colours, taken from the logo: deep navy, the bright blue of "Register", the lighter blue of the swoosh. */
+  /* TracRegisterOne colours, taken from the logo: deep navy, the bright blue of "Register", the lighter blue of the swoosh. */
   :root { --bg:#f3f6fb; --card:#fff; --ink:#0c1a30; --mute:#5b6b82; --line:#dce3ee; --accent:#0a66f0; --accent2:#01a5fd; --navy:#0c1a30; --navy2:#12305c; --ok:#1a7f37; --bad:#c62828; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0a1322; --card:#111e33; --ink:#e6edf7; --mute:#93a4bd; --line:#22344f; --accent:#2f8bff; --accent2:#4cc0ff; --ok:#4cc26b; --bad:#ff7b72; } }
   * { box-sizing: border-box; }
@@ -198,7 +198,7 @@
 </head>
 <body>
 <div id="login" class="card">
-  <img id="loginlogo" src="/brand/logo.png" alt="Access Register" width="840" height="273" style="height:auto">
+  <img id="loginlogo" src="/brand/logo.png" alt="TracRegisterOne" width="840" height="229" style="height:auto;background:#fff;border-radius:10px;padding:10px 12px;box-sizing:border-box">
   <form id="loginForm">
     <div class="row"><input id="ten" placeholder="Tenant" autocomplete="organization" style="flex:1"></div>
     <div class="row"><input id="usr" placeholder="Username" autocomplete="username" style="flex:1"></div>
@@ -209,7 +209,7 @@
   <div id="msg"></div>
 </div>
 <div id="app" hidden>
-  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Access<b>Register</b></span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><div id="tourbox" style="position:relative"><button id="tourbtn" aria-haspopup="true" aria-expanded="false" title="Guide: be shown how each screen works" aria-label="Guide"><b>?</b><span class="tb-l">&nbsp;Guide</span></button><div id="tourmenu" hidden></div></div><div id="userbox"><button id="userbtn" aria-haspopup="true" aria-expanded="false" title="Your account, settings and sign out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="username"></span><span aria-hidden="true" style="font-size:10px">▼</span></button><div id="usermenu" role="menu" hidden><div id="userwho"></div><div id="useritems"></div><button id="out" role="menuitem">Sign out</button></div></div></header>
+  <header><h1><img src="/brand/mark.png" alt="" width="38" height="38"><span class="wordmark">Trac<b>Register</b>One</span><span id="brandbox" hidden><img id="brandlogo" alt="" hidden><span id="brandname"></span></span><span id="ver" style="font-size:12px;font-weight:400" title="Software version"></span></h1><nav id="nav"></nav><div id="tourbox" style="position:relative"><button id="tourbtn" aria-haspopup="true" aria-expanded="false" title="Guide: be shown how each screen works" aria-label="Guide"><b>?</b><span class="tb-l">&nbsp;Guide</span></button><div id="tourmenu" hidden></div></div><div id="userbox"><button id="userbtn" aria-haspopup="true" aria-expanded="false" title="Your account, settings and sign out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="username"></span><span aria-hidden="true" style="font-size:10px">▼</span></button><div id="usermenu" role="menu" hidden><div id="userwho"></div><div id="useritems"></div><button id="out" role="menuitem">Sign out</button></div></div></header>
   <div id="subnav" hidden></div>
   <div id="licmsg" class="card" role="status" hidden style="margin:10px 0 0"></div>
   <div id="supmsg" class="card" role="status" hidden style="margin:10px 0 0;border-color:var(--accent)"></div>
@@ -717,7 +717,7 @@ const views = {
     const how = [
       panel('pd-methods', 'How active people identify', 1, false, me.people ? [hbar('Face', me.face, me.people, '', N(me.face)), hbar('Fingerprint', me.fingerprint, me.people, '', N(me.fingerprint)), hbar('Card', me.card, me.people, '', N(me.card)), hbar('PIN', me.pin, me.people, '', N(me.pin)), h('div', { class: 'mute', style: 'font-size:12px' }, `of ${N(me.people)} active people. ${N(me.cardOnly)} have a card and no face or fingerprint.`)] : none('Nobody is active.'), link('Open')),
       panel('pd-nomethod', 'No card, PIN, face or fingerprint', 1, me.none > 0, [h('div', { class: 'db-n' + (me.none ? ' bad' : '') }, N(me.none), h('small', {}, 'active people cannot use a terminal')), me.none ? list(me.noneNames.map(n => h('div', {}, h('span', {}, n))), '') : h('div', { class: 'ok', style: 'font-size:13px' }, 'Every active person can identify at a terminal.')], link('Open')),
-      ...(a ? [panel('pd-access', 'Access given', 1, a.none > 0, [three([[a.withProfile, 'on an access profile'], [a.groupsOnly, 'groups of their own'], [a.none, 'no access at all', true]]), h('div', { class: 'mute', style: 'font-size:12px' }, 'Active employees and contractors.')], open('access', 'Open Access'))] : []),
+      ...(a ? [panel('pd-access', 'Access given', 1, a.none > 0, [three([[a.withProfile, 'on an access profile'], [a.groupsOnly, 'groups of their own'], [a.none, 'no access at all', true]]), h('div', { class: 'mute', style: 'font-size:12px' }, 'Active employees and contractors.')], open('access', 'Open Access Register'))] : []),
       ...(t ? [panel('pd-tna', 'Time Register', 1, t.noShift > 0, [three([[t.on, 'on time and attendance'], [t.off, 'not on it'], [t.noShift, 'on it with no shift', true]]), ...t.categories.slice(0, 3).map(x => hbar(x.name, x.n, t.categories[0].n, '', N(x.n)))], open('tna', 'Open Time Register'))] : [])];
     const care = [
       ...(it ? [panel('pd-items', 'Certificates and permits', 1, it.expired > 0, [three([[it.expired, 'people with one expired', true], [it.due, 'with one due soon'], [it.ok, 'all in order']]), h('div', { class: 'mute', style: 'font-size:12px' }, `${N(it.people)} people hold at least one certificate, medical, induction or permit.`)], link('Open these', { items: 'attention' }))] : []),
@@ -1632,7 +1632,7 @@ const views = {
       const sel = h('select', {}, groups.map(gopt));
       out.push(h('div', { class: 'card', ...(role === 'admin' ? {} : { hidden: '' }) }, h('p', {}, 'Choose the access group visitors receive (it decides which areas and hours they get).'),
         h('div', { class: 'row' }, sel, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'settings/visitor-group', { groupId: sel.value }); render(); } catch (e) { warn(e); } } }, 'Save'))));
-      if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access screen first.'));
+      if (!groups.length) out.push(h('p', { class: 'mute' }, 'Create an access group on the Access Register screen first.'));
       return out;
     }
     const f = h('input', { id: 'vi-first', placeholder: 'First name' }), l = h('input', { id: 'vi-last', placeholder: 'Last name' }), co = h('input', { placeholder: 'Company' }), em = h('input', { placeholder: 'Email' });
@@ -1864,7 +1864,7 @@ const views = {
       const iv = setInterval(() => { if (!alive()) return clearInterval(iv); secs--; left.textContent = mmss(Math.max(0, secs)); if (secs <= 0) load(); }, 1000); left.textContent = mmss(secs);
       const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
       parts.push(h('div', { class: 'card', id: 'se-card' }, screen, link,
-        local ? h('p', { class: 'bad', id: 'se-local' }, 'A phone cannot open this code: you opened Access Register as "localhost", which only means something on this computer. Open Access Register by this computer\'s network address (for example http://192.168.0.20:' + (location.port || '80') + ') and show the code from there.')
+        local ? h('p', { class: 'bad', id: 'se-local' }, 'A phone cannot open this code: you opened TracRegisterOne as "localhost", which only means something on this computer. Open TracRegisterOne by this computer\'s network address (for example http://192.168.0.20:' + (location.port || '80') + ') and show the code from there.')
           : location.protocol !== 'https:' ? h('p', { class: 'mute', id: 'se-http' }, 'This address is not https, so phones will take the photo with their own camera app instead of a live preview with an oval. It works the same.') : '',
         h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'se-full', onclick: () => { (screen.requestFullscreen || screen.webkitRequestFullscreen || (() => {})).call(screen); } }, 'Show full screen'), h('span', { class: 'mute' }, `A new code every ${S.rotateSeconds >= 60 ? S.rotateSeconds / 60 + ' min' : S.rotateSeconds + ' s'}. A photo of an old code does not work.`))));
     } else parts.push(h('div', { class: 'card', id: 'se-off' }, h('p', {}, 'Self-enrolment is switched off.' + (d.canSet ? ' Switch it on below.' : ' An administrator can switch it on here.'))));
@@ -3084,7 +3084,7 @@ const views = {
       let picked;                                                    // base64 of a newly chosen file; undefined = leave the logo as it is
       file.onchange = () => { const f = file.files[0]; if (!f) return; if (f.size > 300000) { msg.textContent = `That file is ${Math.round(f.size / 1024)} KB. 300 KB at most.`; msg.className = 'bad'; file.value = ''; return; }
         const rd = new FileReader(); rd.onload = () => { picked = String(rd.result).split(',')[1]; prev.src = rd.result; prev.hidden = false; msg.textContent = 'Not saved yet.'; msg.className = 'mute'; }; rd.readAsDataURL(f); };
-      const save = async body => { try { const r = await api('POST', 'branding', body); applyBrand(r); picked = undefined; file.value = ''; if (r.logo) { prev.src = r.logo.dataUrl; prev.hidden = false; } else prev.hidden = true; msg.textContent = 'Saved. It shows at the top of the page, beside the Access Register logo, and on PDF reports.'; msg.className = 'ok'; } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
+      const save = async body => { try { const r = await api('POST', 'branding', body); applyBrand(r); picked = undefined; file.value = ''; if (r.logo) { prev.src = r.logo.dataUrl; prev.hidden = false; } else prev.hidden = true; msg.textContent = 'Saved. It shows at the top of the page, beside the TracRegisterOne logo, and on PDF reports.'; msg.className = 'ok'; } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.className = 'bad'; } };
       cards.push(h('div', { class: 'card', id: 'br-card' }, h('h3', {}, 'Company name and logo'),
         h('p', { class: 'mute' }, 'Shown at the top of every page and printed on PDF reports, including the ones sent by email. Logo: PNG or JPEG, up to 300 KB. A wide logo on a white or transparent background prints best.'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company name', nm), fld('Logo file', file), prev),
@@ -3165,7 +3165,7 @@ const views = {
       const ms = h('select', { id: 'em-sec' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (trusted relay only)']].map(([v, t]) => h('option', { value: v }, t))); ms.value = mail.security || 'starttls';
       ms.onchange = () => { mp.value = ms.value === 'tls' ? '465' : ms.value === 'starttls' ? '587' : '25'; };
       const mu = h('input', { id: 'em-user', value: mail.username || '', autocomplete: 'off' }), mw = h('input', { id: 'em-pass', type: 'password', autocomplete: 'new-password', placeholder: mail.hasPassword ? 'Saved. Leave empty to keep' : '' });
-      const mf = h('input', { id: 'em-from', type: 'email', value: mail.fromAddress || '', placeholder: 'access@yourcompany.co.za' }), mn = h('input', { id: 'em-name', value: mail.fromName || 'Access Register' });
+      const mf = h('input', { id: 'em-from', type: 'email', value: mail.fromAddress || '', placeholder: 'access@yourcompany.co.za' }), mn = h('input', { id: 'em-name', value: mail.fromName || 'TracRegisterOne' });
       const mt = h('input', { id: 'em-to', type: 'email', placeholder: 'Send a test to…' }), mm = h('span', { id: 'em-msg', class: 'mute' });
       const say = (el, t, bad) => { el.textContent = t; el.className = bad ? 'bad' : 'ok'; };
       const saveMail = async () => { try { await api('POST', 'settings/email', { host: mh.value.trim(), port: Number(mp.value), security: ms.value, username: mu.value.trim() || undefined, password: mw.value || undefined, fromAddress: mf.value.trim(), fromName: mn.value.trim() }); mw.value = ''; $('em-state').textContent = 'Alerts are sent through this mail server.'; say(mm, 'Mail settings saved.'); return true; } catch (e) { say(mm, 'Not saved: ' + e.message, true); return false; } };
@@ -3393,7 +3393,7 @@ const views = {
     const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' || id === 'as-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : id === 'mr-card' ? 'meetings' : ['wh-card', 'ak-card', 'sso-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
     const by = {}; for (const c of cards) (by[catOf(c)] = by[catOf(c)] || []).push(c);
     const cardsOn = admin && allowedTab('idcards');
-    const CATS = [['general', 'General'], ['access', 'Access'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['meetings', 'Meetings'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
+    const CATS = [['general', 'General'], ['access', 'Access Register'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['meetings', 'Meetings'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
       .filter(([k]) => k === 'tna' ? admin && allowedTab('tna') : k === 'shifts' ? admin && allowedTab('shiftreg') : k === 'board' ? admin && allowedTab('board') : k === 'idcards' ? cardsOn : k === 'ai' ? (by.ai || []).length || cardsOn : (by[k] || []).length);
     if (!CATS.some(([k]) => k === setCat)) setCat = CATS[0][0];
     const shown = setCat === 'tna' ? await views.tna('config') : setCat === 'shifts' ? await views.shiftreg('config') : setCat === 'board' ? await views.board('config') : setCat === 'idcards' ? await views.idcards('design') : setCat === 'ai' ? [...(by.ai || []), ...(cardsOn ? await views.idcards('retouch') : [])] : by[setCat] || [];
@@ -3478,7 +3478,7 @@ const views = {
 const TOURS = {
   start: { label: 'Finding your way around', steps: [
     { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
-    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Access holds its dashboard and the Access screen. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. WFM holds its dashboard, Time Register and Shift Register.' },
+    { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. People holds People, ID cards and Self-enrol. Access holds its dashboard and the Access Register screen. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. WFM holds its dashboard, Time Register and Shift Register.' },
     { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings here, with Users, Devices, Sites and Sync beside it.' },
     { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
   dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
@@ -3513,7 +3513,7 @@ const TOURS = {
     { sel: '#al-counts', title: 'What is open', text: 'How many alarms are new, being handled and closed. An open alarm stays on the count in the menu until someone deals with it.' },
     { sel: '#al-card', title: 'Deal with an alarm', text: 'Each alarm shows where and when. Acknowledge it to show you are handling it, add a note of what you found, and close it when it is resolved.' },
     { sel: '#al-issues', title: 'Issues', text: 'Longer-running problems, such as a faulty reader, are tracked here until they are fixed.' }] },
-  access: { tab: 'access', label: 'Access: who may go where, and when', steps: [
+  access: { tab: 'access', label: 'Access Register: who may go where, and when', steps: [
     { sel: '#pl-card', title: 'Locations', text: 'Where things are: campuses, buildings, floors and areas. Terminals sit in areas.' },
     { sel: '#ho-card', title: 'Public holidays', text: 'Holidays can close a schedule or give it special times, and they are used by Time Register. Load the standard ones, then add your own.' },
     { sel: '#gr-card', title: 'Access groups', text: 'An access group is a set of areas with a schedule: where, and when. Clone copies one under a new name.' },
@@ -3744,19 +3744,20 @@ async function render() {
   if (!allowed(tab)) tab = Object.keys(views).find(allowed) || 'account';
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', 'messages', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
-  const label = k => k === 'messages' ? 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '') : k === 'access' && !licensed('access') ? 'Holidays' : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' || k === 'repdash' || k === 'peopledash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const glabel = g => g === 'access' && licensed('access') ? 'Access Register' : label(g);   // the access control part of the product has its own name
+  const label = k => k === 'messages' ? 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '') : k === 'access' ? (licensed('access') ? 'Access rules' : 'Holidays') : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' || k === 'repdash' || k === 'peopledash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
   const GROUPS = { people: ['peopledash', 'people', 'idcards', 'selfenrol'], access: ['accdash', 'access'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'], reports: ['repdash', 'reports'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
   const members = g => GROUPS[g].filter(k => canSee.includes(k)), top = [];
   for (const k of canSee.filter(x => !IN_MENU.includes(x))) { const g = groupOf(k); if (!g) top.push(navBtn(k)); else if (members(g)[0] === k) { const first = k, hasAlarms = g === 'events' && members(g).includes('alarms');
-    top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, members(g).length === 1 ? label(first) : label(g))); } }
+    top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, members(g).length === 1 ? label(first) : glabel(g))); } }
   $('nav').replaceChildren(...top);
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
   $('useritems').replaceChildren(...(canSee.includes('account') ? [navBtn('account')] : []), ...(canSee.includes('messages') ? [navBtn('messages')] : []), ...(under.length ? [h('div', { class: 'grp' }, 'Settings'), ...under.map(k => navBtn(k, 'sub'))] : []));
   $('userbtn').className = IN_MENU.includes(tab) ? 'on' : ''; $('username').textContent = userName; $('userwho').replaceChildren(h('strong', {}, userName), h('span', {}, [typeLabel || roleName, tenantName].filter(Boolean).join(' · ')));
   const grp = groupOf(tab), row = grp ? members(grp) : UNDER_SETTINGS.includes(tab) ? under : [];
-  $('subnav').hidden = row.length < 2 && grp !== 'wfm'; /* WFM always names the part you are in */ if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? (grp === 'visitors' && hostMode ? 'Visitors' : label(grp)) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
+  $('subnav').hidden = row.length < 2 && grp !== 'wfm'; /* WFM always names the part you are in */ if (!$('subnav').hidden) $('subnav').replaceChildren(h('span', {}, (grp ? (grp === 'visitors' && hostMode ? 'Visitors' : glabel(grp)) : 'Settings') + ':'), ...row.map(k => navBtn(k)));
   alarmPaint(); if (!alCounts) alarmBadge();
   // A screen can take a while to load (a terminal that is not answering). If another screen was opened in the meantime, this result is out of date: drop it.
   const mine = ++renderSeq; rendering++;

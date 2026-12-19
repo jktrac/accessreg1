@@ -118,7 +118,7 @@ export class ReportScheduler {
       note = '\nThe other file was too large to email and was left out.';
     }
     const text = [`${r.label}: ${s.name}`, ...reportSubtitle(r, off), `${r.rows.length} row(s).` + (r.truncated ? ' The report was cut off at its row limit.' : ''), '',
-      r.rows.length ? 'The report is attached.' : 'There is nothing to report for this period. The attached report is empty.', note.trim(), '', 'This email was sent automatically by Access Register.'].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+      r.rows.length ? 'The report is attached.' : 'There is nothing to report for this period. The attached report is empty.', note.trim(), '', 'This email was sent automatically by TracRegisterOne.'].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
     const to = [...new Set([...s.recipients, ...accountEmails(this.store, tenant).filter(u => u.email && s.users?.includes(u.username)).map(u => u.email!.toLowerCase())])];
     if (!to.length) return 'Not sent: none of the users chosen has an email address. Add one under Users.';
     this.store.queueEmail(tenant, { to, subject: `${s.name} (${stamp})`, text, rule: 'Report: ' + s.name, at: new Date(now).toISOString(), files: files.map(f => f.filename), attachments: files }, now);

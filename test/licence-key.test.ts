@@ -52,7 +52,7 @@ test('an installation licensed by key: a trial, then view only; a key sets the l
   const v0 = (await call(boss, 'GET', 'settings/licence-key')).json; assert.deepEqual([v0.keyMode, v0.installId, v0.key, v0.status], [true, lic.installId(), null, 'trial']);
   // keys that are not good change nothing, and say why
   const k = (over: object = {}) => signLicence({ ...base, validTo: new Date(now + 300 * DAY).toISOString().slice(0, 10), ...over }, pair.privatePem);
-  for (const [key, why] of [[signLicence(base, other.privatePem), /not issued by your supplier/], [k({ installId: 'AAAA-BBBB-CCCC' }), /issued for another installation \(AAAA-BBBB-CCCC\)\. This one is /], [k({ tenant: 'beta' }), /issued for the account "beta", not "acme"/], [k({ level: 'flexible', features: ['teleportation'] }), /names a module this version does not have/], ['', /not an Access Register licence key/]] as const)
+  for (const [key, why] of [[signLicence(base, other.privatePem), /not issued by your supplier/], [k({ installId: 'AAAA-BBBB-CCCC' }), /issued for another installation \(AAAA-BBBB-CCCC\)\. This one is /], [k({ tenant: 'beta' }), /issued for the account "beta", not "acme"/], [k({ level: 'flexible', features: ['teleportation'] }), /names a module this version does not have/], ['', /not a TracRegisterOne licence key/]] as const)
     assert.match((await call(boss, 'POST', 'settings/licence-key', { key })).json.error, why);
   assert.equal((await call(oper, 'POST', 'settings/licence-key', { key: k() })).status, 403); assert.equal(lic.state(T, now).status, 'trial');
   // a good key, made for this installation

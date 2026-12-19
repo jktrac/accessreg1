@@ -128,7 +128,7 @@ export class WebhookService {
   /** Send one test message to an endpoint now, and say how it went. */
   async test(tenant: string, id: string, now = Date.now()): Promise<Delivery> {
     const h = this.list(tenant).find(x => x.id === id); if (!h) throw new HttpError(404, 'endpoint not found');
-    const jid = randomUUID(), job: Job = { id: jid, hookId: id, event: 'test.ping', attempts: 0, nextAt: now, body: JSON.stringify({ id: jid, event: 'test.ping', time: new Date(now).toISOString(), account: tenant, data: { message: 'This is a test from Access Register.' } }) };
+    const jid = randomUUID(), job: Job = { id: jid, hookId: id, event: 'test.ping', attempts: 0, nextAt: now, body: JSON.stringify({ id: jid, event: 'test.ping', time: new Date(now).toISOString(), account: tenant, data: { message: 'This is a test from TracRegisterOne.' } }) };
     return this.send(tenant, h, job, now, true);
   }
   private async send(tenant: string, h: Hook, job: Job, now: number, test = false): Promise<Delivery> {
@@ -136,7 +136,7 @@ export class WebhookService {
     try {
       if (!this.opts.unchecked) { const why = await hostProblem(new URL(h.url), !!this.opts.allowPrivate); if (why) throw new Error(why); }   // checked again at every send: a name can be pointed somewhere else later
       const secret = this.svc.store.getSecretSetting(tenant, 'webhook.secret.' + h.id) ?? '';
-      const r = await this.call(h.url, { body: job.body, headers: { 'content-type': 'application/json', 'user-agent': 'AccessRegister-Webhooks/1', 'x-accessregister-event': job.event, 'x-accessregister-delivery': job.id, 'x-accessregister-signature': sign(secret, job.body, now) } });
+      const r = await this.call(h.url, { body: job.body, headers: { 'content-type': 'application/json', 'user-agent': 'TracRegisterOne-Webhooks/1', 'x-tracregisterone-event': job.event, 'x-tracregisterone-delivery': job.id, 'x-tracregisterone-signature': sign(secret, job.body, now) } });
       status = r.status; if (status < 200 || status >= 300) error = `answered ${status}`;
     } catch (e: any) { error = String(e?.cause?.code ?? e?.message ?? e).slice(0, 160); }
     const d: Delivery = { at: new Date(now).toISOString(), hook: h.name, event: job.event, ok: !error, status, error, attempt: job.attempts + 1, ms: Date.now() - started };

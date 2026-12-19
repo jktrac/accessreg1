@@ -4,7 +4,7 @@
 // the person to a sign-in page: an administrator signs in here, sees who is asking and where the answer goes, picks the
 // user type the assistant acts as, and allows it. The assistant then holds a short-lived token it renews by itself.
 //
-// Access Register is both sides here: the protected resource (/mcp) and the authorization server (/oauth/*).
+// TracRegisterOne is both sides here: the protected resource (/mcp) and the authorization server (/oauth/*).
 //   discovery      /.well-known/oauth-protected-resource[/mcp]  (RFC 9728),  /.well-known/oauth-authorization-server  (RFC 8414)
 //   who is asking  a Client ID Metadata Document (the client_id is an https address we fetch), or dynamic registration (RFC 7591)
 //   the grant      authorization code with PKCE S256 only, public clients only, bound to this server's /mcp address (RFC 8707)
@@ -100,7 +100,7 @@ export function httpsDocFetcher(o: { allowLoopback?: boolean; ca?: string } = {}
     for (const a of found) { const why = addressProblem(a.address); if (why && !(o.allowLoopback && why === 'this server itself')) throw new Error(`${name} is ${why}`); }
     return new Promise<FetchedDoc>((resolve, reject) => {
       const req = httpsRequest({ host: found[0].address, servername: isIP(name) ? undefined : name, port: u.port || 443, path: u.pathname + u.search, method: 'GET', ca: o.ca, timeout: 5000,
-        headers: { host: u.host, accept: 'application/json', 'user-agent': 'AccessRegister (client metadata)' } }, res => {
+        headers: { host: u.host, accept: 'application/json', 'user-agent': 'TracRegisterOne (client metadata)' } }, res => {
         const chunks: Buffer[] = []; let size = 0;
         res.on('data', (c: Buffer) => { size += c.length; if (size > DOC_BYTES) { req.destroy(new Error('the document is too large')); } else chunks.push(c); });
         res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('utf8'), cacheControl: res.headers['cache-control'] }));
@@ -125,7 +125,7 @@ export class OAuthService {
   base(req: IncomingMessage) { return publicBase(req, this.opts.publicUrl); }
   static resource(base: string) { return base + '/mcp'; }
 
-  resourceMetadata(base: string) { return { resource: OAuthService.resource(base), authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Access Register' }; }
+  resourceMetadata(base: string) { return { resource: OAuthService.resource(base), authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'TracRegisterOne' }; }
   serverMetadata(base: string) {
     return { issuer: base, authorization_endpoint: base + '/oauth/authorize', token_endpoint: base + '/oauth/token', registration_endpoint: base + '/oauth/register', revocation_endpoint: base + '/oauth/revoke',
       response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
@@ -313,12 +313,12 @@ dl{margin:14px 0;padding:12px;background:var(--bg);border-radius:8px}dt{font-siz
 .row{display:flex;gap:10px;margin-top:18px}button{flex:1;padding:10px;font:inherit;font-weight:600;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}button.go{background:var(--accent);border-color:var(--accent);color:#fff}
 ul{margin:6px 0 0;padding-left:20px}`;
 function html(title: string, body: string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" type="image/png" href="/favicon.png"><style>${STYLE}</style></head><body><main><img src="/brand/logo.png" alt="Access Register" width="840" height="273">${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" type="image/png" href="/favicon.png"><style>${STYLE}</style></head><body><main><img src="/brand/logo.png" alt="TracRegisterOne" width="840" height="229" style="background:#fff;border-radius:10px;padding:10px 12px;box-sizing:border-box">${body}</main></body></html>`;
 }
 const KEEP = ['client_id', 'redirect_uri', 'response_type', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
 const hidden = (p: URLSearchParams) => KEEP.filter(k => p.get(k) !== null).map(k => `<input type="hidden" name="${k}" value="${esc(p.get(k))}">`).join('');
 function signInPage(q: AuthRequest, p: URLSearchParams, error?: string, tenant = '', username = '') {
-  return html('Connect an assistant', `<h1>Connect ${esc(q.client.name)} to Access Register</h1><p class="mute">Sign in as an administrator of your account. You then choose what the assistant may see.</p>${error ? `<p class="bad" id="err">${esc(error)}</p>` : ''}
+  return html('Connect an assistant', `<h1>Connect ${esc(q.client.name)} to TracRegisterOne</h1><p class="mute">Sign in as an administrator of your account. You then choose what the assistant may see.</p>${error ? `<p class="bad" id="err">${esc(error)}</p>` : ''}
 <form method="post" action="/oauth/authorize" autocomplete="on"><input type="hidden" name="step" value="signin">${hidden(p)}
 <label for="tenant">Account (tenant)</label><input id="tenant" name="tenant" required autocapitalize="none" spellcheck="false" value="${esc(tenant)}">
 <label for="username">Username</label><input id="username" name="username" required autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(username)}">
@@ -328,7 +328,7 @@ function signInPage(q: AuthRequest, p: URLSearchParams, error?: string, tenant =
 }
 function consentPage(t: Ticket, ticket: string, roles: { id: string; name: string }[]) {
   const to = new URL(t.q.redirectUri), local = isLoopback(to), q = t.q;
-  return html('Allow this assistant?', `<h1>Allow ${esc(q.client.name)} to read from Access Register?</h1><p class="mute">You are signed in as ${esc(t.username)} for the account ${esc(t.tenant)}.</p>
+  return html('Allow this assistant?', `<h1>Allow ${esc(q.client.name)} to read from TracRegisterOne?</h1><p class="mute">You are signed in as ${esc(t.username)} for the account ${esc(t.tenant)}.</p>
 <dl><dt>The app calls itself</dt><dd id="who">${esc(q.client.name)}<small>${q.client.kind === 'document' ? `It identifies itself at ${esc(new URL(q.client.id).host)}.` : 'This name comes from the app itself and is not checked. Go by the address below.'}</small></dd>
 <dt>After you allow, you are sent to</dt><dd id="where">${esc(whereTo(q.redirectUri))}<small>${local ? 'This is a program on the computer you are using. Continue only if you started this from an app on this computer just now.' : 'Continue only if this is the assistant you started from.'}</small></dd>
 <dt>What it gets</dt><dd>Read only<small>It can look up who is on site, names, terminals, events and reports, as the user type you pick below. It cannot change anything. What it reads goes to that assistant's provider.</small></dd></dl>

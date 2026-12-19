@@ -62,7 +62,7 @@ test('AI connection: both switches are needed, either side can close it, and a k
   assert.ok(!JSON.stringify((store as any).db.prepare('select * from ai_key').all()).includes(key.slice(4)), 'and only its hash is stored');
   assert.equal((await tool(key, 'who_is_on_site')).out.count, 2);
   // wrong, missing and malformed keys all get the same answer
-  for (const k of [undefined, 'ark_' + 'A'.repeat(43), 'not-a-key', key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A')]) { const r = await mcp(k, 'tools/list'); assert.deepEqual([r.status, r.json.error, r.headers.get('www-authenticate')], [401, 'A valid key is required.', 'Bearer realm="Access Register"']); }
+  for (const k of [undefined, 'ark_' + 'A'.repeat(43), 'not-a-key', key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A')]) { const r = await mcp(k, 'tools/list'); assert.deepEqual([r.status, r.json.error, r.headers.get('www-authenticate')], [401, 'A valid key is required.', 'Bearer realm="TracRegisterOne"']); }
   assert.equal((await mcp(undefined, 'tools/list', {}, { headers: { 'x-api-key': key } })).status, 200, 'the key is also accepted in an x-api-key header');
   // the client closes its switch: at once
   await api(boss, 'POST', 'ai', { enabled: false }); assert.deepEqual([(await mcp(key, 'tools/list')).status, (await mcp(key, 'tools/list')).json.error], [403, 'The AI connection is switched off for this account.']);
@@ -81,7 +81,7 @@ test('MCP protocol: the current stateless revision with its required headers, an
   const { licence, ai, base, mcp } = await setup(t); licence.set(T, { level: 'enterprise', ai: true }); ai.setEnabled(T, true); const key = ai.createKey(T, { name: 'Test', role: 'viewer' }).key;
   const d = await mcp(key, 'server/discover');
   assert.deepEqual([d.status, d.json.result.resultType, d.json.result.supportedVersions, d.json.result.capabilities, d.json.result.cacheScope, d.json.result.ttlMs > 0, d.json.result._meta['io.modelcontextprotocol/serverInfo'].name],
-    [200, 'complete', ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], { tools: {} }, 'private', true, 'access-register']);
+    [200, 'complete', ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], { tools: {} }, 'private', true, 'tracregisterone']);
   assert.match(d.json.result.instructions, /read-only/);
   const l = await mcp(key, 'tools/list'); assert.deepEqual([l.json.result.resultType, l.json.result.cacheScope, l.json.result.tools.map((x: any) => x.name)], ['complete', 'private', ['who_is_on_site', 'list_reports', 'run_report', 'find_people', 'list_terminals', 'recent_events']]);
   assert.ok(l.json.result.tools.every((x: any) => x.inputSchema.type === 'object' && x.annotations.readOnlyHint === true && x.description.length > 20));
@@ -107,7 +107,7 @@ test('MCP protocol: the current stateless revision with its required headers, an
   assert.equal((await post('x'.repeat(300_000))).status, 413);
   // an assistant that still opens with the handshake
   const init = await post(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'old', version: '1' } } }));
-  assert.deepEqual([init.status, init.json.result.protocolVersion, init.json.result.capabilities.tools, init.json.result.serverInfo.name, 'resultType' in init.json.result], [200, '2025-06-18', { listChanged: false }, 'access-register', false]);
+  assert.deepEqual([init.status, init.json.result.protocolVersion, init.json.result.capabilities.tools, init.json.result.serverInfo.name, 'resultType' in init.json.result], [200, '2025-06-18', { listChanged: false }, 'tracregisterone', false]);
   assert.equal((await post(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-01-01' } }))).json.result.protocolVersion, '2025-11-25', 'an unknown old version is answered with the newest handshake version');
   assert.equal((await raw({ method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).status, 202);
   const old = { 'mcp-protocol-version': '2025-06-18' };

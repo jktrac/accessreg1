@@ -88,13 +88,13 @@ test('webhooks: signed, sent in order, retried when the other side fails, switch
   assert.equal((await call(boss, 'GET', 'webhooks')).json.hooks[0].secret, undefined); assert.ok(!(store.getSetting(T, 'webhook.secret.' + made.id) ?? '').includes(made.secret));   // shown once; kept sealed
   // a test message goes at once
   const ping = (await call(boss, 'POST', `webhooks/${made.id}/test`)).json; assert.equal(ping.ok, true); assert.equal(JSON.parse(got[0].body).event, 'test.ping');
-  assert.ok(verify(made.secret, got[0].body, got[0].headers['x-accessregister-signature'])); assert.ok(!verify('whsec_wrong', got[0].body, got[0].headers['x-accessregister-signature'])); assert.ok(!verify(made.secret, got[0].body + ' ', got[0].headers['x-accessregister-signature']));
-  assert.ok(!verify(made.secret, got[0].body, got[0].headers['x-accessregister-signature'], Date.now() + 3_600_000));   // an old message replayed is refused
+  assert.ok(verify(made.secret, got[0].body, got[0].headers['x-tracregisterone-signature'])); assert.ok(!verify('whsec_wrong', got[0].body, got[0].headers['x-tracregisterone-signature'])); assert.ok(!verify(made.secret, got[0].body + ' ', got[0].headers['x-tracregisterone-signature']));
+  assert.ok(!verify(made.secret, got[0].body, got[0].headers['x-tracregisterone-signature'], Date.now() + 3_600_000));   // an old message replayed is refused
   // what was asked for is sent, what was not is not
   got.length = 0; const ann = (await call(boss, 'POST', 'people', { firstName: 'Ann', lastName: 'Test', department: 'Stores', employeeNo: 'E1' })).json;
   swipe('gate', ann); swipe('gate', ann, 'access_denied'); await webhooks.tick();
   assert.deepEqual(got.map(g => JSON.parse(g.body).event), ['person.created', 'access.granted']);
-  const ev = JSON.parse(got[1].body); assert.deepEqual([ev.account, ev.data.person.name, ev.data.person.employeeNo, ev.data.terminal.name, ev.data.direction], [T, 'Ann Test', 'E1', 'Main gate', 'in']); assert.equal(got[1].headers['x-accessregister-delivery'], ev.id);
+  const ev = JSON.parse(got[1].body); assert.deepEqual([ev.account, ev.data.person.name, ev.data.person.employeeNo, ev.data.terminal.name, ev.data.direction], [T, 'Ann Test', 'E1', 'Main gate', 'in']); assert.equal(got[1].headers['x-tracregisterone-delivery'], ev.id);
   assert.equal(JSON.stringify(ev).includes('idNumber'), false);
   // the other side is down: the message waits and is tried again later, and later messages wait behind it
   got.length = 0; fail = 2; swipe('gate', ann); swipe('gate', ann); const t0 = Date.now() + 5;
@@ -107,7 +107,7 @@ test('webhooks: signed, sent in order, retried when the other side fails, switch
   // what is waiting survives a restart
   fail = 1; swipe('gate', ann); await webhooks.tick(Date.now() + 5); assert.equal(JSON.parse(store.getSetting(T, 'webhooks.queue')!).length, 1);
   // a new secret replaces the old one
-  const fresh = (await call(boss, 'POST', `webhooks/${made.id}/secret`)).json.secret; assert.notEqual(fresh, made.secret); got.length = 0; await call(boss, 'POST', `webhooks/${made.id}/test`); assert.ok(verify(fresh, got[0].body, got[0].headers['x-accessregister-signature']));
+  const fresh = (await call(boss, 'POST', `webhooks/${made.id}/secret`)).json.secret; assert.notEqual(fresh, made.secret); got.length = 0; await call(boss, 'POST', `webhooks/${made.id}/test`); assert.ok(verify(fresh, got[0].body, got[0].headers['x-tracregisterone-signature']));
   // switched off, nothing is sent; deleting clears what was waiting
   assert.equal((await call(boss, 'POST', 'webhooks', { id: made.id, name: 'Payroll', url: target, events: ['access.granted'], enabled: false })).json.enabled, false); got.length = 0; swipe('gate', ann); await webhooks.tick(t0 + 9e9); assert.equal(got.length, 0);
   assert.equal((await call(boss, 'DELETE', 'webhooks/' + made.id)).status, 200); assert.equal((await call(boss, 'GET', 'webhooks')).json.hooks.length, 0);

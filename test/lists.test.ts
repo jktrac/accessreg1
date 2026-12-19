@@ -115,5 +115,5 @@ test('events and audit: filters and pages are worked out on the server; a limite
   // the product's own logo: there for the sign-in page, and nothing else under ui/ is
   for (const p of ['/brand/logo.png', '/brand/mark.png', '/favicon.png']) { const g = await fetch(root + p); assert.deepEqual([g.status, g.headers.get('content-type'), Buffer.from(await g.arrayBuffer()).subarray(1, 4).toString()], [200, 'image/png', 'PNG'], p); }
   for (const p of ['/brand/logo-print.png', '/brand/../index.html', '/index.html', '/brand/']) assert.notEqual((await fetch(root + p)).headers.get('content-type'), 'image/png', p);
-  const page = await (await fetch(root + '/')).text(); assert.ok(page.includes('<title>Access Register</title>') && page.includes('/brand/mark.png') && !page.includes('Access Control'));
+  const page = await (await fetch(root + '/')).text(); assert.ok(page.includes('<title>TracRegisterOne</title>') && page.includes('/brand/mark.png') && !page.includes('Access Control'));
 });

@@ -90,7 +90,7 @@ export class PrivacyService {
     const no = this.noteOn(tenant, requestId, actor, 'A copy of the information on file was produced');
     store.audit(tenant, actor, 'privacy.export', { id: personId, request: no, events: events.length });
     return {
-      about: 'Everything Access Register holds about this person on the date below. Biometric templates and PINs are listed but not reproduced.',
+      about: 'Everything TracRegisterOne holds about this person on the date below. Biometric templates and PINs are listed but not reproduced.',
       producedAt: new Date().toISOString(), producedBy: actor, request: no, informationOfficer: this.settings(tenant).officer,
       record: { ...record, accessGroups: p.accessGroupIds.map(id => groups.get(id) ?? id), photosFromTerminals: Array.isArray(terminalFaces) ? terminalFaces.length : 0 },
       photoOnFile: p.photoAt ? { savedAt: p.photoAt, jpegBase64: this.svc.getPhoto(tenant, personId) } : null,

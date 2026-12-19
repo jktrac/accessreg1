@@ -95,11 +95,11 @@ export class TelegramService {
             delete codes[start[1]]; this.saveCodes(owner, codes);
             this.store.savePerson({ ...p, telegramChatId: String(chatId), telegramName: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ').slice(0, 80) || msg.from?.username || undefined, telegramLinkedAt: new Date(now).toISOString() });
             this.store.audit(c.tenant, 'telegram', 'telegram.linked', { personId: p.id }); out.linked++;
-            await say(`Thank you, ${p.firstName}. You will now get Access Register notices about your visitors here. Send /stop to end them.`);
+            await say(`Thank you, ${p.firstName}. You will now get TracRegisterOne notices about your visitors here. Send /stop to end them.`);
           } else if (/^\/stop\b/.test(text)) {
             let n = 0; for (const t of this.store.allTenants()) { if (this.botFor(t)?.owner !== owner) continue; for (const p of this.store.listPeople(t)) if (p.telegramChatId === String(chatId)) { this.store.savePerson({ ...p, telegramChatId: undefined, telegramName: undefined, telegramLinkedAt: undefined }); this.store.audit(t, 'telegram', 'telegram.unlinked', { personId: p.id, by: 'the person, with /stop' }); n++; } }
             await say(n ? 'You will get no more notices here.' : 'This chat was not receiving notices.');
-          } else await say('This bot only sends notices from Access Register. To receive them, open the personal link you were given. Send /stop to end them.');
+          } else await say('This bot only sends notices from TracRegisterOne. To receive them, open the personal link you were given. Send /stop to end them.');
         }
       }
       // what is waiting to go out: three tries each, a few seconds apart
@@ -131,6 +131,6 @@ export class TelegramService {
   test(tenant: string, personId: string, now = Date.now()) {
     const why = this.notReady(tenant); if (why) throw new HttpError(409, why);
     const p = this.store.getPerson(tenant, personId); if (!p?.telegramChatId) throw new HttpError(409, 'this person has not linked Telegram yet');
-    this.queue.push({ tenant, chatId: p.telegramChatId, text: 'Access Register: this is a test message. Telegram notices are working.', tries: 0, at: now, to: `${p.firstName} ${p.lastName}`.trim() });
+    this.queue.push({ tenant, chatId: p.telegramChatId, text: 'TracRegisterOne: this is a test message. Telegram notices are working.', tries: 0, at: now, to: `${p.firstName} ${p.lastName}`.trim() });
   }
 }

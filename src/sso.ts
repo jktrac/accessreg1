@@ -1,4 +1,4 @@
-// Single sign-on for user accounts: staff sign in to Access Register with their organisation's own sign-in
+// Single sign-on for user accounts: staff sign in to TracRegisterOne with their organisation's own sign-in
 // (Microsoft Entra ID, Google Workspace, Okta, Keycloak or any other OpenID Connect provider).
 //
 // The standard flow (authorization code with PKCE): the browser is sent to the provider, the person signs in there, the provider

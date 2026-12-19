@@ -339,7 +339,7 @@ export class InOutService {
   /** Email for one notification: up to three tries for that same notification. The words on the outside say nothing about who or where. */
   private deliver(tenant: string, owner: string, id: string, to: string, attempt: number) {
     const done = (state: 'sent' | 'failed', err?: string) => { const box = this.inbox(tenant, owner), n = box.find(x => x.id === id); if (n) { n.email = state; n.emailError = err; this.write(tenant, 'inout.inbox.' + owner, box); } };
-    this.mail!(tenant, to, 'You have an entry notification', 'An alert you asked for on the IN/OUT Board has been raised. Sign in to Access Register and open My alerts to see it.')
+    this.mail!(tenant, to, 'You have an entry notification', 'An alert you asked for on the IN/OUT Board has been raised. Sign in to TracRegisterOne and open My alerts to see it.')
       .then(() => done('sent'), (err: any) => { if (attempt >= 3) done('failed', String(err?.message ?? err).slice(0, 200)); else setTimeout(() => this.deliver(tenant, owner, id, to, attempt + 1), 20_000 * attempt).unref?.(); });
   }
 }

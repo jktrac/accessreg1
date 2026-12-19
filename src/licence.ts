@@ -12,7 +12,7 @@ import type { Store } from './store.ts';
 import { HttpError } from './service.ts';
 
 export const FEATURES: Record<string, string> = {
-  access: 'Access control: access groups, schedules, access profiles and the access chart',
+  access: 'Access Register (access control): access groups, schedules, access profiles and the access chart',
   visitors: 'Visitors and contractors', tna: 'Time Register (time and attendance)', alerts: 'Email alerts', pdf: 'PDF reports', schedules: 'Reports emailed on a schedule',
   branding: 'Company name and logo', roles: 'User types with rights, and site/area limits', apb: 'Anti-passback',
   agents: 'Site agents (terminals on remote networks)', ai: 'AI connection (MCP)', whatsapp: 'WhatsApp notices to hosts', emap: 'E-map and alarm panel',
@@ -67,7 +67,7 @@ export class LicenceService {
   private fits(tenant: string, k: KeyLicence): KeyLicence {
     if (k.installId && k.installId.replace(/-/g, '').toUpperCase() !== this.installId().replace(/-/g, '')) throw new KeyError(`This key was issued for another installation (${k.installId}). This one is ${this.installId()}.`);
     if (k.tenant && k.tenant !== tenant) throw new KeyError(`This key was issued for the account "${k.tenant}", not "${tenant}".`);
-    for (const f of k.features ?? []) if (!(f in FEATURES)) throw new KeyError('This key names a module this version does not have. Update Access Register, then enter the key again.');
+    for (const f of k.features ?? []) if (!(f in FEATURES)) throw new KeyError('This key names a module this version does not have. Update TracRegisterOne, then enter the key again.');
     return k;
   }
   /** Enter a licence key. It is checked before it is kept; a key that is not good changes nothing. */

@@ -63,6 +63,6 @@ test('PostgreSQL: an SQLite database is moved across whole, and reads the same w
   assert.equal(b.eventCursor('acme'), cursor, 'the event log keeps its numbering, so nothing is processed twice or skipped'); assert.equal(b.eventsAfter('acme', 'gate', cursor - 2).length, 2);
   b.saveEvent('acme', { deviceId: 'gate', deviceEventId: '6', time: '2026-12-06T08:00:00.000Z', type: 'access_granted', userId: 'p1' } as any); assert.equal(b.eventCursor('acme'), cursor + 1, 'and numbering carries on from there');
   assert.equal(b.addAlarm('acme', { deviceId: 'gate', type: 'held', at: 'y', status: 'new' }), 2); assert.equal((b.auditLog('acme', 10) as any[]).some(r => r.action === 'test.one'), true);
-  assert.throws(() => execFileSync(process.execPath, ['--no-warnings', 'scripts/sqlite-to-postgres.ts', file, withSchema(schema)], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ACCESSCTL_TEST_PG: '' } }), /already holds Access Register data/);
+  assert.throws(() => execFileSync(process.execPath, ['--no-warnings', 'scripts/sqlite-to-postgres.ts', file, withSchema(schema)], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ACCESSCTL_TEST_PG: '' } }), /already holds TracRegisterOne data/);
   assert.throws(() => new Store(withSchema(schema), 'a-different-key-altogether'), /not the one this database was created with/); b.pg!.close();
 });

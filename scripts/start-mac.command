@@ -1,5 +1,5 @@
 #!/bin/bash
-# Access Register: update and start (macOS).
+# TracRegisterOne: update and start (macOS).
 #
 # Keep this file in the folder that holds your database (accessctl.db). Double-click it.
 # It downloads the latest version, unpacks it next to this file, and starts the app with your settings.
@@ -61,7 +61,7 @@ OLD_PID="$(lsof -ti ":$PORT" 2>/dev/null | head -1)"
 if [ -n "$OLD_PID" ]; then echo "Stopping the copy already running on port $PORT."; kill "$OLD_PID" 2>/dev/null; sleep 1; fi
 cd "$APP" || stop "The app folder is missing."
 ( for _ in $(seq 1 40); do sleep 0.5; if curl -fs -o /dev/null "http://localhost:$PORT/"; then command -v open >/dev/null 2>&1 && open "http://localhost:$PORT"; break; fi; done ) &
-say "Starting Access Register on http://localhost:$PORT  (database: $DB)"
+say "Starting TracRegisterOne on http://localhost:$PORT  (database: $DB)"
 echo "Leave this window open while you use it. Press Control+C to stop."
 PLATFORM="$(grep "^PLATFORM_TENANT=" "$SETTINGS" | head -1 | cut -d= -f2-)"   # optional line in settings.txt: the supplier's own tenant, which switches licensing on
 PUBLIC_URL="$(grep "^PUBLIC_URL=" "$SETTINGS" | head -1 | cut -d= -f2-)"           # optional line: https://your.server, the address AI assistants sign in at

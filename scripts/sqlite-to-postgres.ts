@@ -1,10 +1,10 @@
-// Move an existing Access Register database from an SQLite file to PostgreSQL. Run with the app stopped:
+// Move an existing TracRegisterOne database from an SQLite file to PostgreSQL. Run with the app stopped:
 //
 //   node scripts/sqlite-to-postgres.ts /path/accessctl.db "postgres://user:password@host:5432/database"
 //
 // Everything is copied as it is, numbers included. Encrypted values stay encrypted with the same key,
 // so the app must be started on PostgreSQL with the SAME ACCESSCTL_SECRET_KEY as before.
-// The SQLite file is only read; it is left untouched. The PostgreSQL database must be empty of Access Register data.
+// The SQLite file is only read; it is left untouched. The PostgreSQL database must be empty of TracRegisterOne data.
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { Store } from '../src/store.ts';
@@ -18,8 +18,8 @@ try {
   const store = new Store(url), db = store.db as any;                  // creates the tables; no key needed, nothing is read or written through the store itself
   const tables = (src.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as any[]).map(r => r.name as string);
   const there = (db.prepare("select table_name from information_schema.tables where table_schema = current_schema()").all() as any[]).map(r => r.table_name as string);
-  const unknown = tables.filter(t => !there.includes(t)); if (unknown.length) throw new Error(`The SQLite file has tables this version does not know (${unknown.join(', ')}). Update Access Register first.`);
-  for (const t of ['person', 'admin', 'device', 'event', 'audit']) if (Number(db.prepare(`select count(*) as n from ${t}`).get().n) > 0) throw new Error(`The PostgreSQL database already holds Access Register data (table ${t}). Nothing was copied. Use an empty database or another schema (add ?schema=name to the address).`);
+  const unknown = tables.filter(t => !there.includes(t)); if (unknown.length) throw new Error(`The SQLite file has tables this version does not know (${unknown.join(', ')}). Update TracRegisterOne first.`);
+  for (const t of ['person', 'admin', 'device', 'event', 'audit']) if (Number(db.prepare(`select count(*) as n from ${t}`).get().n) > 0) throw new Error(`The PostgreSQL database already holds TracRegisterOne data (table ${t}). Nothing was copied. Use an empty database or another schema (add ?schema=name to the address).`);
   db.exec('begin'); let total = 0;
   try {
     db.prepare("delete from setting where tenant='' and k='keycheck'").run();   // the source's own marker is copied instead
@@ -37,4 +37,4 @@ try {
   for (const t of tables) { const a = Number((src.prepare(`select count(*) as n from ${t}`).get() as any).n), b = Number(db.prepare(`select count(*) as n from ${t}`).get().n); if (a !== b) throw new Error(`Check failed: ${t} has ${a} rows in SQLite and ${b} in PostgreSQL.`); }
   console.log(`\nCopied ${total} rows in ${tables.length} tables, and the counts match.\nNow start the app with ACCESSCTL_DATABASE_URL set to this PostgreSQL address and the SAME ACCESSCTL_SECRET_KEY as before.\nKeep the SQLite file until you have checked the result.`);
   process.exit(0);
-} catch (e: any) { const m = String(e?.message ?? e); console.error(/encrypted values/.test(m) ? 'The PostgreSQL database already holds Access Register data. Nothing was copied. Use an empty database or another schema (add ?schema=name to the address).' : m); process.exit(1); }
+} catch (e: any) { const m = String(e?.message ?? e); console.error(/encrypted values/.test(m) ? 'The PostgreSQL database already holds TracRegisterOne data. Nothing was copied. Use an empty database or another schema (add ?schema=name to the address).' : m); process.exit(1); }
