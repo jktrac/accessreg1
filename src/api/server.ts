@@ -225,7 +225,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (req.method === 'GET' && BRAND_FILES.has(url.pathname)) {       // the product's own logo: public, like the sign-in page it sits on
         const img = readFileSync(new URL('../../ui' + BRAND_FILES.get(url.pathname), import.meta.url));
-        res.writeHead(200, { 'content-type': 'image/png', 'content-length': img.length, 'cache-control': 'public, max-age=86400', ...SECURITY_HEADERS });
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': img.length, 'cache-control': 'public, max-age=300', ...SECURITY_HEADERS });   // short: a new logo must not sit behind yesterday's copy in the browser
         return res.end(img);
       }
       if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });

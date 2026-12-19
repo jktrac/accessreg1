@@ -313,7 +313,7 @@ dl{margin:14px 0;padding:12px;background:var(--bg);border-radius:8px}dt{font-siz
 .row{display:flex;gap:10px;margin-top:18px}button{flex:1;padding:10px;font:inherit;font-weight:600;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}button.go{background:var(--accent);border-color:var(--accent);color:#fff}
 ul{margin:6px 0 0;padding-left:20px}`;
 function html(title: string, body: string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" type="image/png" href="/favicon.png"><style>${STYLE}</style></head><body><main><img src="/brand/logo.png" alt="TracRegisterOne" width="840" height="229" style="background:#fff;border-radius:10px;padding:10px 12px;box-sizing:border-box">${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><link rel="icon" type="image/png" href="/favicon.png?v=tr1"><style>${STYLE}</style></head><body><main><img src="/brand/logo.png?v=tr1" alt="TracRegisterOne" width="840" height="229" style="background:#fff;border-radius:10px;padding:10px 12px;box-sizing:border-box">${body}</main></body></html>`;
 }
 const KEEP = ['client_id', 'redirect_uri', 'response_type', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
 const hidden = (p: URLSearchParams) => KEEP.filter(k => p.get(k) !== null).map(k => `<input type="hidden" name="${k}" value="${esc(p.get(k))}">`).join('');
