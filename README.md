@@ -1502,6 +1502,20 @@ For whoever adds a tour: a step names its control with a CSS selector, with `btn
 whose text starts with those words) or with `card:Words` (the card whose heading starts with them). A Settings tour
 carries `cat`, the category it opens.
 
+## The reporting structure: printing reports by company, region, branch, division, department, work group and supervisor (v0.111.0)
+
+Every Access, Time and Attendance and Shift/Scheduling report that lists people one row at a time can be printed by the client's reporting structure. Reports made with the report writer can too, unless they are grouped into totals.
+
+- **Levels.** Seven are available: company, region, branch, division, department, work group and supervisor. Under **Settings, General, Reporting structure** an administrator ticks the ones the business uses and calls each what the business calls it (a branch can be a "Campus" or a "Store").
+- **Views.** A view is a named choice of levels in an order, for example "Region, campus, department" or "Department and supervisor". A client keeps as many as it needs (up to 40) and marks one as offered first.
+- **Print by.** On the Reports screen, "Print by" offers the views. The rows are put under a heading for each part of the business, with a count; within a part the report keeps its own order. PDF prints the headings; CSV and Excel carry the levels as the first columns so the file can be filtered and pivoted.
+- **Where the levels come from.** Region, division, work group and supervisor are new fields on a person (form, CSV import, masterfile report). Region falls back to the region that holds the person's branch or department; supervisor falls back to the first supervisor named for their department, then their branch.
+- **Matching a row to a person.** By the person's identity where the row has it, else employee number, else a name only one person has. Rows that match nobody come last under "Not a person on file".
+
+API: `GET/POST /api/settings/report-structure`; `?structure=<view id>` on `GET /api/reports/<key>` and `GET /api/reports/custom/<id>/run`.
+
+Not done yet: scheduled (emailed) reports are not printed by a view; there are no subtotals of hours per heading, only a count of rows.
+
 ## The report writer, and the five groups of standard reports (v0.110.0)
 
 **Report writer** (Reports, Report writer) makes reports of your own. Each is a standard report with choices laid over

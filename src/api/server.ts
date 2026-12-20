@@ -14,6 +14,8 @@ import type { VisitService } from '../visits.ts';
 import { ReportService, REPORT_DEFS, runReport, reportPdf, reportXlsx, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
 import { OPS, FNS } from '../reportwriter.ts';
+import { LEVELS as ST_LEVELS, LEVEL_NAMES, LEVEL_SOURCE, structurable, withLevelColumns, type StructureService } from '../structure.ts';
+import { reportColumns } from '../reports.ts';
 import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
@@ -91,6 +93,7 @@ export interface ApiOptions {
   /** Banner messages from the supplier and from a client's administrator to the users who sign in. */ messages?: MessageService;
   /** Which reports are used, for the Reports dashboard. */ reportUse?: ReportUseService;
   /** The customer's own reports. */ reportWriter?: import('../reportwriter.ts').ReportWriter;
+  /** The reporting structure: the levels a report can be printed by. */ structure?: StructureService;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -952,13 +955,20 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           visitors: { expectedToday: visits.filter(v => v.status === 'invited' && String(v.expectedFrom).slice(0, 10) <= today && String(v.expectedTo).slice(0, 10) >= today).length, checkedIn: visits.filter(v => v.status === 'checked_in').length, overstay: visits.filter(v => v.overstay && v.status === 'checked_in').length },
         });
       }
+      if (a === 'settings' && b === 'report-structure' && opts.structure) {   // the levels reports are printed by, and the views made of them
+        if (m === 'GET') return send(200, { ...opts.structure.get(tenant), all: ST_LEVELS.map(l => ({ key: l, name: LEVEL_NAMES[l], source: LEVEL_SOURCE[l] })), canEdit: me.role === 'admin' && !me.readOnly && !me.access });
+        if (m === 'POST') { need('admin'); if (me.access) throw new HttpError(403, 'forbidden'); return send(200, opts.structure.set(tenant, body ?? {}, actor)); }
+      }
       if (a === 'reports' && b && opts.reports && (m === 'GET' || b === 'custom')) {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance, shiftreg: opts.shiftreg };
         const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time and Attendance Reports' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('shift.') || (!!opts.shiftreg && !!opts.tna && (!lic || lic.has(tenant, 'shiftreg')))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+        // printed by a reporting view: only for a report about people one row at a time
+        const byView = (r: any, group: string) => { const v = q('structure'); if (!v || !opts.structure) return r; if (!structurable(group, r.columns)) throw new HttpError(400, 'This report is not about people one row at a time, so it cannot be printed by the reporting structure.'); return opts.structure.arrange(tenant, r, v); };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports = mayRun();
-          return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant) });
+          const reports: any = Object.fromEntries(Object.entries(mayRun()).map(([k, d]: [string, any]) => [k, { ...d, structure: !!opts.structure && structurable(d.group, reportColumns(k)) }]));
+          const st = opts.structure?.get(tenant);
+          return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant), structure: st ? { views: st.views.map(v => ({ id: v.id, name: v.name, levels: v.levels.map(l => st.levels[l].label) })), defaultView: st.defaultView } : undefined });
         }
         if (b === 'dashboard') {                                     // the Reports dashboard: the most popular reports, how reports are used, and what is sent on a schedule
           if (!opts.reportUse) return send(404, { error: 'not available' });
@@ -991,15 +1001,15 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c && !d && m === 'DELETE') { noSupplier(); return send(200, rw.remove(tenant, c, viewer)); }
           if (c && d === 'run' && m === 'GET') {
             const cr = rw.get(tenant, c, viewer, allowed); if (REPORT_DEFS[cr.base]?.admin) need('admin');
-            const r = wrapC(() => rw.run(ctx, tenant, cr, { from: q('from'), to: q('to') }, Date.now(), limit)), fmt = q('format'), file = named('report', cr.name);
+            const r1 = wrapC(() => rw.run(ctx, tenant, cr, { from: q('from'), to: q('to') }, Date.now(), limit)), r = cr.group ? r1 : byView(r1, REPORT_DEFS[cr.base].group), fmt = q('format'), file = named('report', cr.name);
             opts.reportUse?.note(tenant, actor, cr.base, fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx' ? fmt : 'run');
             if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
               svc.store.audit(tenant, actor, 'report.export', { report: 'custom: ' + cr.name, format: fmt, rows: r.rows.length });
-              const out = fmt === 'xlsx' ? reportXlsx(svc.store, tenant, r) : fmt === 'pdf' ? reportPdf(svc.store, tenant, r) : Buffer.from(toCsv(r.rows, r.columns.map(([key, label]) => ({ key, label })) as any));
+              const rc = withLevelColumns(r), out = fmt === 'xlsx' ? reportXlsx(svc.store, tenant, r) : fmt === 'pdf' ? reportPdf(svc.store, tenant, r) : Buffer.from(toCsv(rc.rows, rc.columns.map(([key, label]) => ({ key, label })) as any));
               res.writeHead(200, { 'content-type': fmt === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : fmt === 'pdf' ? 'application/pdf' : 'text/csv; charset=utf-8', 'content-length': out.length, 'content-disposition': disposition(`${file}.${fmt}`), 'cache-control': 'no-store', ...SECURITY_HEADERS });
               return res.end(out);
             }
-            return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters, name: cr.name });
+            return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters, name: cr.name, structure: r.structure });
           }
           return send(404, { error: 'not found' });
         }
@@ -1007,8 +1017,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
         if (def.admin) need('admin');                                // full ID numbers: admins only
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
-        const r = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
+        const r0 = wrap(() => runReport(ctx, tenant, b, { from: q('from'), to: q('to'), days: q('days') === undefined ? undefined : Number(q('days')), userId: q('userId'), deviceId: q('deviceId'), areaId: q('areaId'), groupId: q('groupId'),
           type: q('type'), personKind: q('personKind'), department: q('department'), company: q('company'), branch: q('branch'), itemStatus: q('itemStatus'), itemType: q('itemType') }, Date.now(), limit));
+        const r = byView(r0, def.group);
         const fmt = q('format'), file = named(b.replace('.', '-'), r.label);
         opts.reportUse?.note(tenant, actor, b, fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx' ? fmt : 'run');   // counted for the Reports dashboard: which report, never what was in it
         if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
@@ -1024,9 +1035,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
             return res.end(pdf);
           }
           res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': disposition(file + '.csv'), 'cache-control': 'no-store', ...SECURITY_HEADERS });
-          return res.end(toCsv(r.rows, r.columns.map(([key, label]) => ({ key, label })) as any));
+          const rc = withLevelColumns(r); return res.end(toCsv(rc.rows, rc.columns.map(([key, label]) => ({ key, label })) as any));
         }
-        return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters }); // columns: [key, heading] pairs, in display order
+        return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters, structure: r.structure }); // columns: [key, heading] pairs, in display order
       }
       if (a === 'report-schedules' && opts.schedules) {
         need('admin'); const sc = opts.schedules;                    // recipient lists and what leaves by email: an admin matter

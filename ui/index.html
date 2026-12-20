@@ -28,6 +28,8 @@
   @media (max-width:1700px) { #tourbtn .tb-l { display:none; } }
   #tour-ring { position:fixed; border:3px solid #ffcc33; border-radius:10px; box-shadow:0 0 0 9999px rgba(4,10,20,.55); z-index:9000; pointer-events:none; transition:all .2s; }
   #tour-card { position:fixed; z-index:9001; width:min(380px, calc(100vw - 24px)); background:var(--card); color:var(--ink); border:1px solid var(--accent); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:14px 16px; } #tour-card h4 { margin:2px 0 6px; font-size:16px; } #tour-card p { margin:0 0 10px; font-size:14px; line-height:1.45; white-space:normal; } #tour-card small { color:var(--mute); } #tour-card .row { margin:0; justify-content:space-between; align-items:center; }
+  .st-view { border:1px solid var(--line); border-radius:8px; padding:10px; margin:6px 0; } .st-chip { display:inline-flex; align-items:center; gap:4px; background:var(--bg); border:1px solid var(--line); border-radius:16px; padding:2px 4px 2px 10px; font-size:13.5px; } .st-chip button { padding:0 6px; border-radius:10px; font-size:12px; }
+  tr.rp-sec td { position:static; font-size:13.5px; }
   #rw-talk { max-height:300px; overflow:auto; margin:8px 0; } .rw-turn { margin:6px 0; padding:8px 12px; border-radius:10px; max-width:820px; width:fit-content; } .rw-turn.me { background:var(--accent); color:#fff; margin-left:auto; }
   .rw-turn.it { background:var(--bg); border:1px solid var(--line); } .rw-ticks { display:flex; flex-wrap:wrap; gap:4px 18px; margin:4px 0; } .rw-ticks label { white-space:nowrap; } #rw-form h4 { margin:16px 0 4px; font-size:14px; } .rw-add { margin-top:2px; }
   .rowmenu { position:fixed; z-index:70; min-width:170px; display:flex; flex-direction:column; gap:4px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; }
@@ -801,6 +803,7 @@ const views = {
       const ti = inp('title', p.title, { style: 'width:90px' }), ka = inp('knownas', p.knownAs), idn = inp('idnumber', p.idNumber, { autocomplete: 'off' }), pas = inp('passport', p.passportNumber, { autocomplete: 'off' }), nat = inp('nationality', p.nationality);
       const gen = h('select', { id: 'ed-gender' }, [['', ''], ['F', 'Female'], ['M', 'Male'], ['Other', 'Other']].map(([v, t]) => h('option', { value: v }, t))); gen.value = p.gender || '';
       const dob = inp('dob', p.dateOfBirth, { type: 'date' }), adr = inp('address', p.address, { style: 'min-width:320px' }), br = inp('branch', p.branch, { list: 'org-branches' }), dep = inp('department', p.department, { list: 'org-departments' }), cc = inp('costcentre', p.costCentre), ext = inp('extension', p.extension, { maxlength: '20', style: 'width:110px' });
+      const rgn = inp('region', p.region, { list: 'org-regions' }), dvn = inp('division', p.division, { list: 'org-divisions' }), wgp = inp('workgroup', p.workGroup, { list: 'org-workgroups' }), spv = inp('supervisor', p.supervisor, { list: 'org-supervisors' });
       const pos = inp('position', p.position), occ = inp('occupation', p.occupation), sk = inp('skills', (p.skills || []).join('; '), { placeholder: 'Separate with ;', style: 'min-width:260px' }), nts = inp('notes', p.notes, { style: 'min-width:320px' }), uno = inp('userno', p.userNo, { placeholder: 'automatic', style: 'width:110px', inputmode: 'numeric' });
       // certificates, medicals, inductions and permits: what this person holds, and when each runs out
       const items = (p.items || p.permits || []).map(i => ({ type: i.type, ref: i.ref || '', issuedAt: i.issuedAt || '', expires: i.expires || String(i.expiresAt || '').slice(0, 10), status: i.status, daysLeft: i.daysLeft, refuses: i.refuses })), itemBox = h('div', { id: 'ed-items' });
@@ -813,7 +816,7 @@ const views = {
       drawItems();
       const itemsOut = () => { for (const it of items) if (it.type.trim() && !it.expires) throw new Error(`Give the expiry date of "${it.type.trim()}".`); return items.filter(it => it.type.trim()).map(it => ({ type: it.type.trim(), ref: it.ref, issuedAt: it.issuedAt, expiresAt: it.expires + 'T23:59:59' })); };
       const details = () => ({ ...(licensed('compliance') && (p.kind || 'employee') !== 'visitor' ? { permits: itemsOut() } : {}), title: ti.value, knownAs: ka.value, idNumber: idn.value, passportNumber: pas.value, nationality: nat.value, gender: gen.value, dateOfBirth: dob.value, address: adr.value, branch: br.value, department: dep.value,
-        costCentre: cc.value, extension: ext.value, position: pos.value, occupation: occ.value, skills: sk.value.split(';').map(x => x.trim()).filter(Boolean), notes: nts.value, userNo: uno.value });
+        costCentre: cc.value, region: rgn.value, division: dvn.value, workGroup: wgp.value, supervisor: spv.value, extension: ext.value, position: pos.value, occupation: occ.value, skills: sk.value.split(';').map(x => x.trim()).filter(Boolean), notes: nts.value, userNo: uno.value });
       const fn = inp('first', p.firstName), ln = inp('last', p.lastName), no = inp('empno', p.employeeNo), em = inp('email', p.email, { type: 'email' }), ph = inp('phone', p.phone), co = inp('company', p.company);
       const st = h('select', { id: 'ed-status' }, [['active', 'Active'], ['suspended', 'Suspended'], ['inactive', 'Inactive'], ...(p.status === 'blacklist' ? [['blacklist', 'On the block list' + (p.blockReason ? ': ' + p.blockReason : '')]] : [])].map(([v, t]) => h('option', { value: v }, t))); st.value = p.status; if (p.status === 'blacklist') { st.disabled = true; st.title = 'Use Unblock in the list to take this person off the block list'; }
       if (st.value !== p.status) { st.append(h('option', { value: p.status }, p.status)); st.value = p.status; }
@@ -973,6 +976,7 @@ const views = {
         h('div', { style: 'margin-top:10px;font-size:13px', ...(licensed('messaging') ? {} : { hidden: '' }) }, 'Messaging and social media', msgBox, h('div', { class: 'row', style: 'margin-top:6px' }, msgAdd)),
         sect('Organisation'),
         h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Company', co, 'company'), fld('Branch', br, 'branch'), fld('Department', dep, 'department'), fld('Cost centre', cc, 'costCentre'), fld('Extension', ext, 'extension')),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, fld('Region', rgn), fld('Division', dvn), fld('Work group', wgp), fld('Supervisor', spv), h('span', { class: 'mute', style: 'font-size:12.5px;max-width:340px' }, 'For printing reports by the reporting structure. Leave Region or Supervisor empty to take them from the person\u2019s branch or department.')),
         h('div', { class: 'row', style: rowS }, fld('Position (job title)', pos, 'position'), fld('Occupation', occ), fld('Skills', sk), fld('Other notes', nts)),
         ...(licensed('compliance') && (p.kind || 'employee') !== 'visitor' ? [sect('Certificates, medicals, inductions and permits'), itemBox] : []),
         sect(licensed('access') ? 'Access' : 'Card and end date'),
@@ -1030,7 +1034,9 @@ const views = {
     const pickOf = (id, any, opts, v) => { const e = h('select', { id, 'aria-label': any }, [h('option', { value: '' }, any), ...opts.map(o => Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))]); if ([...e.options].some(o => o.value === v)) e.value = v; e.onchange = () => { keepView(); draw(); }; return e; };
     const fDep = pickOf('people-dep', 'Any department', org.departments.map(d => d.name), PV.department), fBr = pickOf('people-branch', 'Any branch', org.branches.map(b => b.name), PV.branch);
     const fIt = pickOf('people-items', 'Certificates: all', [['attention', 'Due to expire or expired'], ['due', 'Due to expire'], ['expired', 'Expired'], ['refused', 'Access refused']], PV.items), grp = pickOf('people-group', 'Not grouped', [['department', 'Group by department'], ['branch', 'Group by branch']], PV.group);
-    const orgLists = [h('datalist', { id: 'org-departments' }, org.departments.map(d => h('option', { value: d.name }))), h('datalist', { id: 'org-branches' }, org.branches.map(b => h('option', { value: b.name })))];
+    const uniqOf = k => [...new Set(list.map(x => x[k]).filter(Boolean))].sort();
+    const orgLists = [h('datalist', { id: 'org-regions' }, [...new Set([...(org.regions || []).map(r => r.name), ...uniqOf('region')])].map(v => h('option', { value: v }))), h('datalist', { id: 'org-divisions' }, uniqOf('division').map(v => h('option', { value: v }))), h('datalist', { id: 'org-workgroups' }, uniqOf('workGroup').map(v => h('option', { value: v }))),
+      h('datalist', { id: 'org-supervisors' }, [...new Set([...uniqOf('supervisor'), ...list.filter(x => x.kind !== 'visitor').map(x => `${x.firstName} ${x.lastName}`.trim())])].sort().map(v => h('option', { value: v }))), h('datalist', { id: 'org-departments' }, org.departments.map(d => h('option', { value: d.name }))), h('datalist', { id: 'org-branches' }, org.branches.map(b => h('option', { value: b.name })))];
     const itemCell = p => !p.items || !p.items.length ? '' : h('span', { title: p.items.map(i => `${i.type}: ${i.status === 'expired' ? 'expired ' + i.expires : i.status === 'due' ? 'expires ' + i.expires : 'valid to ' + i.expires}`).join('\n') },
       p.itemsExpired ? h('span', { class: 'pill bad', style: 'margin-right:4px' }, `${p.itemsExpired} expired` + (p.itemsRefuse ? ', refused' : '')) : '', p.itemsDue ? h('span', { class: 'pill', style: 'color:#d99a00;margin-right:4px' }, `${p.itemsDue} due`) : '', !p.itemsExpired && !p.itemsDue ? h('span', { class: 'mute' }, `${p.items.length} valid`) : '');
     const text = p => [p.firstName, p.lastName, p.knownAs, p.userNo, p.employeeNo, p.status, p.email, p.company, p.branch, p.department, p.costCentre, p.position, p.occupation, ...(p.skills || []), ...p.accessGroupIds.map(g => gname[g]), ...p.credentials.filter(x => !x.revokedAt).map(x => x.type)].filter(Boolean).join(' ').toLowerCase();
@@ -1532,13 +1538,14 @@ const views = {
     const DEFS = opt.reports;
     // reports made with the report writer run from here too: the organisation's own standard reports, the user's own, and those shared with them
     const mine = !hostMode && !platformType ? await api('GET', 'reports/custom').catch(() => ({ reports: [] })) : { reports: [] }, CUSTOM = {};
-    for (const r of mine.reports) { CUSTOM['custom:' + r.id] = r; DEFS['custom:' + r.id] = { label: r.name, group: r.standard ? 'Your organisation\u2019s reports' : r.mine ? 'My reports' : 'Shared with me', needs: r.period === 'ask' ? 'period' : 'none', filters: [] }; }
+    for (const r of mine.reports) { CUSTOM['custom:' + r.id] = r; DEFS['custom:' + r.id] = { structure: !r.group && !!(DEFS[r.base] || {}).structure, label: r.name, group: r.standard ? 'Your organisation\u2019s reports' : r.mine ? 'My reports' : 'Shared with me', needs: r.period === 'ask' ? 'period' : 'none', filters: [] }; }
     const groups = [...new Set(Object.values(DEFS).map(d => d.group))];
     const kind = h('select', { id: 'rp-kind' }, groups.map(g => { const og = document.createElement('optgroup'); og.label = g; og.append(...Object.entries(DEFS).filter(([, d]) => d.group === g).map(([k, d]) => h('option', { value: k }, d.label))); return og; }));
     const pad = n => String(n).padStart(2, '0'), loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const d0 = new Date(Date.now() - 7 * 864e5); d0.setHours(0, 0, 0, 0);
     const from = h('input', { id: 'rp-from', type: 'datetime-local', value: loc(d0) }), to = h('input', { id: 'rp-to', type: 'datetime-local', value: loc(new Date()) });
     const days = h('input', { id: 'rp-days', type: 'number', value: '30', min: '1', max: '365', style: 'width:80px' });
+    const ST = opt.structure || { views: [] }, struct = h('select', { id: 'rp-struct', title: 'Put the rows under a heading for each part of the business' }, [h('option', { value: '' }, 'No structure: one list'), ...ST.views.map(v => h('option', { value: v.id, title: v.levels.join(', ') }, v.name))]);
     const pick = (id, any, list) => h('select', { id }, [h('option', { value: '' }, any), ...list.map(x => Array.isArray(x) ? h('option', { value: x[0] }, x[1]) : h('option', { value: x }, x))]);
     const areas = [...new Set(devs.map(d => d.areaId).filter(Boolean))].sort();
     const F = {                                                       // every filter the reports know, by its API name
@@ -1551,30 +1558,40 @@ const views = {
     };
     const NAMES = { itemStatus: 'Standing', itemType: 'Item', personKind: 'Type', department: 'Department', company: 'Company', branch: 'Branch', deviceId: 'Terminal', areaId: 'Area', type: 'Event', userId: 'Person' };
     const lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
-    const boxes = { from: lab('From', from), to: lab('To', to), days: lab('Days', days), ...Object.fromEntries(Object.entries(F).map(([k, el]) => [k, lab(NAMES[k], el)])) };
+    const boxes = { from: lab('From', from), to: lab('To', to), days: lab('Days', days), ...Object.fromEntries(Object.entries(F).map(([k, el]) => [k, lab(NAMES[k], el)])), struct: lab('Print by', struct) };
     const note = h('p', { class: 'mute', id: 'rp-note' }), out = h('div', { class: 'card', id: 'rp-out' }, h('p', { class: 'mute' }, 'Choose a report and press Run.'));
     const used = () => Object.keys(F).filter(k => DEFS[kind.value].filters.includes(k) && F[k].value);
     const sync = () => { const d = DEFS[kind.value]; const show = (k, on) => { boxes[k].style.display = on ? 'flex' : 'none'; };
       show('from', d.needs === 'period'); show('to', d.needs === 'period'); show('days', d.needs === 'days');
       for (const k of Object.keys(F)) show(k, d.filters.includes(k) && (F[k].options.length > 1));
+      show('struct', !!d.structure && ST.views.length > 0);
       const sb = $('rp-sched'); if (sb) sb.style.display = CUSTOM[kind.value] ? 'none' : '';   // a report of your own cannot be emailed on a schedule yet
     };
     // the last report this user ran, and its filters, come back at the next visit
     const last = prefs.reports || {}; if (last.kind && DEFS[last.kind]) kind.value = last.kind; if (last.days) days.value = last.days; if (last.from) from.value = last.from; if (last.to) to.value = last.to;
     for (const k of Object.keys(F)) if (last.filters && last.filters[k] && [...F[k].options].some(o => o.value === last.filters[k])) F[k].value = last.filters[k];
-    const remember = () => savePrefs({ reports: { kind: kind.value, days: days.value, from: from.value, to: to.value, filters: Object.fromEntries(Object.keys(F).filter(k => F[k].value).map(k => [k, F[k].value])) } });
+    const remember = () => savePrefs({ reports: { kind: kind.value, days: days.value, from: from.value, to: to.value, filters: Object.fromEntries(Object.keys(F).filter(k => F[k].value).map(k => [k, F[k].value])), struct: struct.value } });
+    if (last.struct && ST.views.some(v => v.id === last.struct)) struct.value = last.struct;
     kind.onchange = sync; sync();
     const params = () => { const d = DEFS[kind.value], p = {};
       if (d.needs === 'period') { p.from = new Date(from.value).toISOString(); p.to = new Date(new Date(to.value).getTime() + 59_999).toISOString(); } // the box has minute precision: include the whole minute
       if (d.needs === 'days') p.days = days.value;
       for (const k of used()) p[k] = F[k].value;
+      if (d.structure && struct.value) p.structure = struct.value;
       return p; };
     const query = fmt2 => `reports/${CUSTOM[kind.value] ? 'custom/' + CUSTOM[kind.value].id + '/run' : kind.value}?${new URLSearchParams({ ...params(), ...(fmt2 ? { format: fmt2 } : {}) })}`;
     const TIMES = /^(time|since|expiresAt|firstIn|lastOut)$/;
     const run = async () => { try {
       remember(); const r = await api('GET', query());
       note.textContent = (r.truncated ? 'Showing the first rows only. ' : '') + r.rows.length + ' row(s). ' + (r.filters.length ? r.filters.join('. ') + '. ' : '') + 'Times on screen: ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
-      out.replaceChildren(r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(r.columns.map(c => c[1]), r.rows.map(x => r.columns.map(([k]) => TIMES.test(k) && x[k] ? fmt(x[k]) : x[k] === true ? 'yes' : x[k] === false ? '' : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.'));
+      const tbl = r.rows.length ? table(r.columns.map(c => c[1]), r.rows.map(x => r.columns.map(([k]) => TIMES.test(k) && x[k] ? fmt(x[k]) : x[k] === true ? 'yes' : x[k] === false ? '' : String(x[k] ?? '')))) : null;
+      if (tbl && r.structure) {                                       // printed by a reporting view: a heading above each part of the business, with how many rows it has
+        const trs = [...tbl.querySelectorAll('tbody tr')], key = x => (x.__s || []).join('\u0001'); let start = 0;
+        for (let i = 1; i <= r.rows.length; i++) if (i === r.rows.length || key(r.rows[i]) !== key(r.rows[start])) {
+          const head = h('tr', { class: 'grp-row rp-sec' }, h('td', { colspan: String(r.columns.length) }, ...r.structure.labels.flatMap((l, k) => [k ? h('span', { class: 'mute' }, '  \u203a  ') : '', h('span', { class: 'mute' }, l + ': '), h('b', {}, r.rows[start].__s[k])]), h('span', { class: 'mute' }, `   (${i - start})`)));
+          trs[start].before(head); start = i; }
+      }
+      out.replaceChildren(tbl ? h('div', { style: 'overflow-x:auto' }, tbl) : h('p', { class: 'mute' }, 'Nothing to show.'));
     } catch (e) { warn(e); } };
     const download = async kind2 => { try {
       const r = await fetch('/api/' + query(kind2), { headers: { authorization: 'Bearer ' + token } });
@@ -3519,6 +3536,30 @@ const views = {
           h('div', { class: 'row', style: 'align-items:center' }, h('label', { style: 'font-size:13.5px' }, 'Service ', fmt), h('label', { style: 'font-size:13.5px' }, 'Model ', model)),
           h('div', { class: 'row', style: 'align-items:center;margin-top:8px' }, h('label', { style: 'font-size:13.5px' }, 'Address'), url), h('div', { class: 'row', style: 'align-items:center;margin-top:8px' }, h('label', { style: 'font-size:13.5px' }, 'Key ', key), A.ai.hasKey ? h('button', { id: 'as-key-remove', onclick: async () => { if (!confirm('Remove the key? AI answers are switched off.')) return; try { const s = await api('POST', 'assistant/settings', { ai: { key: null, enabled: false } }); Object.assign(A, s); ai.checked = false; fill(s); msg.textContent = 'Key removed.'; msg.className = 'ok'; } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Remove the key') : ''),
           h('div', { class: 'row', style: 'align-items:center;margin-top:10px' }, h('button', { class: 'primary', id: 'as-save', onclick: async () => { try { const s = await api('POST', 'assistant/settings', { enabled: on.checked, ai: { enabled: ai.checked, format: fmt.value, url: url.value, model: model.value, key: key.value } }); Object.assign(A, s); fill(s); msg.textContent = 'Saved.'; msg.className = 'ok'; asRefresh && asRefresh(); } catch (e) { msg.textContent = e.message; msg.className = 'bad'; } } }, 'Save'), msg))); } }
+    if (admin) { const RS = await api('GET', 'settings/report-structure').catch(() => null); if (RS) {
+      // The reporting structure: which of the seven levels this client uses, what it calls them, and the views made of them.
+      const L = JSON.parse(JSON.stringify(RS.levels)); let V = JSON.parse(JSON.stringify(RS.views)), def = RS.defaultView; const body = h('div', {}), msg = h('span', { class: 'mute', id: 'st-msg' });
+      const paint = () => {
+        const inUse = RS.all.filter(a => L[a.key].on);
+        body.replaceChildren(
+          h('h4', { style: 'margin:10px 0 4px' }, 'Levels'), h('p', { class: 'mute', style: 'margin-top:0' }, 'Tick the levels your business uses, and call each what you call it. A level that is not ticked is not offered anywhere.'),
+          h('div', { style: 'overflow-x:auto' }, table(['In use', 'Level', 'What you call it', 'Where it comes from'], RS.all.map(a => { const on = h('input', { type: 'checkbox', class: 'st-on', 'data-level': a.key }); on.checked = L[a.key].on; on.onchange = () => { L[a.key].on = on.checked; if (!on.checked) V.forEach(v => { v.levels = v.levels.filter(x => x !== a.key); }); paint(); };
+            const lb = h('input', { value: L[a.key].label, maxlength: '30', style: 'width:170px' }); lb.oninput = () => { L[a.key].label = lb.value; }; lb.onchange = paint; return [on, a.name, lb, h('span', { class: 'mute', style: 'white-space:normal' }, a.source)]; }))),
+          h('h4', { style: 'margin:16px 0 4px' }, 'Views'), h('p', { class: 'mute', style: 'margin-top:0' }, 'A view is the levels a report is printed by, from the widest to the narrowest. Make as many as you need: one for operations, one for line managers, one for finance. On the Reports screen, "Print by" offers them.'),
+          h('div', { id: 'st-views' }, V.map((v, i) => { const nm = h('input', { value: v.name, placeholder: 'Name of the view', maxlength: '60', style: 'min-width:240px' }); nm.oninput = () => { v.name = nm.value; };
+            const move = (k, by) => { const t = v.levels[k]; v.levels[k] = v.levels[k + by]; v.levels[k + by] = t; paint(); }, rest = inUse.filter(a => !v.levels.includes(a.key));
+            const add = h('select', {}, [h('option', { value: '' }, '+ Add a level'), ...rest.map(a => h('option', { value: a.key }, L[a.key].label))]); add.onchange = () => { if (add.value) { v.levels.push(add.value); paint(); } };
+            const dflt = h('input', { type: 'radio', name: 'st-default' }); dflt.checked = def === v.id; dflt.onchange = () => { def = v.id; };
+            return h('div', { class: 'st-view' }, h('div', { class: 'row', style: 'align-items:center' }, nm, h('label', { style: 'font-size:13px' }, dflt, ' Offered first'), h('button', { title: 'Remove this view', onclick: () => { V.splice(i, 1); if (def === v.id) def = (V[0] || {}).id; paint(); } }, 'Remove')),
+              h('div', { class: 'row', style: 'align-items:center;margin-top:6px' }, ...v.levels.flatMap((l, k) => [k ? h('span', { class: 'mute' }, '\u203a') : '', h('span', { class: 'st-chip' }, L[l].label, k > 0 ? h('button', { title: 'Earlier', onclick: () => move(k, -1) }, '\u2190') : '', k < v.levels.length - 1 ? h('button', { title: 'Later', onclick: () => move(k, 1) }, '\u2192') : '', h('button', { title: 'Take out', onclick: () => { v.levels.splice(k, 1); paint(); } }, '\u00d7'))]), rest.length ? add : '',
+                v.levels.length ? '' : h('span', { class: 'bad' }, 'Add at least one level'))); })),
+          h('button', { id: 'st-add', style: 'margin-top:6px', onclick: () => { const id = 'v' + Date.now().toString(36); V.push({ id, name: '', levels: [] }); if (!def) def = id; paint(); } }, '+ View'));
+      };
+      paint();
+      cards.push(h('div', { class: 'card', id: 'st-card' }, h('h3', {}, 'Reporting structure'),
+        h('p', { class: 'mute' }, 'How your business is laid out, for printing reports. Access, time and attendance, and shift reports about people can be printed under a heading for each company, region, branch, division, department, work group or supervisor, in the order you choose. Region, division, work group and supervisor are filled in on each person\u2019s record under People.'),
+        body, h('div', { class: 'row', style: 'margin-top:12px;align-items:center' }, h('button', { class: 'primary', id: 'st-save', onclick: async () => { try { const r = await api('POST', 'settings/report-structure', { levels: L, views: V, defaultView: def }); Object.assign(RS, r); V = JSON.parse(JSON.stringify(r.views)); def = r.defaultView; paint(); msg.textContent = 'Saved. The views are offered under "Print by" on the Reports screen.'; } catch (e) { warn(e); } } }, 'Save the reporting structure'), msg)));
+    } }
     // The settings in categories. Each card goes by what it is; Time Register and Shift Register bring their own configuration.
     const catOf = c => { const id = c.id || '', t = (c.querySelector && c.querySelector('h3') || {}).textContent || ''; return id === 'ai-card' || id === 'as-card' ? 'ai' : id === 'wa-card' || id === 'tg-card' || /^Email/.test(t) ? 'comms' : id === 'mr-card' ? 'meetings' : ['wh-card', 'ak-card', 'sso-card'].includes(id) ? 'integration' : ['pv-card', 'ct-card', 'dp-card'].includes(id) ? 'privacy' : id === 'lc-card' ? 'access' : 'general'; };
     const by = {}; for (const c of cards) (by[catOf(c)] = by[catOf(c)] || []).push(c);
@@ -3681,6 +3722,7 @@ const TOURS = {
   reports: { tab: 'reports', label: 'Reports', steps: [
     { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and Time Register reports are in one list. The filters next to it change to suit the report you pick.' },
     { sel: '#rp-dep', title: 'Filters', text: 'Department, company and branch narrow the report. Other filters appear when the report has them.' },
+    { sel: '#rp-struct', title: 'Print by', text: 'Puts the rows under a heading for each part of the business, by one of the views set up under Settings, General, Reporting structure. In CSV and Excel the levels become the first columns.' },
     { sel: '#rp-run', title: 'Run it', text: 'Shows the result on screen. The screen remembers your last report and filters.' },
     { sel: '#rp-pdf', title: 'Download', text: 'Every report downloads as PDF, Excel or CSV.' },
     { sel: '#rp-sched', title: 'By email, on a schedule', text: 'Administrators can have this report emailed daily, weekly or monthly.' },
@@ -3836,6 +3878,7 @@ const TOURS = {
     { sel: 'card:People settings', title: 'People settings', text: 'How new people are numbered, which fields must be filled in, and what a new person starts with.' },
     { sel: '#lic-card', title: 'Your licence', text: 'Your licence level, how many people and terminals it allows and how many are in use, and when it ends.' },
     { sel: '#br-card', title: 'Company name and logo', text: 'Shown at the top of every page and printed on PDF reports.' },
+    { sel: '#st-card', title: 'Reporting structure', text: 'The levels your business uses (company, region, branch, division, department, work group, supervisor), what you call them, and the views reports are printed by.' },
     { sel: '#fn-card', title: 'File names', text: 'How downloaded and emailed files are named: a heading, the report name, the date or date and time, and who made it. A part left empty is left out.' },
     { sel: '#bk-status', title: 'Database backup', text: 'When the last automatic backup ran. Keep a copy of the backup somewhere other than the server.' }] },
   set_access: { tab: 'settings', cat: 'access', grp: 'settings', label: 'Settings: Access Register', steps: [

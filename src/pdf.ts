@@ -14,8 +14,7 @@ export interface PdfTable {
   /** Printed at the top right of the first page. */
   logo?: PdfImage;
   /** The customer's name, printed above the title. */
-  org?: string;
-}
+  org?: string; /** Headings printed across the table: `sections[i]` goes above row i. */ sections?: Record<number, string> }
 
 // Helvetica advance widths for characters 32..126 (units of 1/1000 of the font size)
 const W = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015,
@@ -107,7 +106,9 @@ export function tablePdf(t: PdfTable): Buffer {
   t.rows.forEach((r, ri) => {
     const cells = t.columns.map((_, i) => wrap(r[i] ?? '', widths[i] - 2 * pad, size, false, 4));
     const hgt = Math.max(...cells.map(l => l.length), 1) * lead + 2 * pad - 1;
-    if (y - hgt < bottom) newPage(false);
+    const sec = t.sections?.[ri], secH = sec ? size + 1 + 2 * pad + 4 : 0;               // a heading for the part of the business the next rows belong to
+    if (y - hgt - secH < bottom) newPage(false);                              // a heading is never left alone at the foot of a page
+    if (sec) { y -= 4; rect(M, y - (secH - 4), avail, secH - 4, 0.78); text(wrap(sec, avail - 2 * pad, size + 1, true, 1)[0] ?? [], M + pad, y - pad - size, size + 1, true); y -= secH - 4; }
     if (ri % 2 === 1) rect(M, y - hgt, avail, hgt, 0.955);
     let x = M; cells.forEach((lines, i) => { lines.forEach((l, k) => text(l, x + pad, y - pad - size - k * lead + 1.5, size, false)); x += widths[i]; });
     y -= hgt;

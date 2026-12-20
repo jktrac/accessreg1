@@ -8,6 +8,7 @@ import { tableXlsx } from './xlsx.ts';
 import type { AreaMonitor } from './areas.ts';
 import { getBranding, pdfLogo, productPdfLogo, PRODUCT } from './branding.ts';
 import { TENANT_TYPES, fixedType } from './usertypes.ts';
+import { sections, withLevelColumns } from './structure.ts';
 
 export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string>; devices?: Set<string> }
 type Keep = (p: Person) => boolean;
@@ -49,7 +50,7 @@ export class ReportService {
       .filter(e => (!f.userId || e.userId === f.userId) && (!f.deviceId || e.deviceId === f.deviceId) && (!f.areaId || e.areaId === f.areaId)
         && (!f.type || e.type === f.type) && (!inGroup || (e.userId && inGroup.has(e.userId))) && (!f.only || (!!e.userId && f.only.has(e.userId))) && (!f.devices || f.devices.has(e.deviceId)))
       .map(e => ({ time: e.time, device: devices.get(e.deviceId)?.name ?? e.deviceId, area: e.areaId ?? '', direction: e.direction ?? '', event: e.type,
-        person: e.userId ? this.personName(people.get(e.userId)) : '', credential: e.credentialType ?? '', reason: e.reason ?? '' }))
+        person: e.userId ? this.personName(people.get(e.userId)) : '', credential: e.credentialType ?? '', reason: e.reason ?? '', personId: e.userId }))
       .reverse();
     const limit = Math.min(f.limit ?? MAX_ROWS, MAX_ROWS);
     return { rows: rows.slice(0, limit), truncated: rows.length > limit };
@@ -79,7 +80,7 @@ export class ReportService {
     return this.store.listPeople(tenant).filter(p => !keep || keep(p)).map(p => ({
       userNo: p.userNo ?? '', employeeNo: p.employeeNo ?? '', title: p.title ?? '', firstName: p.firstName, lastName: p.lastName, knownAs: p.knownAs ?? '', kind: p.kind, status: p.status,
       idNumber: p.idNumber ?? '', passportNumber: p.passportNumber ?? '', nationality: p.nationality ?? '', gender: p.gender ?? '', dateOfBirth: p.dateOfBirth ?? '',
-      phone: p.phone ?? '', email: p.email ?? '', messaging: messagingText(p.messaging), address: p.address ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '', extension: p.extension ?? '',
+      phone: p.phone ?? '', email: p.email ?? '', messaging: messagingText(p.messaging), address: p.address ?? '', personId: p.id, region: (p as any).region ?? '', division: (p as any).division ?? '', workGroup: (p as any).workGroup ?? '', supervisor: (p as any).supervisor ?? '', company: p.company ?? '', branch: p.branch ?? '', department: p.department ?? '', costCentre: p.costCentre ?? '', extension: p.extension ?? '',
       apbExempt: p.apbExempt ? 'yes' : '', canHost: p.canHost ? 'yes' : '', hostPin: p.canHost ? p.hostPin ?? '' : '', position: p.position ?? '', occupation: p.occupation ?? '', skills: (p.skills ?? []).join('; '), groups: p.accessGroupIds.map(g => groups.get(g) ?? g).join('; '),
       expiresAt: p.expiresAt ?? '', tna: p.tna ? 'yes' : '', credentials: [...new Set(this.store.credentialsOf(tenant, p.id).filter(c => !c.revokedAt).map(c => c.type))].join(', '),
     })).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
@@ -113,7 +114,7 @@ export class ReportService {
     const since = new Date(now - Math.min(days, 365) * DAY).toISOString();
     const seen = new Set(this.store.eventsBetween(tenant, since, new Date(now).toISOString()).filter(e => e.type === 'access_granted' && e.userId).map(e => e.userId!));
     return this.store.listPeople(tenant).filter(p => p.status === 'active' && p.kind !== 'visitor' && !seen.has(p.id) && (!keep || keep(p)))
-      .map(p => ({ name: this.personName(p), kind: p.kind, company: p.company ?? '', employeeNo: p.employeeNo ?? '' }));
+      .map(p => ({ name: this.personName(p), kind: p.kind, company: p.company ?? '', employeeNo: p.employeeNo ?? '', personId: p.id }));
   }
 
   deviceSuccess(tenant: string, from?: string, to?: string, now = Date.now(), only?: Set<string>) {
@@ -146,7 +147,7 @@ export const COLUMNS = {
   inactivity: [['name', 'Name'], ['kind', 'Type'], ['company', 'Company'], ['employeeNo', 'Employee no.']],
   masterfile: [['userNo', 'User no.'], ['employeeNo', 'Employee no.'], ['title', 'Title'], ['firstName', 'First name'], ['lastName', 'Last name'], ['knownAs', 'Known as'], ['kind', 'Type'], ['status', 'Status'],
     ['idNumber', 'ID number'], ['passportNumber', 'Passport no.'], ['nationality', 'Nationality'], ['gender', 'Gender'], ['dateOfBirth', 'Date of birth'], ['phone', 'Mobile number'], ['email', 'Email'], ['messaging', 'Messaging and social media'], ['address', 'Address'],
-    ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['extension', 'Extension'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
+    ['company', 'Company'], ['region', 'Region'], ['branch', 'Branch'], ['division', 'Division'], ['department', 'Department'], ['workGroup', 'Work group'], ['supervisor', 'Supervisor'], ['costCentre', 'Cost centre'], ['extension', 'Extension'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
   'admin.audit': [['time', 'Time'], ['user', 'User'], ['action', 'Action'], ['detail', 'Detail']],
@@ -236,7 +237,7 @@ const TNA_COLS: Record<string, string[]> = {
 const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind', 'status', 'company', 'department', 'position', 'phone', 'groups', 'expiresAt'];
 const PDF_MAX_ROWS = 5000;
 
-export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[]; /** A report of the customer's own, made with the report writer: its columns are already chosen. */ custom?: boolean }
+export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[]; /** A report of the customer's own, made with the report writer: its columns are already chosen. */ custom?: boolean; /** Set when the rows were put in the order of a reporting view: each row then carries `__s`, its place at each level. */ structure?: { view: string; labels: string[] } }
 /** The columns a report has, as [key, heading] pairs: what the report writer offers to choose from. */
 export function reportColumns(key: string): (readonly [string, string])[] {
   if (key.startsWith('tna.')) return (TNA_COLS[key.slice(4)] ?? []).map(k => [k, LABELS[k] ?? k] as const);
@@ -413,14 +414,14 @@ function moreReports(ctx: ReportContext, tenant: string, key: string, o: { from?
   const paid = (s: any) => { const span = (mins(s.end) - mins(s.start) + 1440) % 1440 || 1440, off2 = Array.isArray(s.breaks) && s.breaks.length ? s.breaks.filter((b: any) => !b.paid).reduce((n: number, b: any) => n + (Number(b.minutes) || 0), 0) : Number(s.breakMinutes) || 0; return Math.round((span - off2) / 6) / 10; };
   const dayOf = (d: string) => WEEKDAY[new Date(d + 'T00:00:00Z').getUTCDay()], who = (x: Person) => ({ name: `${x.firstName} ${x.lastName}`.trim(), employeeNo: x.employeeNo ?? '', department: x.department ?? '', branch: x.branch ?? '' });
   const leave = [...sr.leaveBetween(tenant, d1, d2)].map(([k, kind]) => { const [pid, date] = k.split('|'); return { pid, date, kind }; }).filter(l => people.has(l.pid));
-  if (key === 'shift.leave') return { truncated: false, rows: leave.map(l => { const w = who(people.get(l.pid)!); return { date: l.date, day: dayOf(l.date), name: w.name, employeeNo: w.employeeNo, department: w.department, leave: l.kind }; }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name)) };
+  if (key === 'shift.leave') return { truncated: false, rows: leave.map(l => { const w = who(people.get(l.pid)!); return { date: l.date, day: dayOf(l.date), name: w.name, employeeNo: w.employeeNo, department: w.department, leave: l.kind, personId: l.pid }; }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name)) };
   const lines: any[] = [];
   for (const [k, ids] of sr.liveBetween(tenant, d1, d2).shift) { const [pid, date] = k.split('|'); if (date < d1 || date > d2 || !people.has(pid)) continue;
     for (const id of ids) { const s = shifts.get(id); lines.push({ pid, date, day: dayOf(date), ...who(people.get(pid)!), shift: s?.name ?? 'A shift that was removed', start: s?.start ?? '', end: s?.end ?? '', hours: s ? paid(s) : 0 }); } }
-  if (key === 'shift.roster') return { truncated: false, rows: lines.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name) || a.start.localeCompare(b.start)).map(({ pid, ...r }) => r) };
+  if (key === 'shift.roster') return { truncated: false, rows: lines.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name) || a.start.localeCompare(b.start)).map(({ pid, ...r }) => ({ ...r, personId: pid })) };
   const by = new Map<string, any>();
-  for (const l of lines) { const u = by.get(l.pid) ?? { name: l.name, employeeNo: l.employeeNo, department: l.department, branch: l.branch, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.shifts++; u.dates.add(l.date); u.hours = Math.round((u.hours + l.hours) * 10) / 10; }
-  for (const l of leave) { const w = who(people.get(l.pid)!), u = by.get(l.pid) ?? { ...w, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.leaveDays++; }
+  for (const l of lines) { const u = by.get(l.pid) ?? { personId: l.pid, name: l.name, employeeNo: l.employeeNo, department: l.department, branch: l.branch, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.shifts++; u.dates.add(l.date); u.hours = Math.round((u.hours + l.hours) * 10) / 10; }
+  for (const l of leave) { const w = who(people.get(l.pid)!), u = by.get(l.pid) ?? { personId: l.pid, ...w, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.leaveDays++; }
   return { truncated: false, rows: [...by.values()].map(({ dates, ...u }) => ({ ...u, days: dates.size })).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
@@ -453,10 +454,11 @@ export function reportPdf(store: Store, tenant: string, r: ReportResult, now = D
   sub.push(`${r.rows.length} row(s). Times are ${zone(off)}.` + (r.rows.length > PDF_MAX_ROWS || r.truncated ? ` Only the first ${Math.min(r.rows.length, PDF_MAX_ROWS)} rows are shown: use the CSV for the full list.` : '')
     + (r.key === 'masterfile' && !r.custom ? ' The CSV has every column.' : ''));
   const brand = getBranding(store, tenant);                            // the customer's own name and logo, when they have set them
-  return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), footer: `${brand.name ? brand.name + '. ' : ''}${PRODUCT}. Printed ${local(new Date(now).toISOString(), off)}`, logo: pdfLogo(brand) ?? productPdfLogo(), org: brand.name });
+  return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), sections: sections(shown), footer: `${brand.name ? brand.name + '. ' : ''}${PRODUCT}. Printed ${local(new Date(now).toISOString(), off)}`, logo: pdfLogo(brand) ?? productPdfLogo(), org: brand.name });
 }
 /** The report as an Excel workbook: every column, times in the site's own time, numbers kept as numbers. */
 export function reportXlsx(store: Store, tenant: string, r: ReportResult, now = Date.now()): Buffer {
+  r = withLevelColumns(r);                                             // printed by a reporting view: the levels are the first columns
   const off = siteOffset(store, tenant), brand = getBranding(store, tenant), text = cells(r, r.columns, off);
   const sub = [...(brand.name ? [brand.name] : []), ...reportSubtitle(r, off), `${r.rows.length} row(s). Times are ${zone(off)}.` + (r.truncated ? ' The list was cut short: narrow the period or the filters.' : ''), `Produced ${local(new Date(now).toISOString(), off)}`];
   return tableXlsx({ sheet: r.label, title: r.label, subtitle: sub, columns: r.columns.map(c => c[1]),
@@ -464,6 +466,6 @@ export function reportXlsx(store: Store, tenant: string, r: ReportResult, now = 
 }
 /** CSV with times in the site's own time (for emailed reports, which people open straight in a spreadsheet). */
 export function reportCsvLocal(store: Store, tenant: string, r: ReportResult): string {
-  const off = siteOffset(store, tenant);
+  r = withLevelColumns(r); const off = siteOffset(store, tenant);
   return '﻿' + [r.columns.map(c => csvCell(c[1])).join(','), ...cells(r, r.columns, off).map(row => row.map(csvCell).join(','))].join('\r\n') + '\r\n';
 }

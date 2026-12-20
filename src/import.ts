@@ -35,7 +35,7 @@ const COLUMNS: Record<string, string[]> = {
   company: ['company', 'employer', 'contractor'], card: ['card', 'cardno', 'cardnumber', 'tag', 'tagnumber', 'accesscard'],
   title: ['title'], knownAs: ['knownas', 'nickname', 'preferredname'], idNumber: ['idnumber', 'idno', 'identitynumber', 'said'], passportNumber: ['passport', 'passportnumber', 'passportno'],
   nationality: ['nationality'], gender: ['gender', 'sex'], dateOfBirth: ['dateofbirth', 'dob', 'birthdate'], address: ['address'], branch: ['branch'], department: ['department', 'dept'],
-  costCentre: ['costcentre', 'costcenter'], extension: ['extension', 'ext', 'extensionnumber', 'extno'], position: ['position', 'jobtitle'], occupation: ['occupation'], skills: ['skills'], empCategory: ['category', 'employmentcategory', 'empcategory', 'employmenttype'],
+  costCentre: ['costcentre', 'costcenter'], region: ['region'], division: ['division', 'businessunit'], workGroup: ['workgroup', 'team', 'crew', 'section'], supervisor: ['supervisor', 'supervisorname', 'teamleader'], extension: ['extension', 'ext', 'extensionnumber', 'extno'], position: ['position', 'jobtitle'], occupation: ['occupation'], skills: ['skills'], empCategory: ['category', 'employmentcategory', 'empcategory', 'employmenttype'],
   groups: ['groups', 'group', 'accessgroup', 'accessgroups'], status: ['status'], expiresAt: ['expires', 'expiresat', 'expiry', 'expirydate', 'enddate', 'accessends'], kind: ['kind', 'type', 'persontype'],
 };
 export const IMPORT_TEMPLATE = 'Employee no,First name,Last name,Email,Phone,Company,Card,Groups,Status,Expires\nE1001,Thandi,Nkosi,thandi@example.co.za,082 000 0000,,0004521,Office staff,active,\nE1002,Pieter,Botha,,,,,Office staff;Warehouse,active,2027-06-30\n';
@@ -94,7 +94,7 @@ export function importPeople(svc: AccessService, tenant: string, csv: string, op
       const groupIds = get('groups').split(/[;|]/).map(g => g.trim()).filter(Boolean).map(g => { const id = groups.get(g.toLowerCase()); if (!id) throw new Error(`there is no access group called "${g}". Create it first, or correct the name`); return id; });
       const body: Record<string, unknown> = { firstName: first, lastName: last };
       if (emp) body.employeeNo = emp;
-      for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'extension', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
+      for (const k of ['email', 'phone', 'company', 'title', 'knownAs', 'idNumber', 'passportNumber', 'nationality', 'address', 'branch', 'department', 'costCentre', 'region', 'division', 'workGroup', 'supervisor', 'extension', 'position', 'occupation'] as const) if (get(k)) body[k] = get(k);
       if (get('gender')) body.gender = ({ m: 'M', male: 'M', f: 'F', female: 'F', other: 'Other' } as Record<string, string>)[get('gender').toLowerCase()] ?? get('gender');
       if (get('empCategory')) body.empCategory = ({ permanent: 'permanent', permanentparttime: 'permanent_pt', parttime: 'part_time', casual: 'casual', seasonal: 'seasonal' } as Record<string, string>)[get('empCategory').toLowerCase().replace(/[^a-z]/g, '')] ?? get('empCategory');
       if (get('dateOfBirth')) body.dateOfBirth = toDate(get('dateOfBirth')).slice(0, 10);
