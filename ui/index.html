@@ -28,6 +28,8 @@
   @media (max-width:1700px) { #tourbtn .tb-l { display:none; } }
   #tour-ring { position:fixed; border:3px solid #ffcc33; border-radius:10px; box-shadow:0 0 0 9999px rgba(4,10,20,.55); z-index:9000; pointer-events:none; transition:all .2s; }
   #tour-card { position:fixed; z-index:9001; width:min(380px, calc(100vw - 24px)); background:var(--card); color:var(--ink); border:1px solid var(--accent); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:14px 16px; } #tour-card h4 { margin:2px 0 6px; font-size:16px; } #tour-card p { margin:0 0 10px; font-size:14px; line-height:1.45; white-space:normal; } #tour-card small { color:var(--mute); } #tour-card .row { margin:0; justify-content:space-between; align-items:center; }
+  #rw-talk { max-height:300px; overflow:auto; margin:8px 0; } .rw-turn { margin:6px 0; padding:8px 12px; border-radius:10px; max-width:820px; width:fit-content; } .rw-turn.me { background:var(--accent); color:#fff; margin-left:auto; }
+  .rw-turn.it { background:var(--bg); border:1px solid var(--line); } .rw-ticks { display:flex; flex-wrap:wrap; gap:4px 18px; margin:4px 0; } .rw-ticks label { white-space:nowrap; } #rw-form h4 { margin:16px 0 4px; font-size:14px; } .rw-add { margin-top:2px; }
   .rowmenu { position:fixed; z-index:70; min-width:170px; display:flex; flex-direction:column; gap:4px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; }
   .rowmenu[hidden] { display:none; } .rowmenu button { width:100%; text-align:left; } .rowmenu > span { display:flex; flex-direction:column; gap:4px; }
   #usermenu { position:absolute; right:0; top:calc(100% + 6px); min-width:230px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; }
@@ -1404,6 +1406,106 @@ const views = {
         h('span', { class: 'pill ' + (a.online ? 'ok' : 'bad') }, a.online ? 'online' : 'offline'),
         h('button', { onclick: async () => { if (!confirm('Remove the agent for ' + a.site + '?')) return; try { await api('DELETE', 'agents/' + a.id); render(); } catch (e) { warn(e); } } }, 'Remove')])))];
   },
+  // The report writer: reports of your own, each built on a standard report. Describe one in plain words, or set it up by hand.
+  async repwriter() {
+    const [R, opt] = await Promise.all([api('GET', 'reports/custom'), api('GET', 'reports/options')]), CAT = Object.fromEntries(R.catalogue.map(c => [c.key, c]));
+    if (!R.catalogue.length) return [h('div', { class: 'card' }, h('p', { class: 'mute' }, 'There is no report you may run, so there is nothing to build a report on.'))];
+    let d = null, turns = [], fixed = {}, shown = null;                // d: the report in the form; shown: the saved report whose result is on screen
+    const lab = (t, el) => h('label', { style: 'display:flex;flex-direction:column;gap:4px;font-size:13px' }, t, el);
+    const sel = (list, val, on, attrs = {}) => { const e = h('select', attrs, list.map(([v, l]) => h('option', { value: v }, l))); e.value = val ?? ''; e.onchange = () => on(e.value); return e; };
+    const TIMES = /^(time|since|expiresAt|firstIn|lastOut|last|acknowledgedAt|resolvedAt)$/;
+    const grid = r => r.rows.length ? h('div', { style: 'overflow-x:auto' }, table(r.columns.map(c => c[1]), r.rows.map(x => r.columns.map(([k]) => TIMES.test(k) && x[k] ? fmt(x[k]) : x[k] === true ? 'yes' : x[k] === false ? '' : String(x[k] ?? ''))))) : h('p', { class: 'mute' }, 'Nothing to show.');
+    const blank = base => ({ name: '', about: '', base, period: CAT[base].needs === 'period' ? 'last7' : undefined, days: CAT[base].needs === 'days' ? 30 : undefined, params: {}, columns: CAT[base].columns.map(c => c[0]), where: [], group: null, having: [], sort: [], top: '', share: {}, standard: false });
+    const whoSees = r => r.standard ? 'Everyone (standard report)' : r.share.all ? 'Everyone' : [...(r.share.types || []).map(t => (R.types.find(x => x.id === t) || {}).label || t), ...(r.share.users || [])].join(', ') || 'Only ' + (r.mine ? 'you' : r.owner);
+    const formCard = h('div', { class: 'card', id: 'rw-form', hidden: '' }), outCard = h('div', { class: 'card', id: 'rw-out', hidden: '' }), listCard = h('div', { class: 'card', id: 'rw-list' });
+
+    // ---- 1. describe it
+    const talk = h('div', { id: 'rw-talk' }), box = h('textarea', { id: 'rw-text', rows: '2', style: 'width:100%;font:inherit;padding:8px;border:1px solid var(--field-line);border-radius:6px;background:var(--field);color:inherit;box-sizing:border-box', placeholder: 'For example: employees who were late by more than 15 minutes last month, the worst first' });
+    const say = (who, ...kids) => { talk.append(h('div', { class: 'rw-turn ' + who }, ...kids)); talk.scrollTop = talk.scrollHeight; };
+    const handle = r => {
+      if (r.notice) say('it', h('span', { class: 'mute' }, r.notice));
+      if (r.question) { turns.push({ role: 'assistant', content: r.question.text });
+        say('it', r.question.text, r.question.options ? h('div', { class: 'row', style: 'margin-top:6px' }, r.question.options.map(o => h('button', { class: 'rw-opt', onclick: () => { fixed[r.question.id] = o.value; turns.push({ role: 'user', content: o.label }); say('me', o.label); ask(); } }, o.label))) : '');
+        box.placeholder = 'Or type your answer'; box.focus(); return; }
+      if (r.report) { d = { ...blank(r.report.base), ...r.report, group: r.report.group || null, top: r.report.top || '', id: undefined };
+        turns.push({ role: 'assistant', content: 'Drafted: ' + r.report.name });
+        say('it', (r.by === 'ai' ? 'Drafted by your AI service. ' : '') + 'I have drafted "' + r.report.name + '". It is below with a preview: check it, change anything, then save it. You can also tell me what to change.', r.notes.length ? h('ul', { style: 'margin:6px 0 0 18px;padding:0' }, r.notes.map(n => h('li', {}, n))) : '');
+        box.placeholder = 'Tell me what to change, for example: only the Warehouse department'; form(); preview(); }
+    };
+    const ask = async () => { const text = box.value.trim(); if (!text && !turns.length) { box.focus(); return; } if (text) { turns.push({ role: 'user', content: text }); say('me', text); box.value = ''; }
+      const b = $('rw-ask'); b.disabled = true; try { handle(await api('POST', 'reports/custom/draft', { turns, fixed })); } catch (e) { warn(e); } finally { b.disabled = false; } };
+    box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } };
+    const askCard = h('div', { class: 'card', id: 'rw-askcard' }, h('h3', {}, 'Describe the report you want'),
+      h('p', { class: 'mute' }, 'Say in your own words what the report should show: what it is about, the period, a department or type of person, how it is grouped or sorted. I ask when something is not clear. The report is built on a standard report, so it never shows more than you may already see.'),
+      talk, box, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', id: 'rw-ask', onclick: ask }, 'Draft the report'), h('button', { id: 'rw-new', onclick: () => { d = blank(R.catalogue[0].key); form(); formCard.scrollIntoView({ block: 'start' }); } }, 'Set one up by hand'),
+        h('button', { id: 'rw-reset', onclick: () => { turns = []; fixed = {}; talk.replaceChildren(); box.placeholder = 'Describe the report you want'; box.focus(); } }, 'Start again')));
+
+    // ---- 2. the report, to check and change
+    const clean = () => ({ id: d.id, name: d.name, about: d.about, base: d.base, period: d.period, days: d.days, params: d.params, columns: d.columns, where: d.where, group: d.group && d.group.by ? d.group : undefined, having: d.group && d.group.by ? d.having : [], sort: d.sort, top: d.top === '' ? undefined : d.top, share: d.share, standard: d.standard });
+    const preview = async () => { try { const r = await api('POST', 'reports/custom/preview', clean()); shown = null; outCard.hidden = false;
+      outCard.replaceChildren(h('h3', {}, 'Preview' + (d.name ? ': ' + d.name : '')), h('p', { class: 'mute', id: 'rw-note' }, `${r.total} row(s)${r.total > r.rows.length ? ', the first ' + r.rows.length + ' shown' : ''}. ${r.filters.join('. ')}${r.filters.length ? '.' : ''}`), grid(r)); } catch (e) { warn(e); } };
+    const save = async copy => { try { const body = clean(); if (copy) { delete body.id; body.standard = false; } const r = await api('POST', 'reports/custom', body); d = null; formCard.hidden = true; await reload(); note(`"${r.name}" is saved. It is in your reports below, and on the Reports screen.`); } catch (e) { warn(e); } };
+    function form() {
+      const c = CAT[d.base], cols = c.columns, colOpts = cols.map(([k, l]) => [k, l]), old = d.id ? R.reports.find(x => x.id === d.id) : null;
+      const outOpts = d.group && d.group.by ? [[d.group.by, (cols.find(x => x[0] === d.group.by) || [])[1] || d.group.by], ['count', 'Rows'], ...d.group.totals.map(t => [t.fn + '_' + t.col, R.fns[t.fn] + ' ' + ((cols.find(x => x[0] === t.col) || [])[1] || t.col).toLowerCase()])] : colOpts;
+      const condRows = (list, opts, id) => h('div', { id }, list.map((w, i) => h('div', { class: 'row', style: 'margin-bottom:4px' }, sel(opts, w.col, v => { w.col = v; }), sel(Object.entries(R.ops), w.op, v => { w.op = v; form(); }),
+          ['empty', 'notempty'].includes(w.op) ? '' : (() => { const e = h('input', { value: w.value ?? '', placeholder: 'value', style: 'width:160px' }); e.oninput = () => { w.value = e.value; }; return e; })(), h('button', { title: 'Remove', onclick: () => { list.splice(i, 1); form(); } }, '\u00d7'))),
+        h('button', { class: 'rw-add', onclick: () => { list.push({ col: opts[0][0], op: 'is', value: '' }); form(); } }, '+ Condition'));
+      const name = h('input', { id: 'rw-name', value: d.name, placeholder: 'Name of the report', style: 'min-width:280px' }); name.oninput = () => { d.name = name.value; };
+      const about = h('input', { id: 'rw-about', value: d.about || '', placeholder: 'What it is for (optional)', style: 'min-width:320px' }); about.oninput = () => { d.about = about.value; };
+      const groups = [...new Set(R.catalogue.map(x => x.group))], base = h('select', { id: 'rw-base' }, groups.map(g => { const og = document.createElement('optgroup'); og.label = g; og.append(...R.catalogue.filter(x => x.group === g).map(x => h('option', { value: x.key }, x.label))); return og; }));
+      base.value = d.base; base.onchange = () => { d = { ...blank(base.value), id: d.id, name: d.name, about: d.about, share: d.share, standard: d.standard }; form(); };
+      const P = { personKind: [['', 'Any type'], ['employee', 'Employees'], ['contractor', 'Contractors'], ['visitor', 'Visitors']], department: [['', 'Any department'], ...opt.departments.map(x => [x, x])], company: [['', 'Any company'], ...opt.companies.map(x => [x, x])], branch: [['', 'Any branch'], ...opt.branches.map(x => [x, x])],
+        itemStatus: [['', 'Any standing'], ['due', 'Due to expire'], ['expired', 'Expired'], ['valid', 'Valid']], itemType: [['', 'Any item'], ...(opt.itemTypes || []).map(x => [x, x])] };
+      const share = d.standard ? 'all' : d.share.all ? 'all' : (d.share.types && d.share.types.length) || (d.share.users && d.share.users.length) || d.share.pick ? 'some' : 'me';
+      const radio = (v, text) => { const e = h('input', { type: 'radio', name: 'rw-share', value: v }); e.checked = share === v; e.onchange = () => { d.share = v === 'all' ? { all: true } : v === 'some' ? { types: [], users: [], pick: true } : {}; form(); }; return h('label', { style: 'display:block;margin:2px 0' }, e, ' ' + text); };
+      const ticks = (list, key, idOf, textOf) => h('div', { class: 'rw-ticks' }, list.map(x => { const e = h('input', { type: 'checkbox' }); e.checked = (d.share[key] || []).includes(idOf(x)); e.onchange = () => { const cur = new Set(d.share[key] || []); e.checked ? cur.add(idOf(x)) : cur.delete(idOf(x)); d.share[key] = [...cur]; }; return h('label', {}, e, ' ' + textOf(x)); }));
+      const std = h('input', { type: 'checkbox', id: 'rw-std' }); std.checked = !!d.standard; std.onchange = () => { d.standard = std.checked; form(); };
+      formCard.hidden = false;
+      formCard.replaceChildren(h('h3', {}, d.id ? 'Change the report' : 'The report'),
+        h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Name', name), lab('About', about)),
+        h('div', { class: 'row', style: 'align-items:flex-end;margin-top:8px' }, lab('Built on', base),
+          c.needs === 'period' ? lab('Period', sel([...Object.entries(R.periods), ['ask', 'Ask for the dates each time']], d.period, v => { d.period = v; }, { id: 'rw-period' })) : '',
+          c.needs === 'days' ? lab('Days', (() => { const e = h('input', { type: 'number', min: '1', max: '3650', value: String(d.days ?? 30), style: 'width:90px' }); e.oninput = () => { d.days = Number(e.value); }; return e; })()) : '',
+          ...c.filters.filter(k => P[k] && P[k].length > 1).map(k => lab({ personKind: 'Type', department: 'Department', company: 'Company', branch: 'Branch', itemStatus: 'Standing', itemType: 'Item' }[k], sel(P[k], d.params[k] || '', v => { if (v) d.params[k] = v; else delete d.params[k]; })))),
+        h('h4', {}, 'Rows to keep'), h('p', { class: 'mute' }, 'Only rows that pass every condition are kept. Leave empty for all rows.'), condRows(d.where, colOpts, 'rw-where'),
+        h('h4', {}, 'Grouping'), h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Group by', sel([['', 'Not grouped: one row for each line'], ...colOpts], d.group ? d.group.by : '', v => { d.group = v ? { by: v, totals: d.group ? d.group.totals : [] } : null; d.sort = []; d.having = []; form(); }, { id: 'rw-group' })),
+          d.group && d.group.by ? h('span', { class: 'mute' }, 'A grouped report shows the group, how many rows it has, and the totals you add.') : ''),
+        d.group && d.group.by ? h('div', { id: 'rw-totals', style: 'margin-top:6px' }, d.group.totals.map((t, i) => h('div', { class: 'row', style: 'margin-bottom:4px' }, sel(Object.entries(R.fns), t.fn, v => { t.fn = v; form(); }), sel(colOpts, t.col, v => { t.col = v; form(); }), h('button', { title: 'Remove', onclick: () => { d.group.totals.splice(i, 1); form(); } }, '\u00d7'))),
+          h('button', { class: 'rw-add', onclick: () => { d.group.totals.push({ fn: 'sum', col: colOpts[colOpts.length - 1][0] }); form(); } }, '+ Total')) : '',
+        d.group && d.group.by ? h('div', {}, h('p', { class: 'mute', style: 'margin-top:8px' }, 'Groups to keep, for example only groups with more than 2 rows.'), condRows(d.having, outOpts, 'rw-having')) : '',
+        d.group && d.group.by ? '' : h('div', {}, h('h4', {}, 'Columns'), h('div', { class: 'rw-ticks', id: 'rw-cols' }, cols.map(([k, l]) => { const e = h('input', { type: 'checkbox' }); e.checked = d.columns.includes(k); e.onchange = () => { d.columns = cols.map(x => x[0]).filter(x => x === k ? e.checked : d.columns.includes(x)); }; return h('label', {}, e, ' ' + l); }))),
+        h('h4', {}, 'Order'), h('div', { class: 'row', style: 'align-items:flex-end' },
+          lab('Sort by', sel([['', 'As the report comes'], ...outOpts], d.sort[0] ? d.sort[0].col : '', v => { d.sort = v ? [{ col: v, dir: d.sort[0] ? d.sort[0].dir : 'asc' }] : []; form(); }, { id: 'rw-sort' })),
+          d.sort[0] ? lab('Direction', sel([['asc', 'Lowest first (A to Z)'], ['desc', 'Highest first (Z to A)']], d.sort[0].dir, v => { d.sort[0].dir = v; })) : '',
+          lab('Keep only the first', (() => { const e = h('input', { type: 'number', min: '1', max: '10000', value: String(d.top ?? ''), placeholder: 'all rows', style: 'width:110px', id: 'rw-top' }); e.oninput = () => { d.top = e.value === '' ? '' : Number(e.value); }; return e; })())),
+        h('h4', {}, 'Who can see it'), h('div', { id: 'rw-share' }, d.standard ? h('p', { class: 'mute' }, 'A standard report is listed for everyone who may run "' + c.label + '".') : [radio('me', 'Only me'), radio('all', 'Everyone who may run "' + c.label + '"'), radio('some', 'The user types and users I choose'),
+          share === 'some' ? h('div', { style: 'margin:6px 0 0 22px' }, h('div', { class: 'mute' }, 'User types'), ticks(R.types, 'types', x => x.id, x => x.label), h('div', { class: 'mute', style: 'margin-top:6px' }, 'Users'), ticks(R.users.filter(u => u.username !== R.me), 'users', x => x.username, x => x.username)) : '']),
+        R.isAdmin ? h('label', { style: 'display:block;margin-top:8px' }, std, ' Make this a standard report: it is listed with the standard reports on the Reports screen') : '',
+        old && !old.mine ? h('p', { class: 'mute' }, 'This report was made by ' + old.owner + '.') : '',
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { id: 'rw-preview', onclick: preview }, 'Preview'), !d.id || (old && old.canEdit) ? h('button', { class: 'primary', id: 'rw-save', onclick: () => save(false) }, d.id ? 'Save the changes' : 'Save the report') : '',
+          d.id ? h('button', { id: 'rw-copy', onclick: () => { if (!d.name || (old && d.name === old.name)) d.name = (old ? old.name : 'Report') + ' (copy)'; save(true); } }, 'Save as a copy of my own') : '', h('button', { onclick: () => { d = null; formCard.hidden = true; } }, 'Cancel')));
+    }
+
+    // ---- 3. the saved reports, and running one
+    const note = t => { const n = $('rw-saved'); if (n) n.textContent = t; };
+    const pad = n => String(n).padStart(2, '0'), loc = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`, d0 = new Date(Date.now() - 7 * 864e5); d0.setHours(0, 0, 0, 0);
+    const from = h('input', { type: 'datetime-local', id: 'rw-from', value: loc(d0) }), to = h('input', { type: 'datetime-local', id: 'rw-to', value: loc(new Date()) });
+    const qs = (r, f) => `reports/custom/${r.id}/run?` + new URLSearchParams({ ...(r.period === 'ask' ? { from: new Date(from.value).toISOString(), to: new Date(new Date(to.value).getTime() + 59_999).toISOString() } : {}), ...(f ? { format: f } : {}) });
+    const run = async r => { try { const x = await api('GET', qs(r)); shown = r; outCard.hidden = false;
+      const dl = f => async () => { try { const res = await fetch('/api/' + qs(r, f), { headers: { authorization: 'Bearer ' + token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); await saveResponse(res, r.name + '.' + f); } catch (e) { warn(e); } };
+      outCard.replaceChildren(h('h3', {}, r.name), r.about ? h('p', { class: 'mute' }, r.about) : '',
+        h('div', { class: 'row', style: 'align-items:flex-end' }, ...(r.period === 'ask' ? [lab('From', from), lab('To', to), h('button', { class: 'primary', onclick: () => run(r) }, 'Run again')] : []), h('button', { id: 'rw-csv', onclick: dl('csv') }, 'Download CSV'), h('button', { id: 'rw-xlsx', onclick: dl('xlsx') }, 'Download Excel'), licensed('pdf') ? h('button', { id: 'rw-pdf', onclick: dl('pdf') }, 'Download PDF') : ''),
+        h('p', { class: 'mute', id: 'rw-note' }, (x.truncated ? 'Showing the first rows only. ' : '') + x.rows.length + ' row(s). ' + (x.filters.length ? x.filters.join('. ') + '. ' : '')), grid(x)); outCard.scrollIntoView({ block: 'start' }); } catch (e) { warn(e); } };
+    const paint = () => listCard.replaceChildren(h('h3', {}, 'Your reports'), h('p', { class: 'mute' }, 'The reports you made, the reports shared with you, and your organisation\u2019s own standard reports. They are also in the report list on the Reports screen.'), h('p', { class: 'mute', id: 'rw-saved' }),
+      R.reports.length ? h('div', { style: 'overflow-x:auto' }, table(['Report', 'Built on', 'Period', 'Who can see it', 'Made by', ''], R.reports.map(r => [h('span', {}, h('b', {}, r.name), r.standard ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'standard') : '', r.about ? h('div', { class: 'mute', style: 'font-size:12.5px' }, r.about) : ''), r.baseLabel,
+        r.period ? (r.period === 'ask' ? 'Asked each time' : R.periods[r.period]) : r.days ? r.days + ' days' : '', whoSees(r), r.mine ? 'You' : r.owner,
+        h('span', {}, h('button', { class: 'primary rw-run', onclick: () => run(r) }, 'Run'), ' ', h('button', { class: 'rw-edit', onclick: () => { d = { ...blank(r.base), ...JSON.parse(JSON.stringify(r)), group: r.group || null, top: r.top || '' }; form(); formCard.scrollIntoView({ block: 'start' }); } }, r.canEdit ? 'Change' : 'Copy'), ' ',
+          r.canEdit ? h('button', { class: 'rw-del', onclick: async () => { if (!confirm(`Remove the report "${r.name}"?` + (r.standard || r.share.all || (r.share.types || []).length || (r.share.users || []).length ? ' Others can no longer run it either.' : ''))) return; try { await api('DELETE', 'reports/custom/' + r.id); if (shown && shown.id === r.id) outCard.hidden = true; await reload(); } catch (e) { warn(e); } } }, 'Remove') : '')]))) : h('p', { class: 'mute', id: 'rw-none' }, 'No reports yet. Describe one above, or set one up by hand.'));
+    const reload = async () => { const x = await api('GET', 'reports/custom'); R.reports = x.reports; paint(); };
+    paint();
+    return [askCard, formCard, listCard, outCard];                    // the result can be long, so it comes last
+  },
   async repdash() {
     const d = await api('GET', 'reports/dashboard'), { open, hbar, leg, stack, three, cols, panel, C, grid, head, list } = dashKit(), N = x => x.toLocaleString(), s = d.schedules;
     const goTo = k => () => { prefs.reports = { ...(prefs.reports || {}), kind: k }; tab = 'reports'; render(); };
@@ -1427,7 +1529,11 @@ const views = {
     const admin = role === 'admin';
     const [opt, devs, ppl, sched] = await Promise.all([api('GET', 'reports/options'), api('GET', 'devices'), api('GET', 'people'), admin ? api('GET', 'report-schedules').catch(() => null) : null]);
     const accounts = admin && sched ? await api('GET', 'admins').catch(() => []) : [];
-    const DEFS = opt.reports, groups = [...new Set(Object.values(DEFS).map(d => d.group))];
+    const DEFS = opt.reports;
+    // reports made with the report writer run from here too: the organisation's own standard reports, the user's own, and those shared with them
+    const mine = !hostMode && !platformType ? await api('GET', 'reports/custom').catch(() => ({ reports: [] })) : { reports: [] }, CUSTOM = {};
+    for (const r of mine.reports) { CUSTOM['custom:' + r.id] = r; DEFS['custom:' + r.id] = { label: r.name, group: r.standard ? 'Your organisation\u2019s reports' : r.mine ? 'My reports' : 'Shared with me', needs: r.period === 'ask' ? 'period' : 'none', filters: [] }; }
+    const groups = [...new Set(Object.values(DEFS).map(d => d.group))];
     const kind = h('select', { id: 'rp-kind' }, groups.map(g => { const og = document.createElement('optgroup'); og.label = g; og.append(...Object.entries(DEFS).filter(([, d]) => d.group === g).map(([k, d]) => h('option', { value: k }, d.label))); return og; }));
     const pad = n => String(n).padStart(2, '0'), loc = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const d0 = new Date(Date.now() - 7 * 864e5); d0.setHours(0, 0, 0, 0);
@@ -1450,7 +1556,9 @@ const views = {
     const used = () => Object.keys(F).filter(k => DEFS[kind.value].filters.includes(k) && F[k].value);
     const sync = () => { const d = DEFS[kind.value]; const show = (k, on) => { boxes[k].style.display = on ? 'flex' : 'none'; };
       show('from', d.needs === 'period'); show('to', d.needs === 'period'); show('days', d.needs === 'days');
-      for (const k of Object.keys(F)) show(k, d.filters.includes(k) && (F[k].options.length > 1)); };
+      for (const k of Object.keys(F)) show(k, d.filters.includes(k) && (F[k].options.length > 1));
+      const sb = $('rp-sched'); if (sb) sb.style.display = CUSTOM[kind.value] ? 'none' : '';   // a report of your own cannot be emailed on a schedule yet
+    };
     // the last report this user ran, and its filters, come back at the next visit
     const last = prefs.reports || {}; if (last.kind && DEFS[last.kind]) kind.value = last.kind; if (last.days) days.value = last.days; if (last.from) from.value = last.from; if (last.to) to.value = last.to;
     for (const k of Object.keys(F)) if (last.filters && last.filters[k] && [...F[k].options].some(o => o.value === last.filters[k])) F[k].value = last.filters[k];
@@ -1461,7 +1569,7 @@ const views = {
       if (d.needs === 'days') p.days = days.value;
       for (const k of used()) p[k] = F[k].value;
       return p; };
-    const query = fmt2 => `reports/${kind.value}?${new URLSearchParams({ ...params(), ...(fmt2 ? { format: fmt2 } : {}) })}`;
+    const query = fmt2 => `reports/${CUSTOM[kind.value] ? 'custom/' + CUSTOM[kind.value].id + '/run' : kind.value}?${new URLSearchParams({ ...params(), ...(fmt2 ? { format: fmt2 } : {}) })}`;
     const TIMES = /^(time|since|expiresAt|firstIn|lastOut)$/;
     const run = async () => { try {
       remember(); const r = await api('GET', query());
@@ -1471,7 +1579,7 @@ const views = {
     const download = async kind2 => { try {
       const r = await fetch('/api/' + query(kind2), { headers: { authorization: 'Bearer ' + token } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      await saveResponse(r, kind.value.replace('.', '-') + '.' + kind2);
+      await saveResponse(r, (CUSTOM[kind.value] ? CUSTOM[kind.value].name : kind.value.replace('.', '-')) + '.' + kind2);
     } catch (e) { warn(e); } };
     const cards = [h('div', { class: 'card' }, h('div', { class: 'row', style: 'align-items:flex-end' }, lab('Report', kind), ...Object.values(boxes)),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', id: 'rp-run', onclick: run }, 'Run'), h('button', { id: 'rp-csv', onclick: () => download('csv') }, 'Download CSV'), h('button', { id: 'rp-xlsx', onclick: () => download('xlsx') }, 'Download Excel'), licensed('pdf') ? h('button', { id: 'rp-pdf', onclick: () => download('pdf') }, 'Download PDF') : '',
@@ -3655,6 +3763,16 @@ const TOURS = {
     { sel: '[data-id="rd-mine"]', title: 'Your own reports', text: 'The reports you use most, and your latest ones.' },
     { sel: '[data-id="rd-sched"]', title: 'By email, on a schedule', text: 'Reports that are emailed automatically, for administrators.' },
     { sel: '[data-id="rd-unused"]', title: 'Not used', text: 'Reports nobody has run in 90 days.' }] },
+  repwriter: { tab: 'repwriter', label: 'The report writer', steps: [
+    { sel: '#rw-text', title: 'Describe the report', text: 'Say in your own words what the report should show, such as "employees late by more than 15 minutes last month". Press Enter or Draft the report.' },
+    { sel: '#rw-talk', title: 'Questions and answers', text: 'When the subject or the period is not clear, you are asked. Press one of the answers, or type your own.' },
+    { sel: '#rw-new', title: 'Or set one up by hand', text: 'Opens an empty report to fill in yourself.' },
+    { sel: '#rw-form', title: 'The report', text: 'What the draft became: the standard report it is built on, the period, the rows to keep, the grouping, the columns and the order. Change anything.' },
+    { sel: '#rw-share', title: 'Who can see it', text: 'Only you, everyone, or the user types and users you choose. A report never shows a user more than the standard report it is built on would.' },
+    { sel: '#rw-std', title: 'A standard report', text: 'An administrator can make a report standard. It is then listed with the standard reports for everyone who may run the report it is built on.' },
+    { sel: '#rw-preview', title: 'Preview', text: 'Shows the first rows with the choices as they stand, before anything is saved.' },
+    { sel: '#rw-save', title: 'Save', text: 'Puts the report in your list below and in the report list on the Reports screen.' },
+    { sel: '#rw-list', title: 'Your reports', text: 'Your own reports, those shared with you, and your organisation\u2019s standard reports. Run shows the result with CSV, Excel and PDF downloads. Change, or Copy to make one of your own.' }] },
   messages: { tab: 'messages', grp: 'setup', label: 'Messages', steps: [
     { sel: '#mi-card', title: 'Messages for you', text: 'Everything sent to you, including what you have dismissed. A new message also shows as a banner at the top of every screen.' },
     { sel: '#mg-card', title: 'Send a message', text: 'Administrators write a message here: what it is about, a heading and the text.' },
@@ -3828,7 +3946,7 @@ function tourMenu() {
   // The tours of the screen in view come first (in Settings: the one for all of Settings and the one for the category that is open), then the rest under a heading for each kind of screen.
   const keys = Object.keys(TOURS).filter(k => (!TOURS[k].tab || allowedTab(TOURS[k].tab)) && (!TOURS[k].cat || !setCats || setCats.includes(TOURS[k].cat))), here = keys.filter(k => TOURS[k].tab === tab && (!TOURS[k].cat || TOURS[k].cat === setCat));
   const btn = (k, strong) => h('button', { 'data-tour': k, onclick: () => tourStart(k) }, strong ? h('strong', {}, 'This screen: ' + TOURS[k].label) : TOURS[k].label);
-  const ORDER = ['start', 'dashboard', 'board', 'repdash', 'reports', 'peopledash', 'people', 'idcards', 'selfenrol', 'wfmdash', 'tna', 'shiftreg', 'accdash', 'access', 'visdash', 'visitors', 'meetingreg', 'evdash', 'events', 'alarms', 'audit', 'emap', 'rollcall'], at = k => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };   // the working screens in the order of the top menu
+  const ORDER = ['start', 'dashboard', 'board', 'repdash', 'reports', 'repwriter', 'peopledash', 'people', 'idcards', 'selfenrol', 'wfmdash', 'tna', 'shiftreg', 'accdash', 'access', 'visdash', 'visitors', 'meetingreg', 'evdash', 'events', 'alarms', 'audit', 'emap', 'rollcall'], at = k => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };   // the working screens in the order of the top menu
   const rest = keys.filter(k => !here.includes(k)).map((k, i) => [at(k), i, k]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(x => x[2]), part = (g, title) => { const ks = rest.filter(k => (TOURS[k].grp || 'work') === g); return ks.length ? [h('div', { class: 'grp' }, title), ...ks.map(k => btn(k))] : []; };
   $('tourmenu').replaceChildren(h('div', { class: 'grp' }, 'Show me how'), ...here.map(k => btn(k, true)), ...part('work', 'Working screens'), ...part('setup', 'Your account and set-up'), ...part('settings', 'Settings, by category'));
 }
@@ -3970,7 +4088,7 @@ window.asOpen = asOpen;
 
 async function render() {
   camStop?.(); scanStop?.(); rcStop?.(); ioStop?.(); holdRefresh = false; if (tourOn && TOURS[tourOn.key].tab && TOURS[tourOn.key].tab !== tab) tourStop();   // a tour belongs to its screen: going elsewhere ends it if (tab !== 'dashboard') { dashArr = null; } if (document.getElementById('db-detail') && tab !== 'dashboard') closeDetail();
-  const allowed = k => k === 'messages' ? true : k === 'repdash' ? allowed('reports') : k === 'peopledash' ? !hostMode && allowed('people') : k === 'wfmdash' ? allowed('tna') : k === 'accdash' ? allowed('access') && licensed('access') : k === 'visdash' ? !hostMode && allowed('visitors') : k === 'evdash' ? allowed('events') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
+  const allowed = k => k === 'messages' ? true : k === 'repdash' ? allowed('reports') : k === 'repwriter' ? allowed('reports') && !hostMode && !platformType : k === 'peopledash' ? !hostMode && allowed('people') : k === 'wfmdash' ? allowed('tna') : k === 'accdash' ? allowed('access') && licensed('access') : k === 'visdash' ? !hostMode && allowed('visitors') : k === 'evdash' ? allowed('events') : k === 'myVisitors' ? false : k === 'rollcall' ? licensed('rollcall') && !hostMode && !platformType : k === 'board' ? licensed('board') && !hostMode && !platformType : k === 'meetingreg' ? licensed('meetings') && licensed('access') && !hostMode && !platformType && !(access && 'access' in access && !access.access) : k === 'selfenrol' ? licensed('selfenrol') && !hostMode && !platformType && allowed('people') : k === 'idcards' ? licensed('idcards') && !hostMode && !platformType && allowed('people') : k === 'shiftreg' ? licensed('shiftreg') && !hostMode && !platformType && allowed('tna') : (k === 'emap' || k === 'alarms') && !licensed('emap') ? false : hostMode ? (k === 'visitors' && licensed('visitors')) || k === 'account' : k === 'platform' ? !!platformType : (k === 'visitors' && !licensed('visitors')) || (k === 'tna' && !licensed('tna')) || (k === 'sites' && !licensed('agents')) ? false : ['admins', 'audit', 'sites'].includes(k) ? role === 'admin' : k === 'settings' ? !access : !(access && k in access && !access[k]); // a custom role has nothing to do on Settings
   allowedTab = allowed;
   msgRefresh(false);                                                         // banner messages: read at most once a minute, and after every action on one
   if (!asLoaded) { asLoaded = true; asRefresh(); }                          // the assistant: asked once after signing in whether it is switched on
@@ -3978,10 +4096,10 @@ async function render() {
   // The top menu holds the working screens. Account and Settings sit under the user icon, and Users, Devices, Sites and Sync under Settings.
   const UNDER_SETTINGS = ['settings', 'admins', 'devices', 'sites', 'sync'], IN_MENU = ['account', 'messages', ...UNDER_SETTINGS], canSee = Object.keys(views).filter(allowed);
   const glabel = g => g === 'access' && licensed('access') ? 'Access Register' : label(g);   // the access control part of the product has its own name
-  const label = k => k === 'messages' ? 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '') : k === 'access' ? (licensed('access') ? 'Access rules' : 'Holidays') : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' || k === 'repdash' || k === 'peopledash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
+  const label = k => k === 'messages' ? 'Messages' + (msgNow.length ? ` (${msgNow.length})` : '') : k === 'access' ? (licensed('access') ? 'Access rules' : 'Holidays') : k === 'wfm' ? 'WFM' : k === 'wfmdash' || k === 'visdash' || k === 'evdash' || k === 'accdash' || k === 'repdash' || k === 'peopledash' ? 'Dashboard' : k === 'tna' ? 'Time Register' : k === 'shiftreg' ? 'Shift Register' : k === 'repwriter' ? 'Report writer' : k === 'platform' ? 'Clients & licences' : k === 'admins' ? 'Users' : k === 'emap' ? 'E-map' : k === 'alarms' ? 'Alarms' : k === 'rollcall' ? 'Roll call' : k === 'board' ? 'In/Out' : k === 'meetingreg' ? 'Meetings' : k === 'selfenrol' ? 'Self-enrol' : k === 'idcards' ? 'ID cards' : k === 'visitors' && hostMode ? 'My visitors' : k[0].toUpperCase() + k.slice(1);
   const navBtn = (k, extra) => h('button', { class: (k === tab ? 'on' : '') + (extra ? ' ' + extra : ''), ...(k === 'alarms' ? { id: 'nav-alarms' } : { 'data-tab': k }), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = k; render(); } }, label(k));
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
-  const GROUPS = { people: ['peopledash', 'people', 'idcards', 'selfenrol'], access: ['accdash', 'access'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'], reports: ['repdash', 'reports'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
+  const GROUPS = { people: ['peopledash', 'people', 'idcards', 'selfenrol'], access: ['accdash', 'access'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'], reports: ['repdash', 'reports', 'repwriter'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
   const members = g => GROUPS[g].filter(k => canSee.includes(k)), top = [];
   // The order of the top menu, left to right. A screen not named here follows in its own order.
   const TOP_ORDER = ['dashboard', 'board', 'reports', 'people', 'wfm', 'access', 'visitors', 'events', 'emap', 'rollcall'], place = k => { const i = TOP_ORDER.indexOf(groupOf(k) || k); return i < 0 ? TOP_ORDER.length : i; };

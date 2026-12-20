@@ -27,7 +27,7 @@ function setup() {
 const admin = { actor: 'ann', isAdmin: true }, guard = { actor: 'gus', isAdmin: false };
 
 test('the help topics are sound: each has steps and a screen, and guided tours are ones that exist', () => {
-  const ids = new Set<string>(), tabs = new Set(['people', 'idcards', 'events', 'alarms', 'audit', 'access', 'devices', 'visitors', 'meetingreg', 'reports', 'rollcall', 'board', 'tna', 'shiftreg', 'settings', 'admins', 'account', 'dashboard', 'messages']);
+  const ids = new Set<string>(), tabs = new Set(['people', 'idcards', 'events', 'alarms', 'audit', 'access', 'devices', 'visitors', 'meetingreg', 'reports', 'repwriter', 'rollcall', 'board', 'tna', 'shiftreg', 'settings', 'admins', 'account', 'dashboard', 'messages']);
   for (const t of TOPICS) { assert.ok(!ids.has(t.id), t.id); ids.add(t.id); assert.ok(tabs.has(t.tab), `${t.id}: ${t.tab}`); assert.ok(t.steps.length >= 2 && t.steps.length <= 7, t.id); assert.equal(!!t.cat, t.tab === 'settings', t.id); }
   assert.ok(TOPICS.length >= 35);
 });

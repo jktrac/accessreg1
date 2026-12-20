@@ -13,6 +13,7 @@ import type { AgentHub } from '../agent/hub.ts';
 import type { VisitService } from '../visits.ts';
 import { ReportService, REPORT_DEFS, runReport, reportPdf, reportXlsx, siteOffset, toCsv } from '../reports.ts';
 import { PERIODS, WEEKDAYS, type ReportScheduler } from '../schedules.ts';
+import { OPS, FNS } from '../reportwriter.ts';
 import { AREAS, EXTRAS, RIGHTS_FOR, RIGHT_WORDS, RoleService, enforceAccess } from '../roles.ts';
 import { Scope, isScoped } from '../scope.ts';
 import type { AreaMonitor } from '../areas.ts';
@@ -89,6 +90,7 @@ export interface ApiOptions {
   /** The help assistant inside the application. */ assistant?: AssistantService;
   /** Banner messages from the supplier and from a client's administrator to the users who sign in. */ messages?: MessageService;
   /** Which reports are used, for the Reports dashboard. */ reportUse?: ReportUseService;
+  /** The customer's own reports. */ reportWriter?: import('../reportwriter.ts').ReportWriter;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -315,10 +317,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         }
       }
       // A key for another system reaches the data, not the running of the account: users, keys, webhooks and the supplier's screens stay with people.
-      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai', 'assistant', 'messages'].includes(a ?? '') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
-      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen')) need('operator');   // in an emergency anyone who can sign in may tick people off
+      if (me.type === 'apikey' && (['admins', 'apikeys', 'webhooks', 'platform', 'backup', 'prefs', 'roles', 'ai', 'assistant', 'messages'].includes(a ?? '') || (a === 'reports' && b === 'custom') || (a === 'me' && m !== 'GET') || (a === 'privacy' && c && d === 'erase') || (a === 'settings' && m !== 'GET'))) throw new HttpError(403, 'An API key cannot do this. Sign in as a person.');
+      if (m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'rollcall' && b === 'mark') && !(a === 'board' && b !== 'settings') && !(a === 'tna' && (b === 'auth' || b === 'overtime') && c !== 'settings') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen') && !(a === 'reports' && b === 'custom')) need('operator');   // in an emergency anyone who can sign in may tick people off
       // a platform technician looks at everything and changes nothing
-      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
+      if (me.readOnly && m !== 'GET' && !(a === 'logout' || a === 'me') && !(a === 'assistant' && b === 'ask') && !(a === 'reports' && b === 'custom' && !me.supplier) && !(a === 'messages' && c === 'seen') && !(a === 'platform' && b === 'tenants' && d === 'enter')) throw new HttpError(403, `Your user type (${me.roleName ?? 'view only'}) can see everything but cannot change anything.`);
       // a host account: its own visitors and nothing else
       const hostOnly = me.hostPersonId;
       if (hostOnly) {
@@ -356,7 +358,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
-          : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' ? 'shiftreg'
+          : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' || (a === 'reports' && b?.startsWith('shift.')) ? 'shiftreg'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
           : a === 'alerts' && b !== 'log' ? 'alerts' : a === 'report-schedules' ? 'schedules' : a === 'agents' ? 'agents'
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
@@ -950,9 +952,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           visitors: { expectedToday: visits.filter(v => v.status === 'invited' && String(v.expectedFrom).slice(0, 10) <= today && String(v.expectedTo).slice(0, 10) >= today).length, checkedIn: visits.filter(v => v.status === 'checked_in').length, overstay: visits.filter(v => v.overstay && v.status === 'checked_in').length },
         });
       }
-      if (a === 'reports' && b && opts.reports && m === 'GET') {
-        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance };
-        const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time Register' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+      if (a === 'reports' && b && opts.reports && (m === 'GET' || b === 'custom')) {
+        const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance, shiftreg: opts.shiftreg };
+        const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time and Attendance Reports' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('shift.') || (!!opts.shiftreg && !!opts.tna && (!lic || lic.has(tenant, 'shiftreg')))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
           const reports = mayRun();
@@ -965,6 +967,43 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           return send(200, { ...d, schedules: sched ? { total: sched.length, on: sched.filter(x => x.enabled).length, failed: sched.filter(x => x.enabled && !!x.lastResult && /^(not sent|failed|error)/i.test(x.lastResult)).length,
             next: sched.filter(x => x.enabled && x.nextRunAt).sort((x, y) => x.nextRunAt! < y.nextRunAt! ? -1 : 1).slice(0, 4).map(x => ({ name: x.name, report: defs[x.report]?.label ?? x.report, at: x.nextRunAt, frequency: x.frequency, recipients: x.recipients.length + (x.users?.length ?? 0) })) } : undefined });
         }
+        if (b === 'custom') {                                        // the report writer: a customer's own reports, each built on a standard one
+          const rw = opts.reportWriter; if (!rw) return send(404, { error: 'not available' });
+          if (me.hostPersonId) throw new HttpError(403, 'forbidden');
+          const allowed = mayRun(), acct = opts.auth?.listAdmins(tenant).find(u => u.username === actor) as any;
+          const viewer = { username: actor, types: [acct?.type ?? (acct?.roleId ? undefined : me.role), acct?.roleId].filter(Boolean) as string[], isAdmin: me.role === 'admin' && !me.readOnly && !me.supplier && !me.access };
+          const wrapC = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
+          const noSupplier = () => { if (me.supplier) throw new HttpError(403, 'This is not available while looking into a client account as the supplier.'); };
+          if (!c && m === 'GET') {
+            const types = [...Object.entries(TENANT_TYPES).filter(([k]) => k !== 'host').map(([id, t]) => ({ id, label: t.label })), ...listRoles(svc.store, tenant).map(r => ({ id: r.id, label: r.name }))];
+            return send(200, { reports: rw.list(tenant, viewer, allowed), catalogue: rw.catalogue(allowed), ops: OPS, fns: FNS, periods: PERIODS, types, users: (opts.auth?.listAdmins(tenant) ?? []).filter((u: any) => !u.personId).map((u: any) => ({ username: u.username })), isAdmin: viewer.isAdmin, me: actor });
+          }
+          if (!c && m === 'POST') { noSupplier(); return send(200, rw.save(tenant, body ?? {}, viewer, allowed)); }
+          if (c === 'draft' && m === 'POST') {
+            noSupplier(); const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Set(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean))];
+            return send(200, await rw.draft(tenant, body ?? {}, allowed, { departments: uniq('department'), branches: uniq('branch'), companies: uniq('company'), types: Object.entries(TENANT_TYPES).map(([id, t]) => ({ id, label: t.label })) }, actor));
+          }
+          if (c === 'preview' && m === 'POST') {                     // try a definition before saving it: the first rows only
+            const d = rw.check({ ...(body ?? {}), name: (body as any)?.name || 'Preview' }, allowed); if (REPORT_DEFS[d.base]?.admin) need('admin');
+            const r = wrapC(() => rw.run(ctx, tenant, d, { from: (body as any)?.from, to: (body as any)?.to }, Date.now(), limit));
+            return send(200, { rows: r.rows.slice(0, 50), total: r.rows.length, truncated: r.truncated, columns: r.columns, filters: r.filters });
+          }
+          if (c && !d && m === 'DELETE') { noSupplier(); return send(200, rw.remove(tenant, c, viewer)); }
+          if (c && d === 'run' && m === 'GET') {
+            const cr = rw.get(tenant, c, viewer, allowed); if (REPORT_DEFS[cr.base]?.admin) need('admin');
+            const r = wrapC(() => rw.run(ctx, tenant, cr, { from: q('from'), to: q('to') }, Date.now(), limit)), fmt = q('format'), file = named('report', cr.name);
+            opts.reportUse?.note(tenant, actor, cr.base, fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx' ? fmt : 'run');
+            if (fmt === 'csv' || fmt === 'pdf' || fmt === 'xlsx') {
+              svc.store.audit(tenant, actor, 'report.export', { report: 'custom: ' + cr.name, format: fmt, rows: r.rows.length });
+              const out = fmt === 'xlsx' ? reportXlsx(svc.store, tenant, r) : fmt === 'pdf' ? reportPdf(svc.store, tenant, r) : Buffer.from(toCsv(r.rows, r.columns.map(([key, label]) => ({ key, label })) as any));
+              res.writeHead(200, { 'content-type': fmt === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : fmt === 'pdf' ? 'application/pdf' : 'text/csv; charset=utf-8', 'content-length': out.length, 'content-disposition': disposition(`${file}.${fmt}`), 'cache-control': 'no-store', ...SECURITY_HEADERS });
+              return res.end(out);
+            }
+            return send(200, { rows: r.rows, truncated: r.truncated, columns: r.columns, filters: r.filters, name: cr.name });
+          }
+          return send(404, { error: 'not found' });
+        }
+        if (m !== 'GET') return send(404, { error: 'not found' });
         const def = REPORT_DEFS[b]; if (!def) return send(404, { error: 'unknown report' });
         if (def.admin) need('admin');                                // full ID numbers: admins only
         const wrap = <T,>(f: () => T): T => { try { return f(); } catch (e: any) { throw e instanceof HttpError ? e : e?.status ? new HttpError(e.status, e.message) : e; } };
