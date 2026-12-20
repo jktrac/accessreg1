@@ -7,8 +7,8 @@
 <link rel="icon" type="image/png" href="/favicon.png?v=tr1">
 <style>
   /* TracRegisterOne colours, taken from the logo: deep navy, the bright blue of "Register", the lighter blue of the swoosh. */
-  :root { --bg:#f3f6fb; --card:#fff; --ink:#0c1a30; --mute:#5b6b82; --line:#dce3ee; --accent:#0a66f0; --accent2:#01a5fd; --navy:#0c1a30; --navy2:#12305c; --ok:#1a7f37; --bad:#c62828; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0a1322; --card:#111e33; --ink:#e6edf7; --mute:#93a4bd; --line:#22344f; --accent:#2f8bff; --accent2:#4cc0ff; --ok:#4cc26b; --bad:#ff7b72; } }
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#0c1a30; --mute:#3d4a60; --line:#dce3ee; --field:#fff; --field-line:#aab7ca; --hint:#66758c; --accent:#0a66f0; --accent2:#01a5fd; --navy:#0c1a30; --navy2:#12305c; --ok:#1a7f37; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0a1322; --card:#111e33; --ink:#e6edf7; --mute:#b7c4d8; --line:#22344f; --field:#0a1322; --field-line:#3b5073; --hint:#8496b0; --accent:#2f8bff; --accent2:#4cc0ff; --ok:#4cc26b; --bad:#ff7b72; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
   header { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; padding:10px 16px; background:linear-gradient(90deg, var(--navy), var(--navy2)); color:#fff; border-bottom:3px solid var(--accent); }
@@ -40,7 +40,10 @@
   button, input, select { font:inherit; color:inherit; }
   button { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
   button.on, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  input, select { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; min-width:0; }
+  /* A box you can type in is white with a clear edge, so it does not look switched off. Only a box that really is switched off is grey. */
+  input, select { background:var(--field); border:1px solid var(--field-line); border-radius:6px; padding:6px 8px; min-width:0; }
+  input::placeholder, textarea::placeholder { color:var(--hint); opacity:1; }
+  input:disabled, select:disabled, textarea:disabled { background:var(--bg); border-color:var(--line); color:var(--hint); cursor:not-allowed; }
   main { padding:16px; max-width:1760px; margin:0 auto; }
   .rd-row { cursor:pointer; border-radius:4px; } .rd-row:hover, .rd-row:focus-visible { background:color-mix(in srgb, var(--accent) 12%, transparent); }
   #msgbar { display:grid; gap:6px; padding:8px 16px 0; } #msgbar[hidden], #chg-toast[hidden] { display:none; }

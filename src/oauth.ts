@@ -302,8 +302,8 @@ function sameResource(a: string, b: string): boolean {
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, authorization, mcp-protocol-version', 'access-control-max-age': '600' };
 const PLAIN = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' };
-const STYLE = `:root{--bg:#f3f6fb;--card:#fff;--ink:#0c1a30;--mute:#5b6b82;--line:#dce3ee;--accent:#0a66f0;--bad:#c62828}
-@media (prefers-color-scheme:dark){:root{--bg:#0a1322;--card:#111e33;--ink:#e6edf7;--mute:#93a4bd;--line:#22344f;--accent:#2f8bff;--bad:#ff7b72}}
+const STYLE = `:root{--bg:#f3f6fb;--card:#fff;--ink:#0c1a30;--mute:#3d4a60;--line:#dce3ee;--accent:#0a66f0;--bad:#c62828}
+@media (prefers-color-scheme:dark){:root{--bg:#0a1322;--card:#111e33;--ink:#e6edf7;--mute:#b7c4d8;--line:#22344f;--accent:#2f8bff;--bad:#ff7b72}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 main{max-width:440px;margin:7vh auto;padding:22px;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:10px}
 img{display:block;width:100%;max-width:280px;height:auto;margin:0 auto 16px;background:#fff;border-radius:8px;padding:6px 8px}
