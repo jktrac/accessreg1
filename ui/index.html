@@ -3799,7 +3799,9 @@ async function render() {
   // Some screens share one button in the top menu: the button opens the first of them, and a row under the menu switches between them.
   const GROUPS = { people: ['peopledash', 'people', 'idcards', 'selfenrol'], access: ['accdash', 'access'], visitors: ['visdash', 'visitors', 'meetingreg'], events: ['evdash', 'events', 'alarms', 'audit'], wfm: ['wfmdash', 'tna', 'shiftreg'], reports: ['repdash', 'reports'] }, groupOf = k => Object.keys(GROUPS).find(g => GROUPS[g].includes(k));
   const members = g => GROUPS[g].filter(k => canSee.includes(k)), top = [];
-  for (const k of canSee.filter(x => !IN_MENU.includes(x))) { const g = groupOf(k); if (!g) top.push(navBtn(k)); else if (members(g)[0] === k) { const first = k, hasAlarms = g === 'events' && members(g).includes('alarms');
+  // The order of the top menu, left to right. A screen not named here follows in its own order.
+  const TOP_ORDER = ['dashboard', 'board', 'reports', 'people', 'wfm', 'access', 'visitors', 'events', 'emap', 'rollcall'], place = k => { const i = TOP_ORDER.indexOf(groupOf(k) || k); return i < 0 ? TOP_ORDER.length : i; };
+  for (const k of canSee.filter(x => !IN_MENU.includes(x)).map((k, i) => [place(k), i, k]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(x => x[2])) { const g = groupOf(k); if (!g) top.push(navBtn(k)); else if (members(g)[0] === k) { const first = k, hasAlarms = g === 'events' && members(g).includes('alarms');
     top.push(h('button', { class: groupOf(tab) === g ? 'on' : '', 'data-tab': g, 'data-group': g, ...(hasAlarms ? { id: 'nav-events' } : {}), onclick: () => { $('usermenu').hidden = true; $('userbtn').setAttribute('aria-expanded', 'false'); tab = first; render(); } }, members(g).length === 1 ? label(first) : glabel(g))); } }
   $('nav').replaceChildren(...top);
   const under = UNDER_SETTINGS.filter(k => canSee.includes(k));
