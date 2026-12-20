@@ -1,6 +1,6 @@
 {
   "name": "accessctl",
-  "version": "0.111.0",
+  "version": "0.111.1",
   "type": "module",
   "private": true,
   "scripts": {
