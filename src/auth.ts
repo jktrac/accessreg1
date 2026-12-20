@@ -240,6 +240,15 @@ export class AuthService {
     if (!rec) return undefined;
     const p = this.principal(s.tenant, rec); if (rec.regionIds?.length && !p.platform && !p.hostPersonId) p.regionIds = rec.regionIds; return p;
   }
+  /** For a lost or replaced phone: an administrator takes two-factor off another user's account, so that they can set it up again. Never one's own, and always recorded. */
+  resetTotp(p: Principal, username: string) {
+    if (p.role !== 'admin' || p.readOnly) throw new HttpError(403, 'forbidden');
+    if (username === p.username) throw new HttpError(400, 'You cannot reset your own two-factor sign-in. Ask another administrator, or change it under Account with a current code.');
+    const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');
+    if (this.isPlatform(p.tenant) && p.platform && p.platform !== 'owner') throw new HttpError(403, 'only a platform owner resets two-factor sign-in for supplier accounts');
+    delete rec.totpSecret; delete rec.totpPending; delete rec.totpLastStep; rec.totpEnabled = false; this.store.putAdmin(p.tenant, username, rec);
+    this.store.audit(p.tenant, p.username, '2fa.reset', { user: username });
+  }
   /** Limit a user to regions, or lift the limit with an empty list. The account owner is never limited. */
   setRegions(p: Principal, username: string, ids: unknown, known: string[]) {
     const rec = this.store.getAdmin(p.tenant, username) as AdminRecord | undefined; if (!rec) throw new HttpError(404, 'admin not found');

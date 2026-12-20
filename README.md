@@ -1502,6 +1502,17 @@ For whoever adds a tour: a step names its control with a CSS selector, with `btn
 whose text starts with those words) or with `card:Words` (the card whose heading starts with them). A Settings tour
 carries `cat`, the category it opens.
 
+## The supplier console: staff accounts, required two-factor, a full audit trail and a health dashboard (v0.112.0)
+
+On the supplier's account (`ACCESSCTL_PLATFORM`), the "Clients & licences" screen now opens with the health of the whole environment and carries two more cards.
+
+- **Health of the environment.** Clients, active people, terminals online, open alarms, changes waiting to reach terminals, failed sign-ins in 24 hours and looks into client accounts in 7 days; "What needs a look", problems first, each with its client; the server (version, database and size, backup, memory, public address); and a line per client (licence, people and terminals against limits, terminals offline, changes that cannot reach a terminal, failed emails, open alarms, admins without two-factor, last event). `GET /api/platform/health`.
+- **Staff and their sign-in.** Each supplier account with its type, whether two-factor is set up and its last sign-in. A platform owner can require two-factor of every supplier account: an account without it can then sign in only to set it up, and every other request is refused. `ACCESSCTL_PLATFORM_2FA=1` requires it from the server, where the screen cannot switch it off. Accounts are added under Users with the types Platform owner, Platform administrator and Platform technician.
+- **Reset two-factor.** For a lost phone, an administrator resets another user's two-factor under Users (on the supplier's side, a platform owner). Never one's own; recorded as `2fa.reset`.
+- **Supplier audit trail.** One list of everything the supplier's staff did: on the supplier's account (sign-ins, clients created, licences, levels, staff accounts, messages, security) and inside client accounts (each look into a client, licence changes). With a search and a CSV download. `GET /api/platform/audit`.
+
+Not done: single sign-on for supplier accounts, an IP allow-list in the application (do this at the load balancer), alerts by email when health changes, and CPU or disk figures (take those from the host's monitoring).
+
 ## The reporting structure: printing reports by company, region, branch, division, department, work group and supervisor (v0.111.0)
 
 Every Access, Time and Attendance and Shift/Scheduling report that lists people one row at a time can be printed by the client's reporting structure. Reports made with the report writer can too, unless they are grouped into totals.

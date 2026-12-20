@@ -31,6 +31,7 @@ import { PayFormatService } from './payformats.ts';
 import { JobCostService } from './jobcost.ts';
 import { PersonRuleService } from './personrules.ts';
 import { PayScriptService } from './payscript.ts';
+import { PlatformOps } from './platformops.ts';
 import { StructureService } from './structure.ts';
 import { ReportWriter } from './reportwriter.ts';
 import { AssistantService } from './assistant.ts';
@@ -176,9 +177,12 @@ rollcall.onChange = (t, what, r) => { webhooks.emit(t, 'rollcall.' + what, r); }
 svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ? 'certificate.expired' : 'certificate.due', { person: { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo, department: p.department, branch: p.branch }, item: i.type, category: i.category, expires: i.expires, daysLeft: i.daysLeft, accessRefused: i.status === 'expired' && i.refuses }); };
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
+// The supplier's side: required two-factor for its staff (ACCESSCTL_PLATFORM_2FA=1 makes it permanent), its audit trail, and the health screen.
+const platformOps = process.env.ACCESSCTL_PLATFORM ? new PlatformOps(store, svc, licence, process.env.ACCESSCTL_PLATFORM, { version: (() => { try { return String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })(), startedAt: Date.now(),
+  database: onPg ? 'PostgreSQL' : 'SQLite', dbPath: onPg ? undefined : dbPath, publicUrl: process.env.ACCESSCTL_PUBLIC_URL, force2fa: process.env.ACCESSCTL_PLATFORM_2FA === '1', https: /^https:/i.test(process.env.ACCESSCTL_PUBLIC_URL ?? ''), demo }, backup) : undefined;
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, reportUse: new ReportUseService(store), reportWriter, structure: new StructureService(store), shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, platformOps, reportUse: new ReportUseService(store), reportWriter, structure: new StructureService(store), shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);
