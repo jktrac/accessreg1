@@ -28,6 +28,8 @@
   @media (max-width:1700px) { #tourbtn .tb-l { display:none; } }
   #tour-ring { position:fixed; border:3px solid #ffcc33; border-radius:10px; box-shadow:0 0 0 9999px rgba(4,10,20,.55); z-index:9000; pointer-events:none; transition:all .2s; }
   #tour-card { position:fixed; z-index:9001; width:min(380px, calc(100vw - 24px)); background:var(--card); color:var(--ink); border:1px solid var(--accent); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:14px 16px; } #tour-card h4 { margin:2px 0 6px; font-size:16px; } #tour-card p { margin:0 0 10px; font-size:14px; line-height:1.45; white-space:normal; } #tour-card small { color:var(--mute); } #tour-card .row { margin:0; justify-content:space-between; align-items:center; }
+  .rowmenu { position:fixed; z-index:70; min-width:170px; display:flex; flex-direction:column; gap:4px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; }
+  .rowmenu[hidden] { display:none; } .rowmenu button { width:100%; text-align:left; } .rowmenu > span { display:flex; flex-direction:column; gap:4px; }
   #usermenu { position:absolute; right:0; top:calc(100% + 6px); min-width:230px; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.35); padding:6px; z-index:40; }
   #usermenu button { display:block; width:100%; text-align:left; background:transparent; border-color:transparent; color:var(--ink); padding:7px 10px; } #usermenu button:hover { background:rgba(120,140,170,.16); } #usermenu button.on { background:var(--accent); color:#fff; }
   #usermenu button.sub { padding-left:26px; } #usermenu .grp { font-size:11.5px; font-weight:600; color:var(--mute); padding:8px 10px 2px; text-transform:uppercase; letter-spacing:.04em; }
@@ -262,6 +264,23 @@ async function api(method, path, body) {
 }
 // An access group in a pick-list. A role limited to some areas cannot give or take away a group that also reaches other areas.
 const gopt = g => { const o = h('option', { value: g.id }, g.name + (g.assignable === false ? ' (also other areas: admin only)' : '')); o.disabled = g.assignable === false; return o; };
+// A "More" button for a table row: the buttons used less often open in a small menu, so they do not cover the columns of the list.
+// The menu is placed on the page itself, not inside the table, so the scrolling table cannot cut it off.
+function moreMenu(label, ...items) {
+  const kids = items.flat().filter(x => x && x !== ' '); if (!kids.length) return '';
+  const menu = h('div', { class: 'rowmenu', hidden: '' }, ...kids), btn = h('button', { class: 'rowmore', 'aria-haspopup': 'true', 'aria-expanded': 'false', title: label }, 'More \u25be'), box = h('span', { class: 'rowmore-box' }, btn, menu);
+  const shut = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); removeEventListener('scroll', shut, true); removeEventListener('resize', shut); if (box.isConnected) box.append(menu); else menu.remove(); };
+  menu.shut = shut; menu.opener = btn;
+  btn.onclick = e => { e.stopPropagation(); const wasShut = menu.hidden; rowMenusShut(); if (!wasShut) return;
+    document.body.append(menu); menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); const r = btn.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;   // on the page itself, above the table and its fixed last column
+    menu.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px'; menu.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
+    addEventListener('scroll', shut, true); addEventListener('resize', shut); };
+  menu.addEventListener('click', e => { if (e.target.closest('button')) shut(); });
+  return box;
+}
+function rowMenusShut(focus) { document.querySelectorAll('.rowmenu:not([hidden])').forEach(m => { m.shut(); if (focus) m.opener.focus(); }); }
+addEventListener('click', e => { if (!e.target.closest('.rowmenu')) rowMenusShut(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') rowMenusShut(true); });
 const table = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))));
 const fmt = t => new Date(t).toLocaleString();
 const warn = e => { alert(e.message); };
@@ -1025,11 +1044,11 @@ const views = {
         p.status === 'deleted' ? h('span', { class: 'acts' },                 // deleted but kept on record: bring back, or remove for good
             has('people', 'e') ? h('button', { class: 'pp-restore', onclick: async () => { try { await api('POST', `people/${p.id}/restore`); await render(); $('photoNote').textContent = `${p.firstName} ${p.lastName} is restored as Suspended. Set the status to Active to give access, and issue a card or PIN again.`; } catch (e) { warn(e); } } }, 'Restore') : '',
             role === 'admin' && !access ? h('button', { class: 'pp-purge', onclick: async () => { if (!confirm(`Remove ${p.firstName} ${p.lastName} for good? Their details and biometric data are erased. Past events stay, without a name. This cannot be undone.`)) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete for good') : '')
-        : h('span', {}, h('button', { onclick: () => edit(p) }, has('people', 'e') ? 'Edit' : 'View'), ' ', ...(has('people', 'e') ? [photo(p), ' ',
+        : h('span', {}, h('button', { onclick: () => edit(p) }, has('people', 'e') ? 'Edit' : 'View'), ' ', moreMenu(`More for ${p.firstName} ${p.lastName}`, ...(has('people', 'e') ? [photo(p), ' ',
             p.status === 'blacklist' ? (role === 'admin' && !access ? h('button', { class: 'pp-unblock', onclick: async () => { if (!confirm(`Take ${p.firstName} ${p.lastName} off the block list? They become Suspended; set the status to Active to give access again.`)) return; try { await api('POST', `people/${p.id}/unblock`); render(); } catch (e) { warn(e); } } }, 'Unblock') : h('span', { class: 'mute', title: 'Only an admin can take someone off the block list' }, 'blocked'))
               : h('button', { onclick: async () => { try { await api('PATCH', 'people/' + p.id, { status: p.status === 'active' ? 'suspended' : 'active' }); render(); } catch (e) { warn(e); } } }, p.status === 'active' ? 'Suspend' : 'Activate'),
             ...(licensed('blocklist') && p.status !== 'blacklist' ? [' ', h('button', { class: 'pp-block', title: 'No access, and an alarm and a notice if they try', onclick: async () => { const why = prompt(`Put ${p.firstName} ${p.lastName} on the block list?\nThey are refused everywhere, and any attempt raises an alarm and a notice.\n\nReason (required):`); if (why === null) return; try { await api('POST', `people/${p.id}/block`, { reason: why }); render(); } catch (e) { warn(e); } } }, 'Block list')] : [])] : []), ' ',
-          has('people', 'd') ? h('button', { class: 'pp-del', onclick: async () => { if (!confirm(keeps && p.kind !== 'visitor' ? `Delete ${p.firstName} ${p.lastName}? They are removed from every terminal and can no longer transact. Their record and history are kept` + (delPol.bioDays ? `, and their biometric data for ${delPol.bioDays} days.` : '; their biometric data is removed now.') : 'Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : '')])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.');
+          has('people', 'd') ? h('button', { class: 'pp-del', onclick: async () => { if (!confirm(keeps && p.kind !== 'visitor' ? `Delete ${p.firstName} ${p.lastName}? They are removed from every terminal and can no longer transact. Their record and history are kept` + (delPol.bioDays ? `, and their biometric data for ${delPol.bioDays} days.` : '; their biometric data is removed now.') : 'Delete this person from the system and all devices?')) return; try { await api('DELETE', 'people/' + p.id); render(); } catch (e) { warn(e); } } }, 'Delete') : ''))])) : h('p', { class: 'mute' }, list.length ? 'Nobody matches that search.' : 'No people yet. Add the first one above.');
       // the groups may run long: let them wrap; and a double-click anywhere on a row opens that person, as the Edit button does
       if (shown.length) [...listed.querySelectorAll('tbody tr')].forEach((tr, i) => { tr.children[7].className = 'wrap'; const p = shown[i]; if (p.status !== 'deleted') { tr.className = 'dbl'; tr.title = 'Double-click to open'; tr.ondblclick = e => { if (!e.target.closest('button')) edit(p); }; } });
       // grouped: a heading before each department or branch, with its head count and who leads it
