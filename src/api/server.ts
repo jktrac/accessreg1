@@ -94,6 +94,7 @@ export interface ApiOptions {
   /** Which reports are used, for the Reports dashboard. */ reportUse?: ReportUseService;
   /** The customer's own reports. */ reportWriter?: import('../reportwriter.ts').ReportWriter;
   /** The reporting structure: the levels a report can be printed by. */ structure?: StructureService;
+  /** The supplier's side: required two-factor, the supplier audit trail and the health of the environment. */ platformOps?: import('../platformops.ts').PlatformOps;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -355,6 +356,9 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       const lic = opts.licence?.enabled ? opts.licence : undefined, superAdmin = !!lic && lic.isPlatform(tenant) && me.role === 'admin' && !me.access;
       // supplier-side standing: a static token for the platform tenant counts as an owner, as it always has
       const platform = superAdmin ? me.platform ?? 'owner' : undefined;
+      // A supplier account that must set up two-factor sign-in may do that and nothing else. Static tokens are not accounts and are left alone.
+      const must2fa = !!lic && lic.isPlatform(tenant) && me.type !== 'apikey' && !me.supplier && !!opts.auth && !!opts.platformOps?.mustEnrol(actor) && !!svc.store.getAdmin(tenant, actor);
+      if (must2fa && !(a === 'me' || a === 'logout' || (a === 'branding' && m === 'GET') || (a === 'prefs' && m === 'GET') || (a === 'messages' && m === 'GET'))) throw new HttpError(403, 'Set up two-factor sign-in first: it is required for every supplier account. Open your name at the top right, then Account.');
       if (lic) {
         if (m !== 'GET' && !['logout', 'me', 'platform'].includes(a ?? '') && !(a === 'settings' && b === 'licence-key') && !(a === 'assistant' && b === 'ask') && !(a === 'messages' && c === 'seen')) lic.requireWritable(tenant);   // entering a key is how a lapsed installation is put right
         const q = url.searchParams, feature =
@@ -424,7 +428,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'settings' && b === 'supplier-access' && m === 'GET') return send(200, { allowed: svc.store.getSetting(tenant, 'supplier.access') !== 'off' });
       if (a === 'settings' && b === 'supplier-access' && m === 'POST') { if (!(me.role === 'admin' && !me.access)) throw new HttpError(403, 'only the account owner or a system admin can change this'); svc.store.setSetting(tenant, 'supplier.access', body.allowed === false ? 'off' : 'on'); svc.store.audit(tenant, actor, 'supplier.access', { allowed: body.allowed !== false }); return send(200, { allowed: body.allowed !== false }); }
-      if (a === 'me' && !b && m === 'GET') return send(200, { supplierView: me.supplier ? { client: tenant, by: me.supplier } : undefined, tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, platform, type: me.type, typeLabel: platform ? PLATFORM_TYPES['platform-' + platform].label : me.owner ? TENANT_TYPES.owner.label : me.roleName ?? TENANT_TYPES[me.role]?.label ?? me.role, owner: me.owner, readOnly: me.readOnly, host: hostOnly ? { personId: hostOnly } : undefined, version: VERSION });
+      if (a === 'me' && !b && m === 'GET') return send(200, { supplierView: me.supplier ? { client: tenant, by: me.supplier } : undefined, tenant, username: actor, role: me.role, roleName: me.roleName, access: me.access, scope: scope ? me.scope : undefined, can: Object.fromEntries(Object.keys(EXTRAS).map(k => [k, may(k)])), licence: lic ? lic.state(tenant) : undefined, superAdmin, platform, must2fa: must2fa || undefined, type: me.type, typeLabel: platform ? PLATFORM_TYPES['platform-' + platform].label : me.owner ? TENANT_TYPES.owner.label : me.roleName ?? TENANT_TYPES[me.role]?.label ?? me.role, owner: me.owner, readOnly: me.readOnly, host: hostOnly ? { personId: hostOnly } : undefined, version: VERSION });
       if (a === 'me' && b === 'password' && m === 'POST' && opts.auth) { await opts.auth.changePassword(me, String(body.oldPassword ?? ''), String(body.newPassword ?? '')); return send(200, { ok: true }); }
       if (a === 'me' && b === 'totp' && !c && m === 'POST' && opts.auth) return send(200, opts.auth.beginTotp(me, body.code === undefined ? undefined : String(body.code)));
       if (a === 'me' && b === 'totp' && c === 'confirm' && m === 'POST' && opts.auth) { opts.auth.confirmTotp(me, String(body.code ?? '')); return send(200, { ok: true }); }
@@ -434,6 +438,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (b === 'types' && !c && m === 'GET') return send(200, { types: opts.auth.types(me, { hosts: !!opts.visits && (!lic || lic.has(tenant, 'visitors')) }), hosts: opts.visits?.hosts(tenant).map(x => ({ id: x.id, name: x.name, hostPin: x.hostPin })) ?? [], iAmOwner: !!me.owner });
         if (!b && m === 'POST') { await opts.auth.createAdmin(tenant, String(body.username ?? ''), String(body.password ?? ''), body.role, actor, { by: me, personId: body.personId, email: body.email }); return send(201, { ok: true }); }
         if (b && c === 'regions' && m === 'POST') { if (lic && (body.regionIds ?? []).length) lic.require(tenant, 'regions'); if (scope) throw new HttpError(403, 'a user limited to a region cannot change who sees what'); opts.auth.setRegions(me, b, body.regionIds ?? [], svc.org.get(tenant).regions.map(r => r.id)); return send(200, { ok: true }); }
+        if (b && c === 'reset-2fa' && m === 'POST') { opts.auth.resetTotp(me, b); return send(200, { ok: true }); }
         if (b && c === 'sso-reset' && m === 'POST') { opts.auth.ssoReset(me, b); return send(200, { ok: true }); }
         if (b && c === 'email' && m === 'POST') { opts.auth.setEmail(me, b, body.email); return send(200, { ok: true }); }
         if (b && c === 'self' && m === 'POST') { opts.auth.setSelf(me, b, body.ref); return send(200, { ok: true }); }
@@ -447,6 +452,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         // owner: everything. Administrator: clients and licences, not the level table. Technician: looks only (refused above for any change).
         if (m !== 'GET' && b === 'levels' && platform !== 'owner') throw new HttpError(403, 'only a platform owner changes what each level contains');
         if (b === 'tenants' && c && d === 'enter' && m === 'POST' && opts.auth) return send(200, opts.auth.enterClient(me, c));
+        if (opts.platformOps) {                                              // the health of the environment, the staff's safety, and the supplier's own audit trail
+          const ops = opts.platformOps;
+          if (b === 'health' && !c && m === 'GET') return send(200, await ops.health());
+          if (b === 'security' && !c && m === 'POST') { if (platform !== 'owner') throw new HttpError(403, 'only a platform owner changes the security of supplier accounts'); return send(200, ops.setSecurity(body ?? {}, actor)); }
+          if (b === 'audit' && !c && m === 'GET') { const q = (k: string) => url.searchParams.get(k) ?? undefined, r = ops.audit({ from: q('from'), to: q('to'), text: q('text') }, 500);
+            if (q('format') === 'csv') { svc.store.audit(tenant, actor, 'platform.audit_download', { rows: r.rows.length }); res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="supplier-audit.csv"' }); return res.end(toCsv(r.rows as any, [{ key: 'at', label: 'When (UTC)' }, { key: 'where', label: 'Where' }, { key: 'actor', label: 'Who' }, { key: 'action', label: 'What' }, { key: 'detail', label: 'Detail' }] as any)); }
+            return send(200, r); }
+        }
         if (b === 'messages' && opts.messages) {                             // the supplier's messages: to every client, or to chosen clients, user types or users
           const ms = opts.messages;
           if (!c && m === 'GET') return send(200, { sent: ms.sent('supplier', tenant), kinds: ms.options(tenant).kinds, clients: lic.overview().map((t: any) => t.tenant), types: Object.entries(TENANT_TYPES).map(([id, t]) => ({ id, name: t.label })) });
@@ -466,6 +479,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           const first = lic.set(name, body.licence ?? {}, actor);       // validate the licence before the account exists, so a refused licence leaves nothing behind
           try { await opts.auth.createAdmin(name, String(body.username ?? ''), String(body.password ?? ''), 'admin', `${actor} (supplier)`, { owner: true }); }   // the client's first account owns it
           catch (e) { svc.store.deleteSetting(name, 'licence'); throw e; }
+          svc.store.audit(tenant, actor, 'platform.client_created', { client: name, firstUser: String(body.username ?? '') });
           return send(201, { tenant: name, licence: first });
         }
         if (b === 'tenants' && c && d === 'licence' && m === 'POST') { if (!svc.store.allTenants().includes(c)) throw new HttpError(404, 'client not found'); const was = lic.timeOnly(c), saved = lic.set(c, body, actor); if (lic.timeOnly(c) !== was) svc.engine.configChanged(c);   // to or from a level without access control: who belongs on each terminal changes
