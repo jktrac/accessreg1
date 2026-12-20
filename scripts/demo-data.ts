@@ -470,7 +470,7 @@ step(`${users.length} user accounts`);
   const monday = weekStart(0), nextMonday = weekStart(1), crew = staff.filter(e => e.pattern === 'day' && e.campus === CAMPUSES[0].key && e.until === '9999-12-31' && store.getPerson(T, e.id)?.status === 'active').slice(0, 30);
   const late = staff.filter(e => e.pattern === 'afternoon' && e.campus === CAMPUSES[0].key && e.until === '9999-12-31' && store.getPerson(T, e.id)?.status === 'active').slice(0, 12);
   quietly('the pay rates', () => sr.setPay(T, { rates: { permanent: 68, permanent_pt: 62, part_time: 55, casual: 48, seasonal: 45 }, people: Object.fromEntries(crew.slice(0, 3).map((e, i) => [e.id, 85 + i * 5])), budget: 120000, currency: 'R' }, 'demo-data'));
-  quietly('the demand', () => sr.setDemand(T, { demand: { [SH.day]: [34, 34, 34, 34, 34, 20, 0], [SH.afternoon]: [14, 14, 14, 14, 14, 8, 0], [SH.night]: [6, 6, 6, 6, 6, 0, 0] } }, 'demo-data'));
+  quietly('the demand', () => sr.setDemand(T, { demand: { [SH.day]: [34, 34, 34, 34, 34, 20, 8], [SH.afternoon]: [14, 14, 14, 14, 14, 8, 4], [SH.night]: [6, 6, 6, 6, 6, 0, 0] } }, 'demo-data'));
   let fourTwo: any, threeWeek: any;
   quietly('the patterns', () => { fourTwo = sr.savePattern(T, { name: 'Four days on, two off', cycle: [SH.day, SH.day, SH.day, SH.day, '', ''] }, 'demo-data');
     threeWeek = sr.savePattern(T, { name: 'Day, afternoon, night by the week', cycle: [...Array(5).fill(SH.day), '', '', ...Array(5).fill(SH.afternoon), '', '', ...Array(5).fill(SH.night), '', ''] }, 'demo-data'); });
@@ -485,7 +485,12 @@ step(`${users.length} user accounts`);
   quietly('a change after publishing', () => { sr.assign(T, { date: addDays(monday, 5), personId: crew[0].id, shiftId: SH.afternoon, note: 'Swapped to cover the afternoon' }, 'oper.lindiwe'); const w: any = sr.week(T, monday), gone = w.assignments?.find((a: any) => a.personId === crew[1].id && a.date === addDays(monday, 5)); if (gone) sr.remove(T, { id: gone.id, start: monday }, 'oper.lindiwe'); sr.publish(T, monday, 'thandi.admin', NOW); });
   // next week: a draft rolled out from the pattern, staggered, with open shifts from the demand and filled by category
   quietly('next week from the pattern', () => { if (fourTwo) sr.applyPattern(T, { patternId: fourTwo.id, from: nextMonday, weeks: 1, personIds: crew.map(e => e.id), startDay: 1, stagger: 1 }, 'oper.lindiwe'); });
+  // the week after next: published with open shifts only, so that self-service always has a shift to ask for, whatever day the demo is opened on
+  quietly('open shifts further ahead', () => { sr.openFromDemand(T, weekStart(2), 'oper.lindiwe'); sr.publish(T, weekStart(2), 'thandi.admin', NOW); });
   quietly('next week\'s open shifts', () => { sr.openFromDemand(T, nextMonday, 'oper.lindiwe'); sr.fill(T, nextMonday, 'oper.lindiwe'); });
+  // next week is published too, so an employee has shifts to see and open shifts to ask for; a late change leaves a draft on it for the planner
+  quietly('extra open shifts next week', () => { for (let d = 0; d < 7; d++) { sr.assign(T, { date: addDays(nextMonday, d), shiftId: SH.day, places: d < 6 ? 3 : 2, note: 'Extra cover' }, 'oper.lindiwe'); if (d < 6) sr.assign(T, { date: addDays(nextMonday, d), shiftId: SH.afternoon, places: 2, note: 'Extra cover' }, 'oper.lindiwe'); } });
+  quietly('publishing next week', () => { sr.publish(T, nextMonday, 'thandi.admin', NOW); });
   // ---- employee self-service: switched on, with requests waiting for a planner and one already answered
   const me = new SelfService(svc, sr, async () => undefined); let asks = 0;
   quietly('self-service', () => { me.setSettings(T, { enabled: true }, 'demo-data');
@@ -583,7 +588,7 @@ step(`${users.length} user accounts`);
       own('cr-contractors', 'oper.lindiwe', { name: 'Contractors on site now', base: 'onsite', params: { personKind: 'contractor' }, columns: ['name', 'company', 'area', 'since'], sort: [{ col: 'company', dir: 'asc' }] }),
     ]));
     step('30 days of report use for the Reports dashboard'); });
-  step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week in draft; ${asks} self-service requests; IN/OUT Board views and alerts`);
+  step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week published too; ${asks} self-service requests; IN/OUT Board views and alerts`);
 }
 
 // ---- the terminals are simulated and empty at every start: the app sends everyone to them again when it starts in demo mode
