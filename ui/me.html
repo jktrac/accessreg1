@@ -99,8 +99,10 @@ async function load() {
     sh.append(it); }
   const ab = $('ackbox'); ab.replaceChildren();
   if (w.version && w.shifts.length) { if (w.acknowledged) ab.append(el('p', 'okmsg', '✓ You have confirmed you have seen this roster.')); else { const b = el('button', '', 'I have seen my roster'); b.onclick = () => busy(b, async () => { await api('POST', 'ack', { start: w.start }); await load(); say('Thank you. Your planner can see that you have seen it.'); }); ab.append(b); } }
-  const op = $('open'); op.replaceChildren(); if (!w.open.length) op.append(el('p', 'mute', 'None this week.'));
-  for (const o of w.open) { const it = el('div', 'item'); it.append(el('span', 'day', nice(o.date)), el('b', '', `${o.shift}: ${o.start} to ${o.end}${o.nextDay ? ' (next day)' : ''}`), el('small', '', `${o.places} ${o.places === 1 ? 'place' : 'places'}${o.note ? ' · ' + o.note : ''}`));
+  // only shifts that can still be asked for (today or later), or that this person has already asked for; a past shift is not listed
+  const openNow = w.open.filter(o => o.date >= data.today || waiting.has('claim|' + o.id)), gone = w.open.length - openNow.length;
+  const op = $('open'); op.replaceChildren(); if (!openNow.length) op.append(el('p', 'mute', gone ? 'The open shifts of this week have passed. Press \u203a at the top to look at the coming weeks.' : 'None this week.'));
+  for (const o of openNow) { const it = el('div', 'item'); it.append(el('span', 'day', nice(o.date)), el('b', '', `${o.shift}: ${o.start} to ${o.end}${o.nextDay ? ' (next day)' : ''}`), el('small', '', `${o.places} ${o.places === 1 ? 'place' : 'places'}${o.note ? ' · ' + o.note : ''}`));
     if (waiting.has('claim|' + o.id)) it.append(el('small', '', 'You have asked for this shift.')); else if (o.date >= data.today) { const b = el('button', '', 'Ask for this shift'); b.onclick = () => ask(b, { kind: 'claim', start: w.start, assignmentId: o.id }, 'Asked. It is yours only once your planner approves.'); it.append(b); } op.append(it); }
   const ty = $('lv-type'); if (!ty.options.length) for (const [k, v] of Object.entries(data.leaveTypes)) { const o = el('option', '', v); o.value = k; ty.append(o); } if (!$('lv-from').value) { $('lv-from').value = data.today; $('lv-to').value = data.today; } $('lv-from').min = $('lv-to').min = data.today;
   const rq = $('reqs'); rq.replaceChildren(); if (!data.requests.length) rq.append(el('p', 'mute', 'None yet.'));
