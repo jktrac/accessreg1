@@ -3395,6 +3395,7 @@ const views = {
     const cardsOn = admin && allowedTab('idcards');
     const CATS = [['general', 'General'], ['access', 'Access Register'], ['idcards', 'ID Cards'], ['tna', 'Time Register'], ['shifts', 'Shift Register'], ['board', 'IN/OUT Board'], ['meetings', 'Meetings'], ['ai', 'AI'], ['comms', 'Communication'], ['integration', 'Integration'], ['privacy', 'Privacy and compliance']]
       .filter(([k]) => k === 'tna' ? admin && allowedTab('tna') : k === 'shifts' ? admin && allowedTab('shiftreg') : k === 'board' ? admin && allowedTab('board') : k === 'idcards' ? cardsOn : k === 'ai' ? (by.ai || []).length || cardsOn : (by[k] || []).length);
+    setCats = CATS.map(([k]) => k);                                    // the Guide lists a tour only for a category this user has
     if (!CATS.some(([k]) => k === setCat)) setCat = CATS[0][0];
     const shown = setCat === 'tna' ? await views.tna('config') : setCat === 'shifts' ? await views.shiftreg('config') : setCat === 'board' ? await views.board('config') : setCat === 'idcards' ? await views.idcards('design') : setCat === 'ai' ? [...(by.ai || []), ...(cardsOn ? await views.idcards('retouch') : [])] : by[setCat] || [];
     return [h('div', { class: 'settabs', id: 'set-tabs', role: 'tablist', 'aria-label': 'Settings categories' }, ...CATS.map(([k, label]) => h('button', { role: 'tab', 'data-cat': k, 'aria-selected': String(k === setCat), class: k === setCat ? 'on' : '', onclick: () => { setCat = k; render(); } }, label))), ...shown];
@@ -3480,6 +3481,7 @@ const TOURS = {
     { sel: '#nav', title: 'The menu', text: 'The working screens are here. You see only the screens your user type includes, so a colleague may have more or fewer than you.' },
     { sel: '#nav button[data-group="people"]', title: 'Screens that belong together', text: 'Some buttons open a small row of related screens underneath. Each opens on a dashboard of its own. People holds its dashboard, People, ID cards and Self-enrol. Access Register holds its dashboard and Access rules. Visitors holds its dashboard, Visitors and Meetings. Events holds its dashboard, Events, Alarms and Audit. Reports holds its dashboard and Reports. WFM holds its dashboard, Time Register and Shift Register.' },
     { sel: '#userbtn', title: 'Your account', text: 'Your name opens your own account (password, two-factor sign-in) and sign out. Administrators also find Settings here, with Users, Devices, Sites and Sync beside it.' },
+    { sel: '#as-fab', title: 'Assistant', text: 'Ask how to do something in your own words. It answers with the steps and a button to the right screen.' },
     { sel: '#tourbtn', title: 'Guide', text: 'Come back here at any time for a tour of the screen you are working on.' }] },
   dashboard: { tab: 'dashboard', label: 'The dashboard', steps: [
     { sel: '.db-grid', title: 'The site at a glance', text: 'Each panel answers one question: who is on site, what is moving, which alarms are open. The dashboard refreshes by itself.' },
@@ -3493,11 +3495,17 @@ const TOURS = {
     { sel: 'tr.dbl', title: 'Open a person', text: 'Double-click a row, or press Edit at the end of it, to open the record: details, certificates, access groups, card, PIN and face.' },
     { sel: '#new-full', title: 'Add a person', text: 'Opens an empty record. Only the name is always required. When you save, the person is sent to the terminals by itself.' },
     { sel: '#imp-open', title: 'Add many at once', text: 'Import people from a CSV file. A template shows the columns; the result lists every line that was not accepted and why.' },
+    { sel: '#people-branch', title: 'By branch', text: 'Narrows the list to one branch. The filters work together, and the screen remembers them.' },
+    { sel: '#people-items', title: 'Certificates and permits', text: 'Shows only people with a certificate, medical, induction or permit that has expired or is about to.' },
+    { sel: '#people-delbox', title: 'Deleted people', text: 'Tick to list people who were deleted. Their record is kept, without their cards and PINs, until an administrator removes it for good.' },
+    { sel: '#bk-card', title: 'Anti-passback in bulk', text: 'Sets the anti-passback status of many people at once, for example everyone to "out" after a power failure, by area, department or type.' },
     { sel: '#subnav', title: 'ID cards and Self-enrol', text: 'Printing ID cards and letting people enrol their own face from their phone are on the screens next to People in this row.' }] },
   idcards: { tab: 'idcards', label: 'ID cards', steps: [
     { sel: '#ic-prev-card', title: 'Preview', text: 'A sample card until you tick people; then their own cards, as they will print. A warning appears if something does not fit on the card.' },
     { sel: '#ic-cfglink', title: 'Where the design is', text: 'The design of the card (the ten designs, colours, sizes, what shows, and a format for each type of person) is under Settings, ID Cards. The AI photo retouch is switched on under Settings, AI.' },
     { sel: '#ic-print', title: 'Choose who', text: 'Search or filter, then tick the people whose cards you want. A person needs a photo on their record for it to show.' },
+    { sel: '#ic-q', title: 'Find people', text: 'Search by name or number, or narrow by department and type.' },
+    { sel: '#ic-all', title: 'Everyone shown', text: 'Ticks every person in the list in one go.' },
     { sel: '#ic-go-print', title: 'Print', text: 'Opens the print window with one card per page at the size of the card. Choose your card printer there. Print one card first and check the edges.' }] },
   selfenrol: { tab: 'selfenrol', label: 'Self-enrol from a phone', steps: [
     { sel: '#se-view', title: 'What this is for', text: 'People enrol their own face. They scan the QR code at reception with their phone, type their personal code and take a selfie; it goes to the terminals.' },
@@ -3508,28 +3516,46 @@ const TOURS = {
     { sel: '#view .card', title: 'Every transaction', text: 'Each swipe at each terminal is listed, newest first: who, where, when, how, and whether it was granted or refused. Use the filters at the top to narrow by time, terminal, area, result or person.' },
     { sel: '.ev-drill', title: 'Click to narrow', text: 'Click a value in a row, such as a name or a terminal, to see only the events with that value.' },
     { sel: '#ev-count', title: 'Pages', text: 'This shows how many events match. Older events are on the next pages.' },
+    { sel: '#ev-from', title: 'Dates', text: 'From and to choose the period. The newest events are shown first.' },
+    { sel: '#ev-device', title: 'Where', text: 'Narrow to one terminal or one area.' },
+    { sel: '#ev-type', title: 'What happened', text: 'Narrow to granted, refused or alarm events, to a direction, or to how the person identified: face, card, PIN or fingerprint.' },
+    { sel: '#ev-person', title: 'Who', text: 'Type part of a name or number. Department and company narrow it further.' },
+    { sel: '#ev-reason', title: 'Why refused', text: 'Type part of a reason, such as "schedule" or "anti-passback", to see only those refusals.' },
+    { sel: '#ev-next', title: 'More', text: 'A hundred events are shown at a time. Older shows the next hundred.' },
     { sel: '#subnav', title: 'Alarms and Audit', text: 'Alarms (doors forced or held, tamper, and so on) and the audit log of what users changed are next to Events in this row. The number on Events is the alarms still open.' }] },
   alarms: { tab: 'alarms', label: 'Alarms', steps: [
     { sel: '#al-counts', title: 'What is open', text: 'How many alarms are new, being handled and closed. An open alarm stays on the count in the menu until someone deals with it.' },
     { sel: '#al-card', title: 'Deal with an alarm', text: 'Each alarm shows where and when. Acknowledge it to show you are handling it, add a note of what you found, and close it when it is resolved.' },
-    { sel: '#al-issues', title: 'Issues', text: 'Longer-running problems, such as a faulty reader, are tracked here until they are fixed.' }] },
+    { sel: '#al-issues', title: 'Issues', text: 'Longer-running problems, such as a faulty reader, are tracked here until they are fixed.' },
+    { sel: '#al-show', title: 'Open or all', text: 'Shows the alarms still open, or the closed ones as well.' },
+    { sel: '#al-settings', title: 'Alarm settings', text: 'Administrators tick which events raise an alarm: door forced, door held open, tamper, duress, power failure, a terminal offline, anti-passback, an area that is full, or access refused.' }] },
   access: { tab: 'access', label: 'Access Register: who may go where, and when', steps: [
     { sel: '#pl-card', title: 'Locations', text: 'Where things are: campuses, buildings, floors and areas. Terminals sit in areas.' },
     { sel: '#ho-card', title: 'Public holidays', text: 'Holidays can close a schedule or give it special times, and they are used by Time Register. Load the standard ones, then add your own.' },
+    { sel: 'card:Schedules', title: 'Schedules', text: 'A schedule is the times of day when access is allowed: up to five bands on each day of the week, and bands may run past midnight. An access group uses one schedule.' },
     { sel: '#gr-card', title: 'Access groups', text: 'An access group is a set of areas with a schedule: where, and when. Clone copies one under a new name.' },
     { sel: '#pr-card', title: 'Access profiles', text: 'A profile combines several access groups, so a person can be given one thing instead of many.' },
     { sel: '#ac-card', title: 'Access chart', text: 'Pick a group or profile to see, per area and per day of the week, exactly when it gives access. Check a set-up here before handing it out.' },
-    { sel: '#ro-card', title: 'Profile roster', text: 'For shift work: from a chosen date, the people you tick change to another profile. If access from the roster is switched on, Shift Register fills this in by itself when a week is published.' }] },
+    { sel: '#ro-card', title: 'Profile roster', text: 'For shift work: from a chosen date, the people you tick change to another profile. If access from the roster is switched on, Shift Register fills this in by itself when a week is published.' },
+    { sel: '#ar-card', title: 'Area rules', text: 'Per area: switch anti-passback on, set after how long a missed swipe is forgotten, and set the most people allowed inside at once.' }] },
   visitors: { tab: 'visitors', label: 'Visitors', steps: [
     { sel: '#vi-first', title: 'Book a visit', text: 'Start with the visitor\'s name, company and email. An ID number is only used to check the blacklist; just its last four characters are kept.' },
     { sel: '#vi-host', title: 'Every visit has a host', text: 'Choose the person being visited, or type their four-digit host ID. The host is told when their visitor arrives and leaves.' },
     { sel: '#vi-invite', title: 'Invite', text: 'Books the visit. The visitor has no access until they are checked in, and loses it when they are checked out.' },
-    { sel: '#view table', title: 'Check in and out', text: 'Find the visit in this list and press Check in when the visitor arrives, and Check out when they leave.' }] },
+    { sel: '#view table', title: 'Check in and out', text: 'Find the visit in this list and press Check in when the visitor arrives, and Check out when they leave.' },
+    { sel: '#iv-card', title: 'Invite a colleague', text: 'A host can invite an employee or contractor to the visitor areas the host looks after, for a date and time and, if wanted, a number of entries.' },
+    { sel: 'card:Blacklist', title: 'Blacklist', text: 'People who must not be let in as visitors. Inviting one of them is refused.' },
+    { sel: 'card:Permits expiring', title: 'Permits running out', text: 'Contractors whose permit ends within 60 days, so it can be renewed before they are stopped at the gate.' },
+    { sel: '#hn-card', title: 'Notices to hosts', text: 'Whether a host is told when their visitor checks in at reception, and when the visitor goes through a door.' },
+    { sel: '#pg-card', title: 'Pre-registration', text: 'The link a visitor receives before arriving: which details are asked, the conditions of entry, the induction with its questions and pass mark, where to come and park, and the QR code for the entrance.' }] },
   reports: { tab: 'reports', label: 'Reports', steps: [
     { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and Time Register reports are in one list. The filters next to it change to suit the report you pick.' },
+    { sel: '#rp-dep', title: 'Filters', text: 'Department, company and branch narrow the report. Other filters appear when the report has them.' },
     { sel: '#rp-run', title: 'Run it', text: 'Shows the result on screen. The screen remembers your last report and filters.' },
     { sel: '#rp-pdf', title: 'Download', text: 'Every report downloads as PDF, Excel or CSV.' },
-    { sel: '#rp-sched', title: 'By email, on a schedule', text: 'Administrators can have this report emailed daily, weekly or monthly.' }] },
+    { sel: '#rp-sched', title: 'By email, on a schedule', text: 'Administrators can have this report emailed daily, weekly or monthly.' },
+    { sel: '#rp-out', title: 'The result', text: 'The report on screen. Double-click a row to open the person, where a report has one.' },
+    { sel: '#rs-card', title: 'Reports sent by email', text: 'The reports that are emailed on a schedule: what, when and to whom. Change or stop one here.' }] },
   rollcall: { tab: 'rollcall', label: 'Emergency roll call', steps: [
     { sel: '#rc-start-card', title: 'In an emergency', text: 'Starting a roll call lists everyone whose last swipe was in. Marshals open this same screen on their phones and tick people off.' },
     { sel: '#rc-start', title: 'Start', text: 'Enter the reason and press here. Do not press it now unless you mean to: run a drill when everyone knows about it.' },
@@ -3539,6 +3565,14 @@ const TOURS = {
     { sel: '#view .card', title: 'The timesheet', text: 'Choose what to see and the dates, then Show. Hours are worked out from the first clock-in and last clock-out of each day against the person\u2019s shift: unpaid breaks come off, paid breaks stay in.' },
     { sel: '#tna-approve', title: 'Approve the period', text: 'Approves every day that has passed for everyone in the period. An approved day is kept exactly as it is. Anyone with a missing clock-in or clock-out is left out and named, to correct first.' },
     { sel: '#tna-unapprove', title: 'Take approval off', text: 'An approved day cannot be corrected. Take the approval off first; the day is then worked out afresh.' },
+    { sel: '#hot-card', title: 'Timesheet hotlist', text: 'Only the days that need a look: a missing clocking, an absence, lateness, short time or overtime to authorise. Press Correct on a row to deal with it.' },
+    { sel: '#otx-card', title: 'Overtime', text: 'Authorise overtime before or after it is worked. The two buttons show who is approaching overtime and how overtime stands against the limits.' },
+    { sel: 'card:Who is on time', title: 'Who is on time and attendance', text: 'Which people have their time worked out, and the shift each is on.' },
+    { sel: 'card:Correct a day', title: 'Correct a day', text: 'Give the time of a missing clock-in or clock-out, with a reason. The original clockings are kept and the correction is in the audit trail.' },
+    { sel: '#ck-card', title: 'Clockings of a day', text: 'Every clocking of one person on one day. Add one that is missing, leave out one made by mistake, or change whether it is a clock-in or a clock-out.' },
+    { sel: '#he-card', title: 'Hours by category', text: 'Add hours by hand: leave, sick leave, bulk hours or an allowance, in one of your own hour categories.' },
+    { sel: '#en-card', title: 'Notes and rating', text: 'Write a note about a person on a day, such as sick or absent without leave, with the details of a document. The points of the notes give each person a running rating.' },
+    { sel: '#jr-card', title: 'Job costing', text: 'What each day’s hours were for: by activity, project or person, with the payroll files that go with it.' },
     { sel: '#tna-cfglink', title: 'Shifts and pay rules', text: 'Shifts with their paid and unpaid breaks, overtime and Sunday rates, the night shift allowance and the approval rule for payroll are under Settings, Time Register.' },
     { sel: '#subnav', title: 'Shift Register', text: 'The roster is next door. Where someone is on a published roster, Time Register uses that shift for the day instead of the fixed shift on their record.' }] },
   shiftreg: { tab: 'shiftreg', label: 'Shift Register: the roster', steps: [
@@ -3599,14 +3633,127 @@ const TOURS = {
     { sel: '[data-id="rd-mine"]', title: 'Your own reports', text: 'The reports you use most, and your latest ones.' },
     { sel: '[data-id="rd-sched"]', title: 'By email, on a schedule', text: 'Reports that are emailed automatically, for administrators.' },
     { sel: '[data-id="rd-unused"]', title: 'Not used', text: 'Reports nobody has run in 90 days.' }] },
-  messages: { tab: 'messages', label: 'Messages', steps: [
+  messages: { tab: 'messages', grp: 'setup', label: 'Messages', steps: [
     { sel: '#mi-card', title: 'Messages for you', text: 'Everything sent to you, including what you have dismissed. A new message also shows as a banner at the top of every screen.' },
     { sel: '#mg-card', title: 'Send a message', text: 'Administrators write a message here: what it is about, a heading and the text.' },
     { sel: 'input[name="mg-u"][value="types"]', title: 'Who receives it', text: 'All users, chosen user types, or chosen users.' },
     { sel: '#mg-must', title: 'Ask for confirmation', text: 'Tick this when each user must press "I have read this". Every dismissal and confirmation goes into the audit trail.' },
     { sel: '#mg-send', title: 'Send', text: 'The message appears for its users at once, or from the date you set.' },
     { sel: '#ms-card', title: 'Messages sent', text: 'How many users each message reaches and how many have seen it. Change edits a message and Withdraw takes it down.' }] },
-  settings: { tab: 'settings', label: 'Settings', steps: [
+  board: { tab: 'board', label: 'The In/Out board', steps: [
+    { sel: '#io-tabs', title: 'In, out or unknown', text: 'Everyone on the board, only those in, only those out, or those whose state is not known. The number on each is how many.' },
+    { sel: '#io-search', title: 'Find someone', text: 'Type part of a name or an extension. The department list beside it narrows the board.' },
+    { sel: '#io-grid', title: 'The board', text: 'A person is IN after a granted swipe at an entrance and OUT after one at an exit. Click a person for their details and their last movements.' },
+    { sel: '#io-views', title: 'Your own views', text: 'A view is your own selection of people, such as your team. Choose one here; New view, Edit and Duplicate are beside it.' },
+    { sel: '#io-arrange', title: 'Arrange', text: 'Put the people of a view in the positions you want. The arrangement is your own.' },
+    { sel: '#io-m-alerts', title: 'My alerts', text: 'Ask to be told when a person comes in or goes out. New alerts are counted here.' },
+    { sel: '#io-full', title: 'Full screen', text: 'For a screen on the wall at reception.' },
+    { sel: '#io-cfglink', title: 'Set-up', text: 'The site name, which terminals count as the entrance, and what the board shows are under Settings, IN/OUT Board.' }] },
+  emap: { tab: 'emap', label: 'The E-map', steps: [
+    { sel: '#em-tree', title: 'Maps', text: 'A picture of the site, with a map under it for each building or floor. Press one to open it.' },
+    { sel: '#em-canvas', title: 'Terminals on the map', text: 'Each terminal has an icon: green when all is well, red on an alarm or a fault. Click one to see what is happening there.' },
+    { sel: '#em-info', title: 'What is happening', text: 'The latest events at the terminal you clicked.' },
+    { sel: '#em-edit', title: 'Arrange', text: 'Administrators drag each terminal to where it stands on the picture.' },
+    { sel: '#em-new', title: 'Add a map', text: 'Give the map a name, choose the map it sits under, and choose its picture.' }] },
+  meetingreg: { tab: 'meetingreg', label: 'Meetings', steps: [
+    { sel: '#mg-status', title: 'Is it switched on', text: 'Meetings come from Microsoft Teams and Outlook. This line says whether the link is switched on and when it last read the bookings.' },
+    { sel: '#mg-grid', title: 'Rooms and their bookings', text: 'Each room with its meetings. Everyone invited who is on file can enter from a few minutes before the meeting, and can still leave after it ends.' }] },
+  audit: { tab: 'audit', label: 'The audit trail', steps: [
+    { sel: '#au-from', title: 'Dates', text: 'From and to choose the period.' },
+    { sel: '#au-actor', title: 'Who', text: 'Type a user name to see only what that user did.' },
+    { sel: '#au-action', title: 'What', text: 'Choose the kind of change: a sign-in, a person changed, access given, a setting saved, a message confirmed and so on.' },
+    { sel: '#au-q', title: 'Search', text: 'Type any word from the detail, such as a person’s name or an employee number.' },
+    { sel: '#view table', title: 'The record', text: 'Every change, newest first: when, who, what and the detail. Nothing here can be edited or removed.' },
+    { sel: '#au-csv', title: 'Download', text: 'Downloads what the filters show as a CSV file.' }] },
+  devices: { tab: 'devices', grp: 'setup', label: 'Devices (terminals)', steps: [
+    { sel: 'btn:Add device', title: 'Add a terminal', text: 'Give it a name, choose its make, and enter its network address and password. Its area and direction (in, out or clock only) decide what a swipe there means.' },
+    { sel: '#view table', title: 'The terminals', text: 'Each terminal with its area, direction and whether it is online.' },
+    { sel: 'btn:Edit', title: 'Edit', text: 'Change a terminal’s name, area, direction or address, and whether schedules are applied at the terminal.' },
+    { sel: 'btn:Check users', title: 'Check users', text: 'Compares the people on the terminal with the people who should be there. You decide what happens to anyone the terminal holds that the system does not know.' },
+    { sel: 'btn:Open door', title: 'Open the door', text: 'Opens the door from the screen once. It is recorded in the audit trail.' }] },
+  sync: { tab: 'sync', grp: 'setup', label: 'Sync', steps: [
+    { sel: '#view .card', title: 'What is waiting', text: 'Every change to a person or their access is sent to the terminals by itself. This lists what is still waiting and what could not be sent.' },
+    { sel: 'btn:Sync now', title: 'Sync now', text: 'Sends everything that is waiting straight away, instead of at the next automatic round.' }] },
+  sites: { tab: 'sites', grp: 'setup', label: 'Sites', steps: [
+    { sel: '#view .card', title: 'Sites and their agents', text: 'A site whose terminals cannot be reached from this server runs a small agent program that passes messages both ways.' },
+    { sel: 'btn:Create agent', title: 'Create an agent', text: 'Gives a new agent its name and its key. The key is shown once.' },
+    { sel: '#st-how', title: 'How to install it', text: 'The steps for putting the agent on a computer at the site.' }] },
+  admins: { tab: 'admins', grp: 'setup', label: 'Users', steps: [
+    { sel: '#ad-card', title: 'User accounts', text: 'Everyone who can sign in. A user account is separate from a person’s record, and is linked to it only for hosts.' },
+    { sel: '#ad-add', title: 'Add an account', text: 'Enter a user name, a first password and an email address, and choose the user type. The user changes the password at first sign-in.' },
+    { sel: '#ad-about', title: 'What a user type may do', text: 'Says what the chosen user type includes.' },
+    { sel: '#ad-selflock-row', title: 'Own access rights', text: 'When ticked, a user who can give access cannot change their own, unless they are a top administrator.' },
+    { sel: '#ad-supplier-row', title: 'Supplier support', text: 'Lets your supplier’s support staff look into this account. It is view-only and everything they open is audited.' },
+    { sel: '#ro-card', title: 'User types and their rights', text: 'The fixed user types, and your own: for each area of the system, whether the type may view, add, edit or delete.' },
+    { sel: '#ro-new', title: 'A user type of your own', text: 'Start from a name, then tick the rights.' },
+    { sel: '#og-card', title: 'Departments, branches and regions', text: 'Name the manager and supervisor of each department and branch. A region is a group of departments and branches; a user given regions sees only the people in them.' },
+    { sel: '#rg-save', title: 'Add a region', text: 'Name the region and tick what belongs to it. Then give it to users under "Users and their regions".' }] },
+  account: { tab: 'account', grp: 'setup', label: 'Your account', steps: [
+    { sel: '#ac-who', title: 'Who you are signed in as', text: 'Your user name, your user type and the organisation.' },
+    { sel: 'card:Change password', title: 'Change your password', text: 'Enter the password you have now, then the new one twice.' },
+    { sel: 'card:Two-factor authentication', title: 'Two-factor sign-in', text: 'Scan the code with an authenticator app on your phone, then enter a code from the app to confirm. From then on, signing in asks for a code as well as your password.' }] },
+  set_general: { tab: 'settings', cat: 'general', grp: 'settings', label: 'Settings: General', steps: [
+    { sel: 'card:People settings', title: 'People settings', text: 'How new people are numbered, which fields must be filled in, and what a new person starts with.' },
+    { sel: '#lic-card', title: 'Your licence', text: 'Your licence level, how many people and terminals it allows and how many are in use, and when it ends.' },
+    { sel: '#br-card', title: 'Company name and logo', text: 'Shown at the top of every page and printed on PDF reports.' },
+    { sel: '#fn-card', title: 'File names', text: 'How downloaded and emailed files are named: a heading, the report name, the date or date and time, and who made it. A part left empty is left out.' },
+    { sel: '#bk-status', title: 'Database backup', text: 'When the last automatic backup ran. Keep a copy of the backup somewhere other than the server.' }] },
+  set_access: { tab: 'settings', cat: 'access', grp: 'settings', label: 'Settings: Access Register', steps: [
+    { sel: '#lc-card', title: 'Automatic suspension and notices', text: 'Suspend people automatically after a number of days without a swipe, or when a certificate expires; suspend a card that is not used; and choose which user receives each automatic notice.' }] },
+  set_idcards: { tab: 'settings', cat: 'idcards', grp: 'settings', label: 'Settings: ID Cards', steps: [
+    { sel: '#ic-prev-card', title: 'Preview', text: 'A sample card for each type of person, drawn with the design below.' },
+    { sel: '#ic-design', title: 'Card design', text: 'The template, what the card shows, the photo size, the font and size of each field, and the size of the logo and the QR code. Employees, contractors and visitors can each look different.' }] },
+  set_tna: { tab: 'settings', cat: 'tna', grp: 'settings', label: 'Settings: Time Register', steps: [
+    { sel: '#sh-card', title: 'Shifts', text: 'Start and end times, working days, grace for late and early, paid and unpaid breaks, and how overtime is treated on the shift.' },
+    { sel: '#pr-card', title: 'Pay rules', text: 'Overtime, Sunday and public holiday rates, the night allowance and how time is shown. Check them against your own policy before using payroll output.' },
+    { sel: '#rnd-card', title: 'Rounding of clockings', text: 'Round the first clock-in, the last clock-out or the time worked to a number of minutes. The clockings themselves are kept as they were.' },
+    { sel: '#pg-card', title: 'Pay groups and pay periods', text: 'A pay group is the people paid on the same cycle. Its pay periods are the dated runs that payroll is exported for.' },
+    { sel: '#hc-card', title: 'Hour categories', text: 'Your own list of the kinds of hours you pay or record, each with a rate and a payroll code. There is no limit on how many.' },
+    { sel: '#nt-card', title: 'Note types', text: 'The kinds of note written about a person on a day, with points for the rating. Tick "Permission to be away" for the types that excuse an absence.' },
+    { sel: '#rg-card', title: 'Automatic shift recognition', text: 'For people without one fixed shift and not on a roster: the shift of a day is chosen from where their clockings fall.' },
+    { sel: '#pf-card', title: 'Payroll file formats', text: 'Which payroll files can be made for a pay period, and the settings each one needs.' },
+    { sel: '#vc-card', title: 'Virtual clockings', text: 'For people who do not clock: their days are filled in from their shift once it is over.' },
+    { sel: '#cz-card', title: 'Clocking colours', text: 'Colours on the timesheet on screen for clock-ins and clock-outs at certain times of day, so that what needs a look stands out.' },
+    { sel: '#own-card', title: 'Rules for one person', text: 'Where one person’s time is worked out differently from everyone else’s.' },
+    { sel: '#ps-card', title: 'Pay rate rules', text: 'Your own formulas for which hours go to which hour category. Check a rule, try it on a real day, then save it and switch the rules on.' },
+    { sel: '#jc-card', title: 'Job costing', text: 'Activities with their job references, and how each day is given to an activity.' },
+    { sel: '#otl-card', title: 'Overtime limits', text: 'Limits per week or month for a person, a shift, a group or everyone, with separate hours for planned and unplanned overtime.' },
+    { sel: '#ta-card', title: 'Authorisation in levels', text: 'For timesheets that several people must sign in turn. After the last signature the timesheet is sealed and can go to payroll.' }] },
+  set_shifts: { tab: 'settings', cat: 'shifts', grp: 'settings', label: 'Settings: Shift Register', steps: [
+    { sel: '#sr-settings', title: 'Roster checks', text: 'The limits behind the roster warnings: rest between shifts, hours in a week, and days or nights in a row.' },
+    { sel: '#sr-catcard', title: 'Employment categories', text: 'Each category with its weekly hours, in the order they are given work.' },
+    { sel: '#sr-demand', title: 'Demand', text: 'How many people each shift needs on each day of the week.' },
+    { sel: '#sr-patterns', title: 'Rotating patterns', text: 'A repeating cycle of shifts and days off, rolled out over a number of weeks.' },
+    { sel: '#sr-pay', title: 'Roster cost', text: 'Hourly rates per category and a weekly budget, for the cost forecast. Administrators only.' },
+    { sel: '#sr-access', title: 'Access from the roster', text: 'Link a shift to an access profile, so that people rostered on the shift have that access for the day.' },
+    { sel: '#sr-me', title: 'Employee self-service', text: 'Lets employees see their own roster on a phone and ask for a shift or for leave. Their requests are answered here.' }] },
+  set_board: { tab: 'settings', cat: 'board', grp: 'settings', label: 'Settings: IN/OUT Board', steps: [
+    { sel: '#io-setup', title: 'Board set-up', text: 'The site name, which terminals count as the site entrance, and what the board may show, such as email addresses and photos.' }] },
+  set_meetings: { tab: 'settings', cat: 'meetings', grp: 'settings', label: 'Settings: Meetings', steps: [
+    { sel: '#mr-card', title: 'Teams and Outlook rooms', text: 'The link to Microsoft 365: match each meeting room to the terminals at its door, set how long before a meeting the doors open, and choose how outside guests are invited.' }] },
+  set_ai: { tab: 'settings', cat: 'ai', grp: 'settings', label: 'Settings: AI', steps: [
+    { sel: '#ai-card', title: 'AI connection', text: 'Lets your own AI assistant look things up here. It can read and never change, and works only while both your switch and your supplier’s are on.' },
+    { sel: '#as-card', title: 'Assistant', text: 'The helper on every screen. Switch it off here, or give it AI answers with your own AI service key.' },
+    { sel: '#ic-retouch', title: 'AI photo retouch', text: 'An optional light retouch of the photo for a printed card. Each person must agree first.' }] },
+  set_comms: { tab: 'settings', cat: 'comms', grp: 'settings', label: 'Settings: Communication', steps: [
+    { sel: 'card:Email server', title: 'Email server', text: 'The mail server that sends alerts, reports and invitations. Save it, then send a test message.' },
+    { sel: 'card:Email alerts', title: 'Email alerts', text: 'Each alert sends an email when something happens, with a quiet period so that one fault does not fill an inbox.' },
+    { sel: 'card:Email log', title: 'Email log', text: 'What was sent, to whom, and whether it went through.' },
+    { sel: '#wa-card', title: 'WhatsApp notices', text: 'Hosts who have agreed can be told on WhatsApp when their visitor checks in or out.' },
+    { sel: '#tg-card', title: 'Telegram notices', text: 'Hosts who have linked Telegram get the same visitor notices there.' }] },
+  set_integration: { tab: 'settings', cat: 'integration', grp: 'settings', label: 'Settings: Integration', steps: [
+    { sel: '#sso-card', title: 'Single sign-on', text: 'Users sign in with your organisation’s own sign-in instead of a password kept here.' },
+    { sel: '#wh-card', title: 'Webhooks', text: 'Tells another system what happens, as it happens.' },
+    { sel: '#ak-card', title: 'API keys', text: 'A key lets another system read and change what the screens can. Give each system its own key with the least it needs.' }] },
+  set_privacy: { tab: 'settings', cat: 'privacy', grp: 'settings', label: 'Settings: Privacy and compliance', steps: [
+    { sel: '#pv-card', title: 'Privacy requests', text: 'Record each request from a person about their information. It gets a number and a date by which to answer.' },
+    { sel: '#ct-card', title: 'Certificates and permits', text: 'The things people must hold that run out, each with its own notice period.' },
+    { sel: '#dp-card', title: 'When a person is deleted', text: 'Whether a deleted person’s record is kept, and for how long their face or fingerprint is kept.' }] },
+  platform: { tab: 'platform', grp: 'setup', label: 'Clients and licences', steps: [
+    { sel: '#pl-card', title: 'Clients and licences', text: 'Every client with its licence level, how many people and terminals it may have and has, and when the licence ends. Edit changes a licence, Renew extends it, and New client opens an account.' },
+    { sel: '#pl-tech', title: 'Client status', text: 'For support and billing: how each client is set up and when its terminals last answered. View account opens a client’s account, view-only and audited.' },
+    { sel: '#lv-card', title: 'What each level contains', text: 'Tick the modules each licence level includes. A change applies to every client on that level.' }] },
+  settings: { tab: 'settings', grp: 'settings', label: 'Settings: finding your way', steps: [
     { sel: '#set-tabs', title: 'Settings by category', text: 'Settings are grouped. Press a category to see its settings; you only see the categories you may change.' },
     { sel: '#set-tabs button[data-cat="general"]', title: 'General', text: 'How people are numbered and what a new person starts with, your company name and logo, file names, your licence and the database backup.' },
     { sel: '#set-tabs button[data-cat="access"]', title: 'Access', text: 'Automatic suspension, for example when a certificate expires, and who receives each automatic notice.' },
@@ -3618,10 +3765,17 @@ const TOURS = {
     { sel: '#set-tabs button[data-cat="integration"]', title: 'Integration', text: 'Single sign-on, webhooks and API keys for other systems. Meeting rooms from Microsoft 365 have a section of their own, Meetings.' },
     { sel: '#set-tabs button[data-cat="privacy"]', title: 'Privacy and compliance', text: 'Privacy requests, certificates and permits, and what is kept when a person is deleted.' }] },
 };
-let tourOn = null, tourTick;
+let tourOn = null, tourTick, setCats = null;
 function tourStop() { $('tour-ring')?.remove(); $('tour-card')?.remove(); clearInterval(tourTick); if (tourOn) holdRefresh = false; tourOn = null; }
+// A step names its control with a CSS selector, or 'btn:Words' (the button on the screen that starts with these words), or 'card:Words' (the card whose heading starts with them). Only a control that is showing counts.
+function tourEl(st) {
+  const shown = e => e.getClientRects().length > 0, m = /^(btn|card):(.*)$/.exec(st.sel);
+  if (!m) return [...document.querySelectorAll(st.sel)].find(shown) || null;
+  const want = m[2].toLowerCase(), hit = [...document.querySelectorAll(m[1] === 'btn' ? '#view button' : '#view .card h3')].find(e => shown(e) && e.textContent.trim().toLowerCase().startsWith(want));
+  return !hit ? null : m[1] === 'btn' ? hit : hit.closest('.card');
+}
 function tourPlace() {
-  if (!tourOn) return; const st = TOURS[tourOn.key].steps[tourOn.i], el = document.querySelector(st.sel), ring = $('tour-ring'), card = $('tour-card'); if (!ring || !card) return;
+  if (!tourOn) return; const st = TOURS[tourOn.key].steps[tourOn.i], el = tourEl(st), ring = $('tour-ring'), card = $('tour-card'); if (!ring || !card) return;
   holdRefresh = true;                                                   // a screen that refreshes by itself stands still while it is being explained
   if (!el) { ring.style.display = 'none'; card.style.left = '12px'; card.style.top = '80px'; return; }
   const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, top = Math.max(4, r.top - 6), left = Math.max(4, r.left - 6), w = Math.min(vw - left - 4, r.width + 12), ht = Math.min(vh - top - 4, r.height + 12);
@@ -3632,21 +3786,29 @@ function tourPlace() {
 async function tourShow(dir = 1) {
   if (!tourOn) return; const t = TOURS[tourOn.key], n = t.steps.length;
   for (;;) {                                                            // a step whose control this user does not have is passed over
-    if (tourOn.i < 0) tourOn.i = 0; if (tourOn.i >= n) return tourStop();
-    let el; for (let k = 0, tries = tourOn.i === 0 ? 8 : 1; k < tries && !(el = document.querySelector(t.steps[tourOn.i].sel)); k++) if (k < tries - 1) await new Promise(r => setTimeout(r, 150));   // only the first step may have to wait for its screen to load
+    if (tourOn.i < 0) tourOn.i = 0;
+    if (tourOn.i >= n) { const seen = tourOn.seen; tourStop(); if (!seen) {            // nothing of this tour is on the screen for this user: say so, do not just vanish
+      document.body.append(h('div', { id: 'tour-card', role: 'dialog', 'aria-label': 'Guided tour', style: 'left:12px;top:80px' }, h('small', {}, t.label), h('h4', {}, 'Nothing to show here'), h('p', {}, 'The parts of this screen that the tour explains are not available to you, or are not switched on.'), h('div', { class: 'row' }, h('button', { class: 'primary', id: 'tour-next', onclick: tourStop }, 'Close')))); $('tour-next').focus(); } return; }
+    let el; for (let k = 0, tries = tourOn.i === 0 ? 8 : 1; k < tries && !(el = tourEl(t.steps[tourOn.i])); k++) if (k < tries - 1) await new Promise(r => setTimeout(r, 150));   // only the first step may have to wait for its screen to load
     if (el || (dir < 0 && tourOn.i === 0)) break; if (!tourOn) return; tourOn.i += dir; if (tourOn.i < 0) { tourOn.i = 0; dir = 1; }
   }
-  if (!tourOn) return; const st = t.steps[tourOn.i], el = document.querySelector(st.sel); el?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  $('tour-ring')?.remove(); $('tour-card')?.remove();
+  if (!tourOn) return; const st = t.steps[tourOn.i], el = tourEl(st); el?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  $('tour-ring')?.remove(); $('tour-card')?.remove(); tourOn.seen = true;
   const go = d => () => { tourOn.i += d; tourShow(d); }, last = tourOn.i === n - 1;
   document.body.append(h('div', { id: 'tour-ring' }), h('div', { id: 'tour-card', role: 'dialog', 'aria-label': 'Guided tour' }, h('small', {}, `${t.label} · step ${tourOn.i + 1} of ${n}`), h('h4', {}, st.title), h('p', {}, st.text),
     h('div', { class: 'row' }, h('button', { id: 'tour-end', onclick: tourStop }, 'End tour'), h('span', { class: 'acts' }, tourOn.i ? h('button', { id: 'tour-back', onclick: go(-1) }, 'Back') : '', h('button', { class: 'primary', id: 'tour-next', onclick: last ? tourStop : go(1) }, last ? 'Finish' : 'Next')))));
   tourPlace(); $('tour-next').focus(); clearInterval(tourTick); tourTick = setInterval(tourPlace, 400);
 }
-async function tourStart(key) { tourStop(); const t = TOURS[key]; $('tourmenu').hidden = true; closeDetail?.(); if (t.tab && tab !== t.tab) { tab = t.tab; await render(); } tourOn = { key, i: 0 }; tourShow(1); }
+async function tourStart(key) { tourStop(); const t = TOURS[key]; $('tourmenu').hidden = true; closeDetail?.(); if (t.cat && setCat !== t.cat) { setCat = t.cat; if (tab === t.tab) await render(); } if (t.tab && tab !== t.tab) { tab = t.tab; await render(); }
+  if (t.cat && setCat !== t.cat) key = 'settings';                       // this user does not have that category: show the tour of Settings itself
+  tourOn = { key, i: 0 }; tourShow(1); }
 function tourMenu() {
-  const keys = Object.keys(TOURS).filter(k => !TOURS[k].tab || allowedTab(TOURS[k].tab)), here = keys.find(k => TOURS[k].tab === tab);
-  $('tourmenu').replaceChildren(h('div', { class: 'grp' }, 'Show me how'), ...(here ? [h('button', { 'data-tour': here, onclick: () => tourStart(here) }, h('strong', {}, 'This screen: ' + TOURS[here].label))] : []), ...keys.filter(k => k !== here).map(k => h('button', { 'data-tour': k, onclick: () => tourStart(k) }, TOURS[k].label)));
+  // The tours of the screen in view come first (in Settings: the one for all of Settings and the one for the category that is open), then the rest under a heading for each kind of screen.
+  const keys = Object.keys(TOURS).filter(k => (!TOURS[k].tab || allowedTab(TOURS[k].tab)) && (!TOURS[k].cat || !setCats || setCats.includes(TOURS[k].cat))), here = keys.filter(k => TOURS[k].tab === tab && (!TOURS[k].cat || TOURS[k].cat === setCat));
+  const btn = (k, strong) => h('button', { 'data-tour': k, onclick: () => tourStart(k) }, strong ? h('strong', {}, 'This screen: ' + TOURS[k].label) : TOURS[k].label);
+  const ORDER = ['start', 'dashboard', 'board', 'repdash', 'reports', 'peopledash', 'people', 'idcards', 'selfenrol', 'wfmdash', 'tna', 'shiftreg', 'accdash', 'access', 'visdash', 'visitors', 'meetingreg', 'evdash', 'events', 'alarms', 'audit', 'emap', 'rollcall'], at = k => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };   // the working screens in the order of the top menu
+  const rest = keys.filter(k => !here.includes(k)).map((k, i) => [at(k), i, k]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(x => x[2]), part = (g, title) => { const ks = rest.filter(k => (TOURS[k].grp || 'work') === g); return ks.length ? [h('div', { class: 'grp' }, title), ...ks.map(k => btn(k))] : []; };
+  $('tourmenu').replaceChildren(h('div', { class: 'grp' }, 'Show me how'), ...here.map(k => btn(k, true)), ...part('work', 'Working screens'), ...part('setup', 'Your account and set-up'), ...part('settings', 'Settings, by category'));
 }
 addEventListener('resize', tourPlace); addEventListener('scroll', tourPlace, true); addEventListener('keydown', e => { if (tourOn && e.key === 'Escape') tourStop(); });
 let renderSeq = 0, rendering = 0, shown = ''; // shown: the screen whose content is on the page now
@@ -3834,7 +3996,7 @@ async function enterClient(client) {
   try { const j = await api('POST', `platform/tenants/${encodeURIComponent(client)}/enter`); homeToken = token; token = j.token; alCounts = null; shown = ''; await loadMe(); tab = 'dashboard'; render(); } catch (e) { warn(e); }
 }
 async function leaveClient() { if (!homeToken) return signOut(); try { await api('POST', 'logout'); } catch { /* it ends by itself */ } token = homeToken; homeToken = ''; alCounts = null; shown = ''; await loadMe(); tab = 'platform'; render(); }
-function signOut() { tourStop(); closeDetail(); asLoaded = false; asInfo = null; asTurns = []; msgNow = []; msgCanSend = false; msgAt = 0; $('msgbar').hidden = true; $('chg-toast').hidden = true; $('as-panel').hidden = true; $('as-fab').hidden = true; prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
+function signOut() { tourStop(); setCats = null; closeDetail(); asLoaded = false; asInfo = null; asTurns = []; msgNow = []; msgCanSend = false; msgAt = 0; $('msgbar').hidden = true; $('chg-toast').hidden = true; $('as-panel').hidden = true; $('as-fab').hidden = true; prefs = {}; dashArr = null; evF = { offset: 0 }; homeToken = ''; supplierView = null; $('supmsg').hidden = true; applyBrand(null); alCounts = null; emEdit = null; emInfoRef = null; shown = ''; token = ''; role = 'viewer'; access = null; roleName = ''; scope = null; can = {}; licence = null; superAdmin = false; platformType = null; readOnly = false; hostMode = null; isOwner = false; typeLabel = ''; showLicence(); clearInterval(timer); $('app').hidden = true; $('login').hidden = false; $('msg').textContent = ''; }
 // An eye button on every password box, to show what was typed while it is held "on". Added to boxes as they appear.
 const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 function addEyes(root) {
