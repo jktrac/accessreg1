@@ -56,6 +56,8 @@ export interface Person {
   branch?: string;
   department?: string;
   costCentre?: string;
+  /** Where the person sits in the reporting structure, beyond company, branch and department (structure.ts). */
+  region?: string; division?: string; workGroup?: string; /** The name of the person's supervisor. */ supervisor?: string;
   /** Telephone extension at work, shown on the IN/OUT Board. */ extension?: string;
   /** Terminals this person is on for now because of a meeting room booking, whatever their access groups say. Kept by the meeting room service alone. */
   meetingDevices?: string[];
