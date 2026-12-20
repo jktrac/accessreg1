@@ -1487,10 +1487,20 @@ Related screens share one button. **People** opens People, with **ID cards** and
 
 ## Guided tours
 
-The **? Guide** button beside your name lists a tour for each screen you have: finding your way around, the dashboard,
-People, Events, Access, Visitors, Reports and Roll call. A tour rings one control at a time and explains it, with
-Next, Back and End tour (or Esc). The screen stays usable while a tour runs, a control your user type does not have is
-passed over, and going to another screen ends the tour. Tours explain; they do not press anything for you.
+The **? Guide** button beside your name lists a tour for every screen you have (v0.109.0): each working screen and
+each of its dashboards, the In/Out board, the E-map, Meetings, the audit trail, Messages, your account, Users,
+Devices, Sites and Sync, one for each Settings category, and Clients and licences for the supplier. The tours of the
+screen in view come first, marked **This screen**; the rest follow in the order of the top menu, then set-up, then
+Settings by category. A tour rings one control or card at a time and explains it, with Next, Back and End tour (or
+Esc). The screen stays usable while a tour runs, a control your user type or licence does not have is passed over, and
+going to another screen ends the tour. Tours explain; they do not press anything for you.
+
+Not covered by a tour: what opens on top of a screen (a person's record, a device's form, a report's schedule form),
+and the pages outside the application (visitor pre-registration, self-enrol and employee self-service on a phone).
+
+For whoever adds a tour: a step names its control with a CSS selector, with `btn:Words` (the button on the screen
+whose text starts with those words) or with `card:Words` (the card whose heading starts with them). A Settings tour
+carries `cat`, the category it opens.
 
 ## The People dashboard (v0.107.0)
 
