@@ -7,6 +7,7 @@ import { messagingText } from './messaging.ts';
 import { tableXlsx } from './xlsx.ts';
 import type { AreaMonitor } from './areas.ts';
 import { getBranding, pdfLogo, productPdfLogo, PRODUCT } from './branding.ts';
+import { TENANT_TYPES, fixedType } from './usertypes.ts';
 
 export interface TxFilter { from?: string; to?: string; userId?: string; deviceId?: string; areaId?: string; groupId?: string; type?: string; limit?: number; only?: Set<string>; devices?: Set<string> }
 type Keep = (p: Person) => boolean;
@@ -148,6 +149,16 @@ export const COLUMNS = {
     ['company', 'Company'], ['branch', 'Branch'], ['department', 'Department'], ['costCentre', 'Cost centre'], ['extension', 'Extension'], ['apbExempt', 'Left out of anti-passback'], ['canHost', 'May host visitors'], ['hostPin', 'Host ID'], ['position', 'Position'], ['occupation', 'Occupation'], ['skills', 'Skills'], ['groups', 'Access groups'],
     ['expiresAt', 'Expires'], ['tna', 'T&A'], ['credentials', 'Credentials']],
   devices: [['device', 'Device'], ['granted', 'Granted'], ['denied', 'Denied'], ['successRate', 'Success rate']],
+  'admin.audit': [['time', 'Time'], ['user', 'User'], ['action', 'Action'], ['detail', 'Detail']],
+  'admin.users': [['username', 'User name'], ['userType', 'User type'], ['rank', 'Counts as'], ['regions', 'Limited to regions'], ['twoFactor', 'Two-factor sign-in'], ['email', 'Email'], ['locked', 'Locked out'], ['createdAt', 'Created'], ['lastSignIn', 'Last sign-in']],
+  'admin.rights': [['userType', 'User type'], ['kind', 'Kind'], ['users', 'Users'], ['screen', 'Screen'], ['rights', 'Rights']],
+  'admin.activity': [['user', 'User'], ['userType', 'User type'], ['signIns', 'Sign-ins'], ['failedSignIns', 'Failed sign-ins'], ['changes', 'Changes made'], ['exports', 'Reports downloaded'], ['activeDays', 'Days active'], ['last', 'Last activity']],
+  'sys.devices': [['device', 'Terminal'], ['vendor', 'Make'], ['model', 'Model'], ['host', 'Address'], ['port', 'Port'], ['site', 'Site'], ['area', 'Area'], ['direction', 'Direction'], ['schedules', 'Applies schedules'], ['tna', 'Counts for time and attendance'], ['apb', 'Takes part in anti-passback'], ['timeZone', 'Clock zone'], ['clockSetAt', 'Clock last set'], ['lastEvent', 'Last event']],
+  'sys.settings': [['area', 'Area'], ['setting', 'Setting'], ['value', 'Value']],
+  'sys.alerts': [['time', 'Queued'], ['subject', 'Subject'], ['to', 'To'], ['rule', 'Alert or schedule'], ['status', 'Status'], ['sentAt', 'Sent'], ['attempts', 'Attempts'], ['error', 'Problem']],
+  'shift.roster': [['date', 'Date'], ['day', 'Day'], ['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['branch', 'Branch'], ['shift', 'Shift'], ['start', 'Start'], ['end', 'End'], ['hours', 'Paid hours']],
+  'shift.hours': [['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['branch', 'Branch'], ['shifts', 'Shifts'], ['days', 'Days rostered'], ['hours', 'Paid hours'], ['leaveDays', 'Days of leave']],
+  'shift.leave': [['date', 'Date'], ['day', 'Day'], ['name', 'Name'], ['employeeNo', 'Employee no.'], ['department', 'Department'], ['leave', 'Leave']],
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -162,33 +173,52 @@ export interface ReportParams {
 }
 type Need = 'period' | 'days' | 'now' | 'none';
 const PERSON = ['personKind', 'department', 'company', 'branch'] as const;
-export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: readonly string[]; group: 'Access' | 'Time Register'; admin?: boolean }> = {
-  onsite: { label: 'Who is on site', needs: 'now', filters: PERSON, group: 'Access' },
-  muster: { label: 'Emergency muster list', needs: 'now', filters: PERSON, group: 'Access' },
-  headcount: { label: 'Headcount by area', needs: 'now', filters: PERSON, group: 'Access' },
-  transactions: { label: 'Access history', needs: 'period', filters: ['userId', 'deviceId', 'areaId', 'type', ...PERSON], group: 'Access' },
-  devices: { label: 'Device success rates', needs: 'period', filters: [], group: 'Access' },
-  expiry: { label: 'Upcoming expiry', needs: 'days', filters: PERSON, group: 'Access' },
-  inactivity: { label: 'Inactive users', needs: 'days', filters: PERSON, group: 'Access' },
-  apb: { label: 'Anti-passback violations', needs: 'period', filters: ['userId', 'deviceId', 'areaId', ...PERSON], group: 'Access' },
-  apbcount: { label: 'Anti-passback violations by person', needs: 'period', filters: ['areaId', ...PERSON], group: 'Access' },
-  apbstatus: { label: 'Anti-passback status (who is inside, by the rule)', needs: 'now', filters: ['userId', ...PERSON], group: 'Access' },
-  alarms: { label: 'Alarms and how they were dealt with', needs: 'period', filters: ['deviceId', 'areaId'], group: 'Access' },
-  compliance: { label: 'Certificates, medicals, inductions and permits', needs: 'none', filters: ['itemStatus', 'itemType', ...PERSON], group: 'Access' },
-  compliancesummary: { label: 'Certificates and permits by department', needs: 'none', filters: ['itemType', ...PERSON], group: 'Access' },
-  masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: 'Access', admin: true },
-  'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.late': { label: 'Late arrivals', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.early': { label: 'Early departures', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.absent': { label: 'Absent', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.present': { label: 'Present', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.scheduled': { label: 'Scheduled work', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.unscheduled': { label: 'Unscheduled work', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
-  'tna.breaks': { label: 'Breaks', needs: 'period', filters: ['userId', ...PERSON], group: 'Time Register' },
+/** The five groups the standard reports are listed under, in this order. */
+export const REPORT_GROUPS = ['Admin Reports', 'System Reports', 'Access Reports', 'Time and Attendance Reports', 'Shift/Scheduling Reports'] as const;
+export type ReportGroup = typeof REPORT_GROUPS[number];
+const ADMIN: ReportGroup = 'Admin Reports', SYSTEM: ReportGroup = 'System Reports', ACCESS: ReportGroup = 'Access Reports', TNA: ReportGroup = 'Time and Attendance Reports', SHIFT: ReportGroup = 'Shift/Scheduling Reports';
+export const REPORT_DEFS: Record<string, { label: string; needs: Need; filters: readonly string[]; group: ReportGroup; admin?: boolean }> = {
+  // 1. Admin reports: who may use the system, what they may do, and what they did
+  'admin.audit': { label: 'System audit trail', needs: 'period', filters: [], group: ADMIN, admin: true },
+  'admin.users': { label: 'Users (application user accounts)', needs: 'none', filters: [], group: ADMIN, admin: true },
+  'admin.rights': { label: 'User types and their rights', needs: 'none', filters: [], group: ADMIN, admin: true },
+  'admin.activity': { label: 'User activity', needs: 'period', filters: [], group: ADMIN, admin: true },
+  // 2. System reports: the equipment, how the system is set up, and what it raised or sent
+  'sys.devices': { label: 'Device information (terminals)', needs: 'none', filters: ['areaId'], group: SYSTEM },
+  devices: { label: 'Device success rates', needs: 'period', filters: [], group: SYSTEM },
+  'sys.settings': { label: 'System parameters', needs: 'none', filters: [], group: SYSTEM, admin: true },
+  'sys.alerts': { label: 'System alerts sent by email', needs: 'period', filters: [], group: SYSTEM, admin: true },
+  alarms: { label: 'System alarms and how they were dealt with', needs: 'period', filters: ['deviceId', 'areaId'], group: SYSTEM },
+  // 3. Access reports
+  onsite: { label: 'Who is on site', needs: 'now', filters: PERSON, group: ACCESS },
+  muster: { label: 'Emergency muster list', needs: 'now', filters: PERSON, group: ACCESS },
+  headcount: { label: 'Headcount by area', needs: 'now', filters: PERSON, group: ACCESS },
+  transactions: { label: 'Access history', needs: 'period', filters: ['userId', 'deviceId', 'areaId', 'type', ...PERSON], group: ACCESS },
+  expiry: { label: 'Upcoming expiry', needs: 'days', filters: PERSON, group: ACCESS },
+  inactivity: { label: 'Inactive users', needs: 'days', filters: PERSON, group: ACCESS },
+  apb: { label: 'Anti-passback violations', needs: 'period', filters: ['userId', 'deviceId', 'areaId', ...PERSON], group: ACCESS },
+  apbcount: { label: 'Anti-passback violations by person', needs: 'period', filters: ['areaId', ...PERSON], group: ACCESS },
+  apbstatus: { label: 'Anti-passback status (who is inside, by the rule)', needs: 'now', filters: ['userId', ...PERSON], group: ACCESS },
+  compliance: { label: 'Certificates, medicals, inductions and permits', needs: 'none', filters: ['itemStatus', 'itemType', ...PERSON], group: ACCESS },
+  compliancesummary: { label: 'Certificates and permits by department', needs: 'none', filters: ['itemType', ...PERSON], group: ACCESS },
+  masterfile: { label: 'People details (masterfile)', needs: 'none', filters: PERSON, group: ACCESS, admin: true },
+  // 4. Time and attendance reports
+  'tna.timesheet': { label: 'Daily timesheet', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.hours': { label: 'Hours worked', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.late': { label: 'Late arrivals', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.early': { label: 'Early departures', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.absent': { label: 'Absent', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.present': { label: 'Present', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.overtime': { label: 'Overtime', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.firstinlastout': { label: 'First in / last out', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.incomplete': { label: 'Missing clock-in/out', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.scheduled': { label: 'Scheduled work', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.unscheduled': { label: 'Unscheduled work', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  'tna.breaks': { label: 'Breaks', needs: 'period', filters: ['userId', ...PERSON], group: TNA },
+  // 5. Shift and scheduling reports: from the published roster of Shift Register
+  'shift.roster': { label: 'Roster (who is rostered when)', needs: 'period', filters: ['userId', ...PERSON], group: SHIFT },
+  'shift.hours': { label: 'Rostered shifts and hours by person', needs: 'period', filters: PERSON, group: SHIFT },
+  'shift.leave': { label: 'Leave on the roster', needs: 'period', filters: ['userId', ...PERSON], group: SHIFT },
 };
 const LABELS: Record<string, string> = { date: 'Date', name: 'Name', employeeNo: 'Employee no.', shift: 'Shift', firstIn: 'First in', lastOut: 'Last out', lateMin: 'Late (min)', earlyMin: 'Early (min)',
   scheduledHours: 'Scheduled (h)', varianceMin: 'Over or short (min)', outcome: 'Outcome', breaksTaken: 'Breaks taken', awayMin: 'Away (min)', allowedMin: 'Allowed (min)', overMin: 'Over (min)', finding: 'Finding',
@@ -206,8 +236,13 @@ const TNA_COLS: Record<string, string[]> = {
 const PDF_MASTERFILE = ['userNo', 'employeeNo', 'firstName', 'lastName', 'kind', 'status', 'company', 'department', 'position', 'phone', 'groups', 'expiresAt'];
 const PDF_MAX_ROWS = 5000;
 
-export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[] }
-export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService; areas?: AreaMonitor; compliance?: import('./compliance.ts').ComplianceService }
+export interface ReportResult { key: string; label: string; rows: any[]; columns: (readonly [string, string])[]; truncated: boolean; from?: string; to?: string; filters: string[]; /** A report of the customer's own, made with the report writer: its columns are already chosen. */ custom?: boolean }
+/** The columns a report has, as [key, heading] pairs: what the report writer offers to choose from. */
+export function reportColumns(key: string): (readonly [string, string])[] {
+  if (key.startsWith('tna.')) return (TNA_COLS[key.slice(4)] ?? []).map(k => [k, LABELS[k] ?? k] as const);
+  return [...((COLUMNS as any)[key] ?? [])];
+}
+export interface ReportContext { store: Store; reports: ReportService; tna?: TnaService; areas?: AreaMonitor; compliance?: import('./compliance.ts').ComplianceService; /** Shift Register, for the roster reports. */ shiftreg?: import('./shiftreg.ts').ShiftRegisterService }
 
 /** The site's clock offset from UTC in minutes (the time & attendance setting; South African time when not set). */
 export function siteOffset(store: Store, tenant: string): number {
@@ -220,7 +255,7 @@ const same = (a: string | undefined, b: string) => (a ?? '').trim().toLowerCase(
 
 /** `limit` narrows a report to the terminals and people a site- or area-limited role may see. */
 export function runReport(ctx: ReportContext, tenant: string, key: string, p: ReportParams = {}, now = Date.now(), limit?: { deviceIds: Set<string>; personIds: Set<string> }): ReportResult {
-  const def = REPORT_DEFS[key]; if (!def || (def.group === 'Time Register' && !ctx.tna) || (key === 'apbstatus' && !ctx.areas) || (key.startsWith('compliance') && !ctx.compliance)) throw new HttpError(404, 'unknown report');
+  const def = REPORT_DEFS[key]; if (!def || (def.group === TNA && !ctx.tna) || (def.group === SHIFT && (!ctx.shiftreg || !ctx.tna)) || (key === 'apbstatus' && !ctx.areas) || (key.startsWith('compliance') && !ctx.compliance)) throw new HttpError(404, 'unknown report');
   const { store, reports: rp } = ctx, off = siteOffset(store, tenant), filters: string[] = [];
   const has = (k: string) => def.filters.includes(k) && (p as any)[k] !== undefined && (p as any)[k] !== '';
   // a filter on the person: build one test, and say in words what was applied
@@ -247,7 +282,10 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
     if (Date.parse(to) < Date.parse(from)) throw new HttpError(400, 'to is before from');
   }
   let rows: any[], columns: (readonly [string, string])[], truncated = false;
-  if (key.startsWith('tna.')) {
+  if (key.startsWith('admin.') || key.startsWith('sys.') || key.startsWith('shift.')) {
+    const made = moreReports(ctx, tenant, key, { from, to, off, now, keep, devs, areaId: has('areaId') ? p.areaId : undefined, userId: has('userId') ? p.userId : undefined });
+    rows = made.rows; truncated = made.truncated; columns = [...(COLUMNS as any)[key]];
+  } else if (key.startsWith('tna.')) {
     const kind = key.slice(4), d1 = local(from!, off, 10), d2 = local(to!, off, 10), ids = only(), tna = ctx.tna!, set = tna.rules(tenant).timeFormat, tf = set ?? 'decimal', short = set ?? 'minutes';
     if (kind === 'timesheet') rows = tna.timesheet(tenant, d1, d2, has('userId') ? p.userId : undefined, now).filter(r => !ids || ids.has(r.personId))
       .map(r => ({ ...r, workedHours: showTime(r.workedMin, tf), normalHours: showTime(r.normalMin, tf), overtimeHours: showTime(r.overtimeMin + r.sundayMin + r.holidayMin, tf), lateMin: showTime(r.lateMin, short), earlyMin: showTime(r.earlyMin, short), status: r.status.replace(/_/g, ' '), note: r.note ?? '' }));
@@ -301,7 +339,92 @@ export function runReport(ctx: ReportContext, tenant: string, key: string, p: Re
   return { key, label: def.label, rows, columns, truncated, from, to, filters };
 }
 
-const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut|last|acknowledgedAt|resolvedAt)$/;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The admin, system and shift reports
+
+const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const SCREENS: Record<string, string> = { dashboard: 'Dashboard', devices: 'Devices', people: 'People', events: 'Events', sync: 'Sync', access: 'Access Register', reports: 'Reports', visitors: 'Visitors', tna: 'WFM (Time Register and Shift Register)', emap: 'E-map', alarms: 'Alarm panel' };
+const RIGHT: Record<string, string> = { v: 'view', a: 'add', e: 'edit', d: 'delete' };
+/** Settings shown in the System parameters report: [setting key, area, { field: label }]. Only fields named here are shown, so nothing secret can appear. */
+const PARAMETERS: [string, string, Record<string, string>][] = [
+  ['branding', 'General', { name: 'Company name shown' }],
+  ['people.settings', 'People', { numbering: 'Employee numbering', nextNumber: 'Next employee number', defaultKind: 'Type a new person starts as', defaultStatus: 'Status a new person starts with' }],
+  ['people.deleted', 'People', { keep: 'Keep the record of a deleted person', bioDays: 'Days biometric data is kept after deletion' }],
+  ['access.selfLock', 'Access Register', { enabled: 'Users cannot change their own access rights' }],
+  ['lifecycle.settings', 'Access Register', { inactiveDays: 'Suspend after days without activity', unusedCredentialDays: 'Suspend a card after days unused', expiredItems: 'Suspend when a certificate expires' }],
+  ['alarms.settings', 'Alarms', { types: 'Events that raise an alarm' }],
+  ['tna.rules', 'Time Register', { timeFormat: 'How time is shown', tzOffsetMinutes: 'Site time, minutes from UTC', overtimeMultiplier: 'Overtime rate', sundayMultiplier: 'Sunday rate', holidayMultiplier: 'Public holiday rate', overtimeMinMinutes: 'Least overtime counted (min)', overtimeRoundMinutes: 'Overtime rounded to (min)', deductAway: 'Time away during the day is not paid', creditHolidays: 'Normal hours credited on a public holiday not worked', doubleTapSeconds: 'Second tap ignored within (s)', exportApprovedOnly: 'Payroll export waits for approval' }],
+  ['tna.auth', 'Time Register', { enabled: 'Timesheet authorisation in levels' }], ['tna.payscripts', 'Time Register', { enabled: 'Pay rate rules in use' }], ['tna.recognise', 'Time Register', { enabled: 'Automatic shift recognition' }], ['tna.virtual', 'Time Register', { enabled: 'Virtual clockings' }],
+  ['shiftreg.settings', 'Shift Register', { minRestHours: 'Least rest between shifts (h)', maxWeeklyHours: 'Most hours in a week', maxConsecutiveDays: 'Most days in a row', maxConsecutiveNights: 'Most night shifts in a row' }],
+  ['shiftreg.access', 'Shift Register', { enabled: 'Access follows the roster', mode: 'Access from the roster applies' }], ['me.settings', 'Shift Register', { enabled: 'Employee self-service' }],
+  ['prereg.settings', 'Visitors', { enabled: 'Visitor pre-registration', sendWithInvite: 'Link sent with the invitation', requireBeforeCheckIn: 'Check-in waits for pre-registration' }], ['visitors.hostNotices', 'Visitors', { checkIn: 'Host told at check-in', doors: 'Host told at doors' }], ['selfenrol.settings', 'People', { enabled: 'Self-enrol' }],
+  ['assistant.settings', 'AI', { enabled: 'Assistant' }], ['ai.enabled', 'AI', { enabled: 'AI connection' }], ['privacy.settings', 'Privacy', { answerDays: 'Days to answer a privacy request' }],
+  ['email.settings', 'Communication', { host: 'Email server', port: 'Email server port', from: 'Emails are sent from' }], ['whatsapp.settings', 'Communication', { enabled: 'WhatsApp notices' }], ['telegram.settings', 'Communication', { enabled: 'Telegram notices' }], ['sso', 'Integration', { enabled: 'Single sign-on' }],
+];
+
+function moreReports(ctx: ReportContext, tenant: string, key: string, o: { from?: string; to?: string; off: number; now: number; keep?: Keep; devs?: Set<string>; areaId?: string; userId?: string }): { rows: any[]; truncated: boolean } {
+  const { store } = ctx, admins = () => store.listAdmins(tenant) as any[], roles = (): any[] => { try { return JSON.parse(store.getSetting(tenant, 'roles') ?? '[]'); } catch { return []; } };
+  const typeOf = (a: any) => a.roleId ? (roles().find(r => r.id === a.roleId)?.name ?? 'A user type that was removed') : fixedType(a.type ?? '')?.label ?? (a.role === 'admin' ? 'System admin' : a.role === 'operator' ? 'System operator' : 'System user');
+  if (key === 'admin.audit') { const r = store.findAudit(tenant, { from: o.from, to: o.to }, 5000); return { truncated: r.total > r.rows.length, rows: r.rows.map(x => ({ time: x.at, user: x.actor, action: x.action, detail: String(x.detail ?? '').slice(0, 400) })) }; }
+  if (key === 'admin.users') {
+    let regions: any[] = []; try { regions = JSON.parse(store.getSetting(tenant, 'org') ?? '{}').regions ?? []; } catch { regions = []; }
+    return { truncated: false, rows: admins().sort((a, b) => a.username.localeCompare(b.username)).map(a => ({ username: a.username, userType: typeOf(a), rank: a.role === 'admin' ? 'Administrator' : a.role === 'operator' ? 'Operator' : 'View only',
+      regions: (a.regionIds ?? []).map((id: string) => regions.find(r => r.id === id)?.name ?? 'a region that was removed').join(', '), twoFactor: !!a.totpEnabled, email: a.email ?? '', locked: Number(a.lockedUntil ?? 0) > o.now, createdAt: a.createdAt,
+      lastSignIn: store.findAudit(tenant, { actor: a.username, action: 'login.' }, 20).rows.find(x => x.actor === a.username && (x.action === 'login.ok' || x.action === 'login.sso'))?.at ?? '' })) };
+  }
+  if (key === 'admin.rights') {
+    const count = (f: (a: any) => boolean) => admins().filter(f).length, rows: any[] = [], words = (r: string) => [...r].map(c => RIGHT[c]).filter(Boolean).join(', ');
+    for (const [id, t] of Object.entries(TENANT_TYPES)) { const n = count(a => !a.roleId && ((a.type ?? (a.role === 'admin' ? 'admin' : a.role === 'operator' ? 'operator' : 'viewer')) === id));
+      if (!t.access) rows.push({ userType: t.label, kind: 'Fixed', users: n, screen: 'Every screen', rights: t.rank === 'admin' ? 'Everything, settings and user accounts included' : t.rank === 'operator' ? 'View, add, edit and delete. No settings and no user accounts' : 'View only, and reports' });
+      else for (const [k, name] of Object.entries(SCREENS)) if ((t.access as any)[k]) rows.push({ userType: t.label, kind: 'Fixed', users: n, screen: name, rights: words((t.access as any)[k]) }); }
+    for (const r of roles()) { const n = count(a => a.roleId === r.id); for (const [k, name] of Object.entries(SCREENS)) if (r.access?.[k]) rows.push({ userType: r.name, kind: 'Your own', users: n, screen: name, rights: words(r.access[k]) });
+      if (r.extras?.length) rows.push({ userType: r.name, kind: 'Your own', users: n, screen: 'Special rights', rights: r.extras.join(', ') }); }
+    return { truncated: false, rows };
+  }
+  if (key === 'admin.activity') {
+    const r = store.findAudit(tenant, { from: o.from, to: o.to }, 20000), by = new Map<string, any>(), type = new Map(admins().map(a => [a.username, typeOf(a)] as const));
+    for (const x of r.rows) { const u = by.get(x.actor) ?? { user: x.actor, userType: type.get(x.actor) ?? (x.actor === 'system' ? 'The system itself' : ''), signIns: 0, failedSignIns: 0, changes: 0, exports: 0, days: new Set<string>(), last: '' }; by.set(x.actor, u);
+      if (x.action === 'login.ok' || x.action === 'login.sso') u.signIns++; else if (x.action.startsWith('login.')) u.failedSignIns++; else if (x.action === 'report.export') u.exports++; else u.changes++;
+      u.days.add(local(x.at, o.off, 10)); if (x.at > u.last) u.last = x.at; }
+    return { truncated: r.total > r.rows.length, rows: [...by.values()].map(({ days, ...u }) => ({ ...u, activeDays: days.size })).sort((a, b) => b.changes + b.signIns - (a.changes + a.signIns) || a.user.localeCompare(b.user)) };
+  }
+  if (key === 'sys.devices') {
+    const last = new Map<string, string>(); for (const e of store.eventsBetween(tenant, new Date(o.now - 30 * DAY).toISOString(), new Date(o.now).toISOString())) if (!last.has(e.deviceId) || e.time > last.get(e.deviceId)!) last.set(e.deviceId, e.time);
+    return { truncated: false, rows: store.listDevices(tenant).filter(d => (!o.devs || o.devs.has(d.id)) && (!o.areaId || d.areaId === o.areaId)).sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ device: d.name, vendor: d.vendor, model: d.model ?? '', host: d.host, port: d.port ?? '', site: d.siteId ?? '', area: d.areaId ?? '',
+      direction: d.direction === 'in' ? 'In' : d.direction === 'out' ? 'Out' : d.direction === 'both' ? 'In and out' : 'Clock only', schedules: !!d.enforceSchedules, tna: !d.excludeFromTna, apb: !d.excludeFromApb, timeZone: d.timeZone ?? '', clockSetAt: d.clockSetAt ?? '', lastEvent: last.get(d.id) ?? '' })) };
+  }
+  if (key === 'sys.settings') {
+    const rows: any[] = [], say = (v: unknown) => v === true ? 'yes' : v === false ? 'no' : Array.isArray(v) ? v.map(x => String(x).replace(/_/g, ' ')).join(', ') : String(v);
+    for (const [k, area, fields] of PARAMETERS) { const raw = store.getSetting(tenant, k); if (raw === undefined || raw === null) continue; let v: any; try { v = JSON.parse(raw); } catch { v = raw; }
+      if (v === null || typeof v !== 'object') { const only = Object.values(fields)[0]; rows.push({ area, setting: only, value: say(v === 'true' ? true : v === 'false' ? false : v) }); continue; }
+      for (const [f, labelOf] of Object.entries(fields)) if (v[f] !== undefined && v[f] !== null && v[f] !== '' && typeof v[f] !== 'object' || Array.isArray(v[f])) rows.push({ area, setting: labelOf, value: say(v[f]) }); }
+    rows.push({ area: 'On file', setting: 'People on file', value: String(store.listPeople(tenant).length) }, { area: 'On file', setting: 'Terminals', value: String(store.listDevices(tenant).length) }, { area: 'On file', setting: 'User accounts', value: String(admins().length) }, { area: 'On file', setting: 'Shifts', value: String(store.listShifts(tenant).length) });
+    return { truncated: false, rows };
+  }
+  if (key === 'sys.alerts') {
+    const all = store.emailLog(tenant, 5000) as any[], rows = all.filter(m => m.queuedAt && (!o.from || m.queuedAt >= o.from) && (!o.to || m.queuedAt <= o.to)).map(m => ({ time: m.queuedAt, subject: m.subject ?? '', to: Array.isArray(m.to) ? m.to.join(', ') : String(m.to ?? ''), rule: m.rule ?? '',
+      status: m.sentAt ? 'Sent' : m.givenUp ? 'Not sent: given up' : 'Waiting', sentAt: m.sentAt ?? '', attempts: m.attempts ?? 0, error: m.error ?? '' }));
+    return { truncated: all.length >= 5000, rows };
+  }
+  // the shift reports: what the published roster says, day by day
+  const sr = ctx.shiftreg!, tna = ctx.tna!, d1 = local(o.from!, o.off, 10), d2 = local(o.to!, o.off, 10), people = new Map(store.listPeople(tenant).filter(x => (!o.keep || o.keep(x)) && (!o.userId || x.id === o.userId)).map(x => [x.id, x] as const));
+  const shifts = new Map(tna.shifts(tenant).map(s => [s.id, s] as const)), mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const paid = (s: any) => { const span = (mins(s.end) - mins(s.start) + 1440) % 1440 || 1440, off2 = Array.isArray(s.breaks) && s.breaks.length ? s.breaks.filter((b: any) => !b.paid).reduce((n: number, b: any) => n + (Number(b.minutes) || 0), 0) : Number(s.breakMinutes) || 0; return Math.round((span - off2) / 6) / 10; };
+  const dayOf = (d: string) => WEEKDAY[new Date(d + 'T00:00:00Z').getUTCDay()], who = (x: Person) => ({ name: `${x.firstName} ${x.lastName}`.trim(), employeeNo: x.employeeNo ?? '', department: x.department ?? '', branch: x.branch ?? '' });
+  const leave = [...sr.leaveBetween(tenant, d1, d2)].map(([k, kind]) => { const [pid, date] = k.split('|'); return { pid, date, kind }; }).filter(l => people.has(l.pid));
+  if (key === 'shift.leave') return { truncated: false, rows: leave.map(l => { const w = who(people.get(l.pid)!); return { date: l.date, day: dayOf(l.date), name: w.name, employeeNo: w.employeeNo, department: w.department, leave: l.kind }; }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name)) };
+  const lines: any[] = [];
+  for (const [k, ids] of sr.liveBetween(tenant, d1, d2).shift) { const [pid, date] = k.split('|'); if (date < d1 || date > d2 || !people.has(pid)) continue;
+    for (const id of ids) { const s = shifts.get(id); lines.push({ pid, date, day: dayOf(date), ...who(people.get(pid)!), shift: s?.name ?? 'A shift that was removed', start: s?.start ?? '', end: s?.end ?? '', hours: s ? paid(s) : 0 }); } }
+  if (key === 'shift.roster') return { truncated: false, rows: lines.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name) || a.start.localeCompare(b.start)).map(({ pid, ...r }) => r) };
+  const by = new Map<string, any>();
+  for (const l of lines) { const u = by.get(l.pid) ?? { name: l.name, employeeNo: l.employeeNo, department: l.department, branch: l.branch, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.shifts++; u.dates.add(l.date); u.hours = Math.round((u.hours + l.hours) * 10) / 10; }
+  for (const l of leave) { const w = who(people.get(l.pid)!), u = by.get(l.pid) ?? { ...w, shifts: 0, dates: new Set<string>(), hours: 0, leaveDays: 0 }; by.set(l.pid, u); u.leaveDays++; }
+  return { truncated: false, rows: [...by.values()].map(({ dates, ...u }) => ({ ...u, days: dates.size })).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+const TIME_KEYS = /^(time|since|expiresAt|firstIn|lastOut|last|acknowledgedAt|resolvedAt|createdAt|lastSignIn|clockSetAt|lastEvent|sentAt)$/;
 /** Cell text for paper and email: times in the site's own time, yes/blank for true/false. */
 function cells(r: ReportResult, cols: (readonly [string, string])[], off: number): string[][] {
   return r.rows.map(row => cols.map(([k]) => {
@@ -325,10 +448,10 @@ export function reportSubtitle(r: ReportResult, off: number): string[] {
   return out;
 }
 export function reportPdf(store: Store, tenant: string, r: ReportResult, now = Date.now()): Buffer {
-  const off = siteOffset(store, tenant), cols = r.key === 'masterfile' ? r.columns.filter(([k]) => PDF_MASTERFILE.includes(k)) : r.columns;
+  const off = siteOffset(store, tenant), cols = r.key === 'masterfile' && !r.custom ? r.columns.filter(([k]) => PDF_MASTERFILE.includes(k)) : r.columns;
   const shown = r.rows.length > PDF_MAX_ROWS ? { ...r, rows: r.rows.slice(0, PDF_MAX_ROWS) } : r, sub = reportSubtitle(r, off);
   sub.push(`${r.rows.length} row(s). Times are ${zone(off)}.` + (r.rows.length > PDF_MAX_ROWS || r.truncated ? ` Only the first ${Math.min(r.rows.length, PDF_MAX_ROWS)} rows are shown: use the CSV for the full list.` : '')
-    + (r.key === 'masterfile' ? ' The CSV has every column.' : ''));
+    + (r.key === 'masterfile' && !r.custom ? ' The CSV has every column.' : ''));
   const brand = getBranding(store, tenant);                            // the customer's own name and logo, when they have set them
   return tablePdf({ title: r.label, subtitle: sub, columns: cols.map(c => c[1]), rows: cells(shown, cols, off), footer: `${brand.name ? brand.name + '. ' : ''}${PRODUCT}. Printed ${local(new Date(now).toISOString(), off)}`, logo: pdfLogo(brand) ?? productPdfLogo(), org: brand.name });
 }

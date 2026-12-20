@@ -1502,6 +1502,43 @@ For whoever adds a tour: a step names its control with a CSS selector, with `btn
 whose text starts with those words) or with `card:Words` (the card whose heading starts with them). A Settings tour
 carries `cat`, the category it opens.
 
+## The report writer, and the five groups of standard reports (v0.110.0)
+
+**Report writer** (Reports, Report writer) makes reports of your own. Each is a standard report with choices laid over
+it: the period, which rows to keep (conditions), grouping with totals, which columns, the order, and how many rows.
+Because the standard report still produces the rows, a report of your own never shows a user more than the standard
+report would: the same licence level, user type and regions apply, and a report built on an administrators' report is
+for administrators only.
+
+- **Describe it in plain words.** "Employees late by more than 15 minutes last month, the worst first" becomes a
+  draft with a preview. The built-in reader recognises the subject, the period, departments, branches and companies
+  on file, the type of person, grouping ("per person", "by terminal"), limits ("more than 2 times") and order. It
+  never guesses the subject or the period: when either is missing or could be more than one thing, it asks, and you
+  press an answer or type one. Follow-up sentences change the draft. With AI answers on (Settings, AI), your AI
+  service drafts instead; what it sends back is checked exactly like a report set up by hand, and it is sent the list
+  of reports and their columns, never names on file or any data. AI drafting has not been tried against a live AI
+  service.
+- **Or set it up by hand** in the form under the conversation.
+- **Who can see it:** only you, everyone, or the user types and users you choose. An administrator can see and change
+  any report that is shared, never a private one. "Copy" makes your own version of someone else's report.
+- **Standard reports:** an administrator can make a report a standard report. It is then listed for everyone who may
+  run the report it is built on, under "Your organisation's reports" on the Reports screen.
+- **Your reports** lists them. Run shows the result with CSV, Excel and PDF downloads. They are also in the report
+  list on the Reports screen ("My reports", "Shared with me"). A view-only user (System user) can keep reports too.
+- Saving, changing and removing a report, and every download, are on the audit trail.
+
+Not yet: a report of your own cannot be emailed on a schedule, and a report covers 7 or 30 days, a week, a month, or
+dates asked for each time, not "the last 45 days".
+
+**The standard reports are now in five groups**, in this order: Admin Reports, System Reports, Access Reports, Time
+and Attendance Reports, Shift/Scheduling Reports. New reports fill the groups that were thin:
+
+| Group | New reports |
+| --- | --- |
+| Admin Reports (administrators) | System audit trail; Users (application user accounts) with type, regions, two-factor and last sign-in; User types and their rights; User activity (sign-ins, failed sign-ins, changes, downloads, days active) |
+| System Reports | Device information (terminals); System parameters (how the system is set up, never a password or key); System alerts sent by email. Device success rates and System alarms moved here from Access |
+| Shift/Scheduling Reports (Shift Register) | Roster (who is rostered when); Rostered shifts and hours by person; Leave on the roster. They read the published roster |
+
 ## The People dashboard (v0.107.0)
 
 **People** in the menu now opens on a dashboard, with People, ID cards and Self-enrol beside it.

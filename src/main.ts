@@ -31,6 +31,7 @@ import { PayFormatService } from './payformats.ts';
 import { JobCostService } from './jobcost.ts';
 import { PersonRuleService } from './personrules.ts';
 import { PayScriptService } from './payscript.ts';
+import { ReportWriter } from './reportwriter.ts';
 import { AssistantService } from './assistant.ts';
 import { MessageService } from './messages.ts';
 import { ReportUseService } from './reportuse.ts';
@@ -133,7 +134,7 @@ const licence = new LicenceService(store, process.env.ACCESSCTL_PLATFORM, { publ
 const messages = new MessageService(store, process.env.ACCESSCTL_PLATFORM); messages.usersOf = t => auth.listAdmins(t).map(a => ({ username: a.username, type: a.type, typeLabel: a.typeLabel })); messages.clients = () => licence.overview().map(t => t.tenant);
 svc.engine.everyone = t => licence.timeOnly(t);   // a Time Register level has no access control: every active person is on every terminal
 if (licence.keyMode) console.log(`licensed by signed keys; installation ID ${licence.installId()}`);
-const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance }, t => !!alerts.mailSettings(t));
+const schedules = new ReportScheduler({ store, reports, tna, areas, compliance: svc.compliance, shiftreg }, t => !!alerts.mailSettings(t));
 if (licence.enabled) { alerts.licensed = t => licence.has(t, 'alerts'); schedules.licensed = t => licence.has(t, 'schedules'); areas.licensed = t => licence.has(t, 'apb'); areas.licensedOccupancy = t => licence.has(t, 'occupancy'); whatsapp.licensed = t => licence.isPlatform(t) || licence.has(t, 'whatsapp'); alarmPanel.licensed = t => licence.isPlatform(t) || licence.has(t, 'emap'); }
 // Employee self-service. A code or an answer goes by email when the person has one and a mail server is set up, else by Telegram when they have linked it.
 const me = new SelfService(svc, shiftreg, async (t, p, subject, text) => {
@@ -150,6 +151,7 @@ if (onPg) console.log('backups: the built-in daily backup is for SQLite only. Ba
 
 const ai = new AiService(store, licence);
 const assistant = new AssistantService(svc, payscripts); assistant.allowedBySupplier = t => ai.allowedBySupplier(t);
+const reportWriter = new ReportWriter(store); reportWriter.ai = { live: t => assistant.aiLive(t), call: (t, system, turns) => assistant.callText(t, system, turns) };   // reports drafted from a description use the assistant's AI service, when it is on
 // Assistants that sign in rather than hold a key. ACCESSCTL_OAUTH=off removes it; ACCESSCTL_PUBLIC_URL is the address the world reaches this server at.
 let publicUrl: string | undefined;
 try { publicUrl = checkPublicUrl(process.env.ACCESSCTL_PUBLIC_URL); } catch (e: any) { console.error(e.message); process.exit(1); }
@@ -175,7 +177,7 @@ if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence
 webhooks.start(store.tenants());
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
-  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, reportUse: new ReportUseService(store), shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, reportUse: new ReportUseService(store), reportWriter, shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
     // demo only: POST /api/sim/<deviceId>/swipe {card}
     const m = url.pathname.match(/^\/api\/sim\/([^/]+)\/swipe$/);

@@ -1,3 +1,4 @@
+import { ShiftRegisterService } from '../src/shiftreg.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -38,7 +39,9 @@ test('the demonstration data: 500 employees, 100 terminals, 90 days, two users o
   // every report has something to show
   const tna = new TnaService(svc), reports = new ReportService(store), areas = new AreaMonitor(svc, reports), alarms = new AlarmService(svc); void new VisitService(svc, KEY);
   const from = new Date(Date.now() - 30 * 86_400_000).toISOString(), to = new Date().toISOString();
-  for (const key of Object.keys(REPORT_DEFS)) { const r = runReport({ store, reports, tna, areas, alarms, compliance: svc.compliance } as any, 'demo', key, { from, to, days: 30 } as any); assert.ok(r.rows.length > 0, `${key} is empty`); }
+  const shiftreg = new ShiftRegisterService(svc, tna), empty: string[] = [];
+  for (const key of Object.keys(REPORT_DEFS)) { const r = runReport({ store, reports, tna, areas, alarms, compliance: svc.compliance, shiftreg } as any, 'demo', key, { from, to, days: 30 } as any); if (!r.rows.length) empty.push(key); }
+  assert.deepEqual(empty, [], 'every report has rows in the demonstration');
   assert.ok(alarms.list('demo', {}, 5000).length > 40); assert.ok(alarms.list('demo', { open: true }, 5000).length > 0, 'some alarms still open');
   const visitStates = new Set((store.listVisits('demo') as any[]).map(v => v.status)); for (const s of ['invited', 'checked_in', 'checked_out', 'cancelled', 'expired']) assert.ok(visitStates.has(s), `${s} (have ${[...visitStates].join(', ')})`);
   assert.ok(svc.holidays.list('demo').length > 20); assert.ok(store.listEmaps('demo').length === 4);

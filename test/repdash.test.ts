@@ -48,7 +48,7 @@ test('API: running and downloading a report is counted, the dashboard is for any
   assert.equal(d.schedules, undefined, 'schedules are an administrator matter'); assert.ok(d.unused.length > 3); assert.equal(d.unused.some((r: any) => r.report === 'masterfile'), false, 'a view-only user is not shown a report only administrators run');
   assert.equal((await get('boss', 'reports/dashboard')).body.unused.some((r: any) => r.report === 'masterfile'), true);
   const ui = readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
-  assert.match(ui, /reports: \['repdash', 'reports'\]/); assert.match(ui, /k === 'repdash' \? allowed\('reports'\)/); assert.match(ui, /\|\| k === 'repdash' \|\| k === 'peopledash' \? 'Dashboard'/); assert.ok(ui.indexOf('async repdash()') < ui.indexOf('async reports()') && ui.indexOf('async repdash()') > ui.indexOf('async evdash()'), 'the Reports button keeps its place in the menu');
+  assert.match(ui, /reports: \['repdash', 'reports', 'repwriter'\]/); assert.match(ui, /k === 'repdash' \? allowed\('reports'\)/); assert.match(ui, /\|\| k === 'repdash' \|\| k === 'peopledash' \? 'Dashboard'/); assert.ok(ui.indexOf('async repdash()') < ui.indexOf('async reports()') && ui.indexOf('async repdash()') > ui.indexOf('async evdash()'), 'the Reports button keeps its place in the menu');
   const fn = ui.slice(ui.indexOf('async repdash()'), ui.indexOf('async reports()')); assert.ok(fn.indexOf('dashKit()') < fn.indexOf('panel('), 'the dashboard takes its helpers before the first panel'); assert.match(fn, /prefs\.reports = \{ \.\.\.\(prefs\.reports \|\| \{\}\), kind: k \}; tab = 'reports'/, 'clicking a report opens it');
 });
 

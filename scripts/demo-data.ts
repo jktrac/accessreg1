@@ -570,6 +570,13 @@ step(`${users.length} user accounts`);
     for (let d = 0; d < 30; d++) { const date = new Date(NOW - d * DAY), key = date.toISOString().slice(0, 10), wd = date.getUTCDay(), busy = wd === 0 || wd === 6 ? 0.15 : wd === 1 ? 1.3 : 1;
       for (const [k, runs, dl] of mix) { const r = Math.round(runs * busy * (0.5 + rnd()) / 3), x = Math.round(dl * busy * rnd() / 2); if (!r && !x) continue; (days[key] ??= {})[k] = { run: r, pdf: Math.ceil(x / 2), xlsx: Math.floor(x / 2), csv: 0 }; if (d < 9 && r && ['onsite', 'tna.timesheet', 'tna.late', 'compliance'].includes(k)) mine[k] = { n: (mine[k]?.n ?? 0) + 1, last: mine[k]?.last ?? new Date(NOW - d * DAY - 3 * HOUR).toISOString() }; } }
     store.setSetting(T, 'reports.use', JSON.stringify({ since: new Date(NOW - 29 * DAY).toISOString(), days })); store.setSetting(T, 'reports.use.admin', JSON.stringify(mine));
+    // Reports made with the report writer: one the organisation made standard, one shared with operators, one that is its maker's alone.
+    const at = new Date(NOW - 5 * DAY).toISOString(), own = (id: string, owner: string, r: any) => ({ id, owner, params: {}, columns: [], where: [], having: [], sort: [], share: {}, createdAt: at, updatedAt: at, updatedBy: owner, ...r });
+    store.setSetting(T, 'reports.custom', JSON.stringify([
+      own('cr-late', 'admin', { name: 'Repeat latecomers, last 30 days', about: 'Everyone who was late more than twice, the most time lost first.', base: 'tna.late', period: 'last30', columns: ['date', 'name', 'employeeNo', 'shift', 'firstIn', 'lateMin'], group: { by: 'name', totals: [{ col: 'lateMin', fn: 'sum' }] }, having: [{ col: 'count', op: 'gt', value: '2' }], sort: [{ col: 'sum_lateMin', dir: 'desc' }], standard: true }),
+      own('cr-refused', 'admin', { name: 'Refused at the door, by terminal, last 7 days', about: 'Where people are being turned away.', base: 'transactions', period: 'last7', columns: ['time', 'device', 'area', 'event', 'person', 'reason'], where: [{ col: 'event', op: 'contains', value: 'denied' }], group: { by: 'device', totals: [] }, sort: [{ col: 'count', dir: 'desc' }], share: { types: ['operator', 'guard'] } }),
+      own('cr-contractors', 'oper.lindiwe', { name: 'Contractors on site now', base: 'onsite', params: { personKind: 'contractor' }, columns: ['name', 'company', 'area', 'since'], sort: [{ col: 'company', dir: 'asc' }] }),
+    ]));
     step('30 days of report use for the Reports dashboard'); });
   step(`${nExt} extensions and employment categories; ${appr.days} timesheet days approved; a published roster of ${placed} shifts (version ${pub?.version ?? '?'}), ${opened.places ?? 0} open places, next week in draft; ${asks} self-service requests; IN/OUT Board views and alerts`);
 }
