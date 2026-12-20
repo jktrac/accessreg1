@@ -1568,7 +1568,8 @@ const views = {
       const sb = $('rp-sched'); if (sb) sb.style.display = CUSTOM[kind.value] ? 'none' : '';   // a report of your own cannot be emailed on a schedule yet
     };
     // the last report this user ran, and its filters, come back at the next visit
-    const last = prefs.reports || {}; if (last.kind && DEFS[last.kind]) kind.value = last.kind; if (last.days) days.value = last.days; if (last.from) from.value = last.from; if (last.to) to.value = last.to;
+    const last = prefs.reports || {}; if (last.kind && DEFS[last.kind]) kind.value = last.kind; else if (DEFS.onsite) kind.value = 'onsite';   // a first visit opens on Who is on site, not on the first administrator report
+    if (last.days) days.value = last.days; if (last.from) from.value = last.from; if (last.to) to.value = last.to;
     for (const k of Object.keys(F)) if (last.filters && last.filters[k] && [...F[k].options].some(o => o.value === last.filters[k])) F[k].value = last.filters[k];
     const remember = () => savePrefs({ reports: { kind: kind.value, days: days.value, from: from.value, to: to.value, filters: Object.fromEntries(Object.keys(F).filter(k => F[k].value).map(k => [k, F[k].value])), struct: struct.value } });
     if (last.struct && ST.views.some(v => v.id === last.struct)) struct.value = last.struct;
@@ -3663,7 +3664,8 @@ const TOURS = {
     { sel: '#people-find', title: 'Find a person', text: 'Type part of a name, an employee number or a user number. The list narrows as you type.' },
     { sel: '#people-dep', title: 'Filter the list', text: 'Narrow the list to one department or branch. The filter next to it shows only people with a certificate or permit that is due or has expired.' },
     { sel: '#people-group', title: 'Group the list', text: 'Group by department or branch. Each group gets a heading with its manager and supervisors.' },
-    { sel: 'tr.dbl', title: 'Open a person', text: 'Double-click a row, or press Edit at the end of it, to open the record: details, certificates, access groups, card, PIN and face.' },
+    { sel: 'tr.dbl', title: 'Open a person', text: 'Double-click a row, or press Edit at the end of it, to open the record: details, certificates, access groups, card, PIN and face. The record also holds where the person sits in the reporting structure: company, region, branch, division, department, work group and supervisor.' },
+    { sel: 'btn:More', title: 'More', text: 'The other actions for this person: add a photo or use the camera, suspend or bring back, block list, and delete. Press Esc or click elsewhere to close the menu.' },
     { sel: '#new-full', title: 'Add a person', text: 'Opens an empty record. Only the name is always required. When you save, the person is sent to the terminals by itself.' },
     { sel: '#imp-open', title: 'Add many at once', text: 'Import people from a CSV file. A template shows the columns; the result lists every line that was not accepted and why.' },
     { sel: '#people-branch', title: 'By branch', text: 'Narrows the list to one branch. The filters work together, and the screen remembers them.' },
@@ -3720,7 +3722,7 @@ const TOURS = {
     { sel: '#hn-card', title: 'Notices to hosts', text: 'Whether a host is told when their visitor checks in at reception, and when the visitor goes through a door.' },
     { sel: '#pg-card', title: 'Pre-registration', text: 'The link a visitor receives before arriving: which details are asked, the conditions of entry, the induction with its questions and pass mark, where to come and park, and the QR code for the entrance.' }] },
   reports: { tab: 'reports', label: 'Reports', steps: [
-    { sel: '#rp-kind', title: 'Choose a report', text: 'Access reports and Time Register reports are in one list. The filters next to it change to suit the report you pick.' },
+    { sel: '#rp-kind', title: 'Choose a report', text: 'The list is in five groups: Admin Reports, System Reports, Access Reports, Time and Attendance Reports and Shift/Scheduling Reports. Below them come your organisation\'s own reports, your reports and those shared with you, made with the report writer. The filters next to the list change to suit the report you pick.' },
     { sel: '#rp-dep', title: 'Filters', text: 'Department, company and branch narrow the report. Other filters appear when the report has them.' },
     { sel: '#rp-struct', title: 'Print by', text: 'Puts the rows under a heading for each part of the business, by one of the views set up under Settings, General, Reporting structure. In CSV and Excel the levels become the first columns.' },
     { sel: '#rp-run', title: 'Run it', text: 'Shows the result on screen. The screen remembers your last report and filters.' },
@@ -3881,6 +3883,13 @@ const TOURS = {
     { sel: '#st-card', title: 'Reporting structure', text: 'The levels your business uses (company, region, branch, division, department, work group, supervisor), what you call them, and the views reports are printed by.' },
     { sel: '#fn-card', title: 'File names', text: 'How downloaded and emailed files are named: a heading, the report name, the date or date and time, and who made it. A part left empty is left out.' },
     { sel: '#bk-status', title: 'Database backup', text: 'When the last automatic backup ran. Keep a copy of the backup somewhere other than the server.' }] },
+  set_structure: { tab: 'settings', cat: 'general', grp: 'settings', label: 'Settings: Reporting structure', steps: [
+    { sel: '#st-card', title: 'Reporting structure', text: 'How your business is laid out, so that reports about people can be printed part by part. It arranges a report; it does not change who a user may see.' },
+    { sel: '#st-card .st-on', title: 'Levels in use', text: 'Seven levels are available: company, region, branch, division, department, work group and supervisor. Tick the ones your business uses. A level that is not ticked is not offered anywhere.' },
+    { sel: '#st-card table input[maxlength="30"]', title: 'Your own names', text: 'Call each level what you call it: a branch can be a Store, a Campus or a Depot. The name appears in the views, on the Reports screen and on the printed report.' },
+    { sel: '#st-card .st-view', title: 'A view', text: 'A named choice of levels, from the widest to the narrowest. The arrows change the order, the cross takes a level out, and "Add a level" puts one in. "Offered first" marks the view the Reports screen shows first.' },
+    { sel: '#st-add', title: 'Another view', text: 'Keep as many views as you need, for example one for operations, one for line managers and one for finance.' },
+    { sel: '#st-save', title: 'Save', text: 'Nothing changes until you save. The views then appear under "Print by" on the Reports screen. Region, division, work group and supervisor are filled in on each person\'s record under People.' }] },
   set_access: { tab: 'settings', cat: 'access', grp: 'settings', label: 'Settings: Access Register', steps: [
     { sel: '#lc-card', title: 'Automatic suspension and notices', text: 'Suspend people automatically after a number of days without a swipe, or when a certificate expires; suspend a card that is not used; and choose which user receives each automatic notice.' }] },
   set_idcards: { tab: 'settings', cat: 'idcards', grp: 'settings', label: 'Settings: ID Cards', steps: [
@@ -3984,6 +3993,8 @@ async function tourShow(dir = 1) {
 }
 async function tourStart(key) { tourStop(); const t = TOURS[key]; $('tourmenu').hidden = true; closeDetail?.(); if (t.cat && setCat !== t.cat) { setCat = t.cat; if (tab === t.tab) await render(); } if (t.tab && tab !== t.tab) { tab = t.tab; await render(); }
   if (t.cat && setCat !== t.cat) key = 'settings';                       // this user does not have that category: show the tour of Settings itself
+  if (key === 'reports') { const k = $('rp-kind'), st = $('rp-struct');   // show the tour on a report about people, so the filter and Print by steps have something to point at
+    if (k && st && !st.getClientRects().length && [...k.options].some(o => o.value === 'onsite')) { k.value = 'onsite'; k.dispatchEvent(new Event('change')); } }
   tourOn = { key, i: 0 }; tourShow(1); }
 function tourMenu() {
   // The tours of the screen in view come first (in Settings: the one for all of Settings and the one for the category that is open), then the rest under a heading for each kind of screen.
