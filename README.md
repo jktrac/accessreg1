@@ -1502,6 +1502,25 @@ For whoever adds a tour: a step names its control with a CSS selector, with `btn
 whose text starts with those words) or with `card:Words` (the card whose heading starts with them). A Settings tour
 carries `cat`, the category it opens.
 
+## Redundancy: an active copy and a standby (v0.113.0)
+
+On PostgreSQL the server can run as two or more copies, of which one works and the others wait to take over.
+
+```
+ACCESSCTL_HA=1                      # on every copy, with the same ACCESSCTL_DATABASE_URL and ACCESSCTL_SECRET_KEY
+ACCESSCTL_NODE_NAME=cape-a          # optional: the name shown on the health dashboard (default: host name and port)
+```
+
+- Every copy asks PostgreSQL for one lock at start. The copy that gets it is **active**: it starts the application and does all the work. The others are **standbys**: they start nothing and hold no state.
+- `GET /readyz` answers 200 on the active copy and 503 on a standby. Point the load balancer's health check, and the network load balancer for VIRDI terminals, at `/readyz`, so users and terminals always reach the active copy. `GET /healthz` answers 200 on any running copy.
+- When the active copy stops, crashes or loses the database, PostgreSQL frees the lock; a standby takes it within a few seconds, starts the application from the database and becomes active. A clean stop (SIGTERM) gives the lock up first.
+- A copy that finds it no longer holds the lock ends at once, so two copies never work at the same time. Run each copy under something that restarts it (systemd, a container service); it comes back as a standby.
+- The supplier's health dashboard lists the copies and warns when no standby is running or a standby runs another version.
+
+Why one working copy and not several: the application keeps people, settings and each terminal's state in memory and holds the terminals' connections, so two working copies would show different data and send things twice. Active and standby gives redundancy without that; spreading the load over several working copies is a larger change that is not built.
+
+Checked with two real copies on PostgreSQL 16: the standby refused traffic, took over about 1.6 seconds after the active copy was killed (on an empty database; a large one takes longer to start), and served the data written before. Not checked: on AWS behind a load balancer, with real terminals reconnecting, or a network failure between the active copy and the database. For that last case set short TCP keepalives on the database (for example `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3`), or the database may hold a dead copy's lock for minutes.
+
 ## The supplier console: staff accounts, required two-factor, a full audit trail and a health dashboard (v0.112.0)
 
 On the supplier's account (`ACCESSCTL_PLATFORM`), the "Clients & licences" screen now opens with the health of the whole environment and carries two more cards.

@@ -234,7 +234,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         res.writeHead(200, { 'content-type': 'image/png', 'content-length': img.length, 'cache-control': 'public, max-age=300', ...SECURITY_HEADERS });   // short: a new logo must not sit behind yesterday's copy in the browser
         return res.end(img);
       }
-      if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true });
+      if (req.method === 'GET' && (url.pathname === '/healthz' || url.pathname === '/readyz')) return send(200, { ok: true, role: 'active' });   // a standby answers /readyz with 503 (ha.ts)
       if (opts.oauth && (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-'))
         && await handleOAuth(req, res, url, { oauth: opts.oauth, limit: limitLogin, limitOpen })) return;
       if (opts.sso && req.method === 'GET' && (url.pathname === '/sso/start' || url.pathname === '/sso/callback')) {   // the browser's trips to the organisation's sign-in and back

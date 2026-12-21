@@ -31,6 +31,7 @@ import { PayFormatService } from './payformats.ts';
 import { JobCostService } from './jobcost.ts';
 import { PersonRuleService } from './personrules.ts';
 import { PayScriptService } from './payscript.ts';
+import { lead } from './ha.ts';
 import { PlatformOps } from './platformops.ts';
 import { StructureService } from './structure.ts';
 import { ReportWriter } from './reportwriter.ts';
@@ -61,6 +62,10 @@ const demo = process.env.ACCESSCTL_DEMO === '1';
 const port = Number(process.env.PORT ?? 8080);
 // Where the data is kept: an SQLite file (ACCESSCTL_DB=/path/file.db), or PostgreSQL (ACCESSCTL_DATABASE_URL=postgres://user:password@host:5432/database).
 const dbPath = process.env.ACCESSCTL_DATABASE_URL ?? process.env.ACCESSCTL_DB ?? ':memory:', onPg = isPgUrl(dbPath);
+const appVersion = (() => { try { return String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })();
+// Redundancy (ACCESSCTL_HA=1, PostgreSQL only): wait here as a standby until this copy is the active one. Nothing below runs on a standby.
+if (process.env.ACCESSCTL_HA === '1' && !onPg) { console.error('ACCESSCTL_HA=1 needs PostgreSQL (ACCESSCTL_DATABASE_URL): an SQLite file can be opened by one server only.'); process.exit(1); }
+const ha = process.env.ACCESSCTL_HA === '1' ? await lead(dbPath, port, appVersion) : undefined;
 const tokens: Record<string, string> = {};
 for (const pair of (process.env.ACCESSCTL_TOKENS ?? '').split(',').filter(Boolean)) {
   const [tok, tenant] = pair.split(':'); if (tok && tenant) tokens[tok] = tenant;
@@ -178,7 +183,7 @@ svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ?
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
 // The supplier's side: required two-factor for its staff (ACCESSCTL_PLATFORM_2FA=1 makes it permanent), its audit trail, and the health screen.
-const platformOps = process.env.ACCESSCTL_PLATFORM ? new PlatformOps(store, svc, licence, process.env.ACCESSCTL_PLATFORM, { version: (() => { try { return String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? ''); } catch { return ''; } })(), startedAt: Date.now(),
+const platformOps = process.env.ACCESSCTL_PLATFORM ? new PlatformOps(store, svc, licence, process.env.ACCESSCTL_PLATFORM, { version: appVersion, startedAt: Date.now(), ha,
   database: onPg ? 'PostgreSQL' : 'SQLite', dbPath: onPg ? undefined : dbPath, publicUrl: process.env.ACCESSCTL_PUBLIC_URL, force2fa: process.env.ACCESSCTL_PLATFORM_2FA === '1', https: /^https:/i.test(process.env.ACCESSCTL_PUBLIC_URL ?? ''), demo }, backup) : undefined;
 const server = createApi(svc, {
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
@@ -246,5 +251,5 @@ setInterval(() => { alerts.checkDevices().catch(e => console.error('device check
 // background sync loop + graceful shutdown
 const timer = setInterval(() => { if (svc.engine.busy) return; svc.engine.runOnce().catch(e => console.error('sync error', e)); }, 2000);
 server.listen(port, () => console.log(`accessctl listening on :${port}${demo ? ' (DEMO MODE: simulated devices)' : ''}`));
-const stop = () => { clearInterval(timer); webhooks.stop(); server.close(() => process.exit(0)); };
+const stop = () => { clearInterval(timer); webhooks.stop(); ha?.release(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); };   // the lock is given up first, so a standby takes over at once
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
