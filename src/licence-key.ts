@@ -26,6 +26,7 @@ export function newKeyPair(): { publicPem: string; privatePem: string } {
   return { publicPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
 }
 export function signLicence(input: Omit<KeyLicence, 'v' | 'id' | 'issuedAt'> & { id?: string; issuedAt?: string }, privatePem: string): string {
+  if (input.level === 'basic') throw new Error('Basic is a hosted level: no licence key is made for it.');
   const lic: KeyLicence = { v: 1, id: input.id ?? randomUUID(), ...input, issuedAt: input.issuedAt ?? new Date().toISOString() };
   const problem = shapeProblem(lic); if (problem) throw new KeyError(problem);
   const body = `${PREFIX}.${b64(Buffer.from(JSON.stringify(lic)))}`;

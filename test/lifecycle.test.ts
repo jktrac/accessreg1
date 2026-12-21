@@ -129,9 +129,12 @@ test('suspension over the API: user email addresses, who receives which notice, 
   const boss = await login('boss'), hr = await login('hr.lead'), viewer = await login('nomail');
   const ann = svc.savePerson(T, { firstName: 'Ann', lastName: 'Able', email: 'ann@example.com' }), today = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10), later = new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10);
   // Standard: not included
-  lic.set(T, { level: 'standard' });
-  assert.match((await call(boss, 'GET', 'lifecycle/settings')).json.error, /Automatic suspension, planned suspension \(leave\) and their notices is not part of your licence \(Standard\)/);
-  assert.equal((await call(boss, 'POST', `people/${ann.id}/suspensions`, { from: today, to: later })).status, 403);
+  lic.set(T, { level: 'basic' });
+  assert.match((await call(boss, 'GET', 'lifecycle/settings')).json.error, /Automatic suspension, planned suspension \(leave\) and their notices is not part of your licence \(Basic\)/);
+  assert.match((await call(boss, 'POST', `people/${ann.id}/suspensions`, { from: today, to: later })).json.error, /Planned suspension periods \(leave\) is not part of your licence \(Basic\)/);
+  // Standard has the planned periods, without the automatic suspension
+  lic.set(T, { level: 'standard' }); assert.equal(lic.has(T, 'leave'), true); assert.equal(lic.has(T, 'lifecycle'), false);
+  assert.match((await call(boss, 'GET', 'lifecycle/settings')).json.error, /is not part of your licence \(Standard\)/);
   // Enterprise
   lic.set(T, { level: 'enterprise' });
   const s = await call(boss, 'GET', 'lifecycle/settings'); assert.deepEqual([s.status, s.json.settings, Object.keys(s.json.notices).length, s.json.methods.card, s.json.users.map((u: any) => [u.username, u.email ?? ''])], [200, { inactiveDays: null, methodDays: null, methods: ['card'], notices: {} }, 7, 'Card', [['boss', 'boss@example.com'], ['hr.lead', 'hr@example.com'], ['nomail', '']]]);

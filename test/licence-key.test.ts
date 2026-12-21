@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { execFileSync } from 'node:child_process';
@@ -16,6 +17,10 @@ import { SimulatorDriver } from '../src/drivers/simulator.ts';
 const T = 'acme', PW = 'Correct-Horse-Battery-9', DAY = 86_400_000;
 const pair = newKeyPair(), other = newKeyPair();
 const base = { customer: 'Acme Mining', level: 'standard' as const, maxPeople: 2, maxDevices: 1 };
+
+test('Basic is a hosted level: no licence key is made for it', () => {
+  const { privateKey } = generateKeyPairSync('ed25519'); assert.throws(() => signLicence({ ...base, level: 'basic' }, privateKey.export({ type: 'pkcs8', format: 'pem' }) as string), /Basic is a hosted level/);
+});
 
 test('a signed licence key: only the supplier can make one, and any change to it is noticed', () => {
   const key = signLicence({ ...base, validTo: '2027-12-31' }, pair.privatePem), pub = [readPublicKey(pair.publicPem)];

@@ -20,18 +20,30 @@ export const FEATURES: Record<string, string> = {
   occupancy: 'Occupancy limits per area', apbreports: 'Anti-passback reports', lifecycle: 'Automatic suspension, planned suspension (leave) and their notices',
   keeprecords: 'Deleted people stay on record, with biometric data kept for a set time', blocklist: 'Block list, with an alarm and a notice when a block-listed person tries', telegram: 'Telegram notices to hosts', sso: 'Single sign-on for users (Microsoft, Google or another OpenID Connect provider)', compliance: 'Certificates, medicals, inductions and permits with expiry dates', regions: 'Regions: users limited to departments and branches',
   rollcall: 'Emergency roll call on a phone', webhooks: 'Webhooks: tell other systems what happens, as it happens', api: 'API keys for other systems', selfenrol: 'Face enrolment from the person\'s own phone, with a changing QR code at reception', idcards: 'ID card printing, with a choice of designs and optional photo retouch', shiftreg: 'Shift Register (rostering)', board: 'IN/OUT Board: who is in and out, personal views, and alerts when someone arrives', meetings: 'Meetings: room schedule and access for delegates from Microsoft 365 (Teams and Outlook) room bookings',
+  // v0.115: parts that were in every level, or inside a larger module, and can now be left out of a level
+  accessplus: 'Access profiles, locations, the access chart, profile roster, cloning groups and the Access dashboard', leave: 'Planned suspension periods (leave)', timeformat: 'Time format: minutes, hours and minutes, or decimals',
+  rolelimits: 'A user type limited to sites or areas', masterfile: 'People details (masterfile) report', audit: 'Audit trail', ownaccess: 'Option: users cannot change their own access rights', filenames: 'File naming for reports and exports',
+  extension: 'Extension number on a person', eventsdash: 'Events dashboard', structure: 'Reporting structure and Print by', repwriter: 'Report writer',
 };
 export const LEVELS: Record<string, string> = { basic: 'Basic', standard: 'Standard', enterprise: 'Enterprise', tr_business: 'Time Register Business', tr_plus: 'Time Register Business Plus', flexible: 'Global Flexible' };
 /** The levels for time and attendance alone: terminals, enrolment and hours, with no access control. On these, every active person is on every terminal, at all hours. */
 export const TIME_ONLY_LEVELS = ['tr_business', 'tr_plus'];
 /** Starting point for the level table. Everything not listed here (people, terminals, events, access groups, dashboard, on-screen and CSV reports) is in every level. */
-export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['access', 'tna', 'pdf'], standard: ['access', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'dooropen', 'apbreports', 'rollcall', 'idcards', 'shiftreg', 'board'], enterprise: Object.keys(FEATURES),
-  tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board'], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board'] };
+const WIDER = ['masterfile', 'audit', 'ownaccess', 'filenames', 'extension', 'eventsdash', 'structure', 'timeformat'];   // what Basic goes without, and every other level has
+export const DEFAULT_LEVELS: Record<string, string[]> = { basic: ['access', 'tna', 'pdf', 'import', 'sso', 'roles'],
+  standard: ['access', 'accessplus', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'apb', 'import', 'apbreports', 'rollcall', 'shiftreg', 'board', 'sso', 'selfenrol', 'roles', 'leave', ...WIDER], enterprise: Object.keys(FEATURES),
+  tr_business: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'board', 'repwriter', ...WIDER], tr_plus: ['tna', 'alerts', 'pdf', 'schedules', 'branding', 'import', 'idcards', 'shiftreg', 'board', 'repwriter', ...WIDER] };
+/** Levels that are sold as a hosted service only: no licence key is made or accepted for them. */
+export const HOSTED_ONLY_LEVELS = ['basic'];
+/** The module that marks the level table of v0.115. A table saved before it is replaced by the table above, once: the levels were redefined then. */
+const TABLE_MARK = 'accessplus';
 /** The modules that existed before v0.36. A level table or a flexible licence saved back then knows only these. */
 const OLD_FEATURES = ['visitors', 'tna', 'alerts', 'pdf', 'schedules', 'branding', 'roles', 'apb', 'agents', 'ai', 'whatsapp', 'emap'];
 /** What a record saved with an older list of modules is taken to mean for a module it could not know: things that used to be in every level stay,
  *  and what was split off anti-passback goes with anti-passback. Nobody loses something by an upgrade. */
-const carriedOver = (had: string[], known: string[]) => ['access', 'import', 'dooropen', 'messaging'].filter(f => !known.includes(f)).concat(['occupancy', 'apbreports'].filter(f => !known.includes(f) && had.includes('apb')));
+const SPLIT: Record<string, string> = { occupancy: 'apb', apbreports: 'apb', accessplus: 'access', leave: 'lifecycle', timeformat: 'tna', rolelimits: 'roles' };
+const carriedOver = (had: string[], known: string[]) => ['access', 'import', 'dooropen', 'messaging', 'masterfile', 'audit', 'ownaccess', 'filenames', 'extension', 'eventsdash', 'structure', 'repwriter'].filter(f => !known.includes(f))
+  .concat(Object.keys(SPLIT).filter(f => !known.includes(f) && (had.includes(SPLIT[f]) || (SPLIT[f] === 'access' && !known.includes('access')))));
 const PLATFORM_KEY = '*platform';                                       // where settings that belong to no client are kept
 const DAY = 86_400_000, GRACE_DAYS = 7, WARN_DAYS = 14, TRIAL_DAYS = 14;
 
@@ -74,6 +86,7 @@ export class LicenceService {
   applyKey(tenant: string, key: unknown, actor = 'system'): KeyLicence {
     if (!this.keyMode) throw new HttpError(400, 'this installation is not licensed by keys');
     let k: KeyLicence; try { k = this.fits(tenant, verifyLicence(String(key ?? ''), this.publicKeys)); } catch (e: any) { throw new HttpError(400, e.message); }
+    if (HOSTED_ONLY_LEVELS.includes(k.level)) throw new HttpError(400, `${LEVELS[k.level]} is a hosted level: it is not licensed by key on a client's own server.`);
     this.store.setSetting(tenant, 'licence.key', String(key).replace(/\s+/g, ''));
     this.store.audit(tenant, actor, 'licence.key', { id: k.id, customer: k.customer, level: k.level, maxPeople: k.maxPeople, maxDevices: k.maxDevices, validTo: k.validTo ?? null });
     return k;
@@ -82,7 +95,7 @@ export class LicenceService {
 
   /** Which modules each fixed level contains. */
   levels(): Record<string, string[]> {
-    const raw = this.keyMode ? null : this.store.getSetting(PLATFORM_KEY, 'levels'), saved = raw ? JSON.parse(raw) : {}, known: string[] = saved.known ?? OLD_FEATURES;   // with keys, what a level holds is the product's own table: it cannot be changed on the installation
+    const raw = this.keyMode ? null : this.store.getSetting(PLATFORM_KEY, 'levels'), parsed = raw ? JSON.parse(raw) : {}, saved = raw && !(parsed.known ?? []).includes(TABLE_MARK) ? {} : parsed, known: string[] = saved.known ?? OLD_FEATURES;   // with keys, what a level holds is the product's own table: it cannot be changed on the installation
     return Object.fromEntries(Object.keys(DEFAULT_LEVELS).map(k => { const had: string[] = saved[k] ?? DEFAULT_LEVELS[k], all = saved[k] ? [...had, ...carriedOver(had, known)] : had; return [k, Object.keys(FEATURES).filter(f => all.includes(f))]; }));
   }
   setLevels(input: any, actor = 'system') {

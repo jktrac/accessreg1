@@ -1771,3 +1771,24 @@ Every event now keeps two times: `time`, when the terminal recorded it, and `rec
 - `GET /api/events` takes `receivedFrom` and `receivedTo`, to ask what arrived in a period, and returns `receivedAt` on each event.
 - Events stored before this version have no arrival time: they show no mark and are left out when you filter by arrival.
 
+## The licence levels redefined, with twelve new modules (v0.115.0)
+
+On 21 December 2026 the contents of the levels were set again from the feature matrix. Parts that were in every level, or inside a larger module, became modules of their own so that a level can go without them.
+
+| New module | What it holds | Was |
+|---|---|---|
+| `accessplus` | Access profiles, locations, the access chart, profile roster, cloning a group, the Access dashboard | part of Access control |
+| `leave` | Planned suspension periods on a person | part of Automatic suspension |
+| `timeformat` | Time shown as minutes, hours and minutes, or decimals | part of Time Register |
+| `rolelimits` | A user type limited to sites or areas | part of User types |
+| `masterfile`, `audit`, `ownaccess`, `filenames`, `extension`, `eventsdash`, `structure`, `repwriter` | People details report; audit trail; "users cannot change their own access rights"; file naming; extension number; Events dashboard; reporting structure and Print by; report writer | in every level |
+
+What each level holds now:
+
+- **Basic**: access groups and schedules, Time Register, PDF reports, CSV import, single sign-on, user types with rights. None of the twelve new modules. **Hosted only**: no licence key is made or accepted for Basic.
+- **Standard**: adds profiles and locations, email alerts, scheduled reports, logo, anti-passback and its reports, roll call, Shift Register, In/Out board, self-enrolment, planned suspension periods, and the eight parts Basic goes without except the report writer. **No longer in Standard: opening a door from the screen, and ID cards.**
+- **Enterprise**: everything.
+- **Time Register Business / Business Plus**: as before, plus the report writer and the parts Basic goes without. No single sign-on.
+
+**Existing installations.** The new contents apply to every client on a fixed level at the first start, also where the supplier had saved a level table of its own: that table is replaced once. The supplier can tick the table again afterwards on Clients & licences. A Global Flexible client loses nothing: what it had stays ticked. Nothing is deleted when a level goes without a module: profiles, locations, limits and settings on file stay, and come back with the module.
+
