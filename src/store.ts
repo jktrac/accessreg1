@@ -12,7 +12,12 @@ export interface OutboxRow {
 }
 
 const SEALED = 'enc:v1:';
+/** Sealed with the client's own key (tenant_key): the client's name is in the value, so it can be opened without being told whose it is. */
+const SEALED_T = 'enc:t1:';
+const isSealed = (v: string) => v.startsWith(SEALED) || v.startsWith(SEALED_T);
 /** Person fields encrypted at rest when a secret is set. */
+/** Every table that holds a client's own rows, in the order they are written back. The client's key goes first, so that what follows can be read. */
+const TENANT_TABLES = ['tenant_key', 'setting', 'admin', 'person', 'credential', 'device', 'schedule', 'agroup', 'agent', 'visit', 'blacklist', 'ai_key', 'oauth_grant', 'emap', 'emap_image', 'shift', 'tna_adjust', 'alarm', 'event', 'audit'] as const;
 const PERSON_SEALED = ['idNumber', 'passportNumber', 'dateOfBirth', 'address'] as const;
 
 /** SQLite for dev / small on-prem. Same shape maps to PostgreSQL for SaaS. Every row is tenant-scoped. */
@@ -65,6 +70,7 @@ export class Store {
       create table if not exists admin(tenant text, username text, json text, primary key(tenant,username));
       create table if not exists session(hash text primary key, tenant text, username text, expires integer);
       create table if not exists audit(id integer primary key autoincrement, tenant text, at text, actor text, action text, detail text);
+      create table if not exists tenant_key(tenant text primary key, wrapped text, created text);
     `);
     // A marker sealed with the key, so a wrong or missing key is caught at start-up instead of surfacing later as unreadable data.
     const mark = this.getSetting('', 'keycheck');
@@ -73,20 +79,53 @@ export class Store {
     if (!this.pg && !(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
   }
 
-  private seal<T>(v: T): T | string {
-    if (!this.key || typeof v !== 'string' || v.startsWith(SEALED)) return v;
-    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', this.key, iv);
+  // ---- each client's own key
+  // A client's sensitive values are sealed with a key of that client's own. The key is kept in tenant_key, itself sealed with the
+  // installation's secret, so the secret still opens everything, but one client's values and backups are useless without that client's key,
+  // and destroying the key makes them unreadable wherever a copy is.
+  private tenantKeys = new Map<string, Buffer>();
+  private tenantKey(tenant: string, create: boolean): Buffer | undefined {
+    let k = this.tenantKeys.get(tenant); if (k) return k;
+    const r = this.db.prepare('select wrapped from tenant_key where tenant=?').get(tenant) as any;
+    if (r) k = Buffer.from(this.open(r.wrapped) as string, 'base64');
+    else if (create) { k = randomBytes(32); this.db.prepare('insert into tenant_key(tenant,wrapped,created) values(?,?,?)').run(tenant, this.sealMaster(k.toString('base64')), new Date().toISOString()); }
+    if (k) this.tenantKeys.set(tenant, k); return k;
+  }
+  /** When each client's key was made. Clients with nothing sealed yet have none. */
+  tenantKeyInfo(): Record<string, string> { return Object.fromEntries((this.db.prepare('select tenant, created from tenant_key').all() as any[]).map(r => [r.tenant, r.created])); }
+  /** The client's key sealed with the installation's secret, to go with a backup of that client; and putting one back. */
+  wrappedTenantKey(tenant: string): string | undefined { if (!this.key) return undefined; this.tenantKey(tenant, true); return (this.db.prepare('select wrapped from tenant_key where tenant=?').get(tenant) as any)?.wrapped; }
+  rawTenantKey(tenant: string): Buffer | undefined { return this.key ? this.tenantKey(tenant, true) : undefined; }
+  unwrapKey(wrapped: string): Buffer { return Buffer.from(this.open(wrapped) as string, 'base64'); }
+  get sealing(): boolean { return !!this.key; }
+
+  private sealWith(key: Buffer, v: string, aad?: string): string {
+    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv); if (aad) c.setAAD(Buffer.from(aad));
     const ct = Buffer.concat([c.update(v, 'utf8'), c.final()]);
-    return SEALED + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
+    return Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
+  }
+  private openWith(key: Buffer, b64: string, aad?: string): string {
+    const raw = Buffer.from(b64, 'base64'), d = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12)); if (aad) d.setAAD(Buffer.from(aad));
+    d.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+  }
+  private sealMaster(v: string): string { return SEALED + this.sealWith(this.key!, v); }
+  /** With a client named, the value is sealed with that client's key; without, with the installation's secret. */
+  private seal<T>(v: T, tenant?: string): T | string {
+    if (!this.key || typeof v !== 'string' || isSealed(v)) return v;
+    if (!tenant) return this.sealMaster(v);
+    return SEALED_T + Buffer.from(tenant).toString('base64url') + ':' + this.sealWith(this.tenantKey(tenant, true)!, v, tenant);
   }
   private open<T>(v: T): T | string {
-    if (typeof v !== 'string' || !v.startsWith(SEALED)) return v; // written before encryption was switched on
+    if (typeof v !== 'string' || !isSealed(v)) return v; // written before encryption was switched on
     if (!this.key) throw new Error('This database holds encrypted values. Start the app with the ACCESSCTL_SECRET_KEY it was created with.');
-    try {
-      const raw = Buffer.from(v.slice(SEALED.length), 'base64'), d = createDecipheriv('aes-256-gcm', this.key, raw.subarray(0, 12));
-      d.setAuthTag(raw.subarray(12, 28));
-      return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
-    } catch { throw new Error('Stored secrets cannot be read: ACCESSCTL_SECRET_KEY is not the one this database was created with.'); }
+    if (v.startsWith(SEALED_T)) {
+      const at = v.indexOf(':', SEALED_T.length), tenant = Buffer.from(v.slice(SEALED_T.length, at), 'base64url').toString(), key = this.tenantKey(tenant, false);
+      if (!key) throw new Error(`The key of client "${tenant}" is not in this database, so its protected values cannot be read. Restore the client from a backup, which carries its key.`);
+      try { return this.openWith(key, v.slice(at + 1), tenant); } catch { throw new Error(`A protected value of client "${tenant}" cannot be read with that client's key.`); }
+    }
+    try { return this.openWith(this.key, v.slice(SEALED.length)); }
+    catch { throw new Error('Stored secrets cannot be read: ACCESSCTL_SECRET_KEY is not the one this database was created with.'); }
   }
   private eventOut(json: string): AccessEvent { const e = JSON.parse(json); if (e.cardNumber) e.cardNumber = this.open(e.cardNumber); return e; }
   private adminOut(json: string): any { const a = JSON.parse(json); for (const k of ['totpSecret', 'totpPending']) if (a[k]) a[k] = this.open(a[k]); return a; }
@@ -103,11 +142,11 @@ export class Store {
         this.db.prepare(`update ${table} set json=? where ${rid}=?`).run(JSON.stringify(fix(j)), r.id); n++;
       }
     };
-    const plain = (v: unknown) => typeof v === 'string' && v !== '' && !v.startsWith(SEALED);
-    each('credential', j => plain(j.value), j => ({ ...j, value: this.seal(j.value) }));
-    each('device', j => !!j.options, ({ options, ...j }) => ({ ...j, optionsEnc: this.seal(JSON.stringify(options)) }));
+    const plain = (v: unknown) => typeof v === 'string' && v !== '' && !isSealed(v);
+    each('credential', j => plain(j.value), j => ({ ...j, value: this.seal(j.value, j.tenantId) }));
+    each('device', j => !!j.options, ({ options, ...j }) => ({ ...j, optionsEnc: this.seal(JSON.stringify(options), j.tenantId) }));
     each('admin', j => plain(j.totpSecret) || plain(j.totpPending), j => ({ ...j, totpSecret: this.seal(j.totpSecret), totpPending: this.seal(j.totpPending) }));
-    each('event', j => plain(j.cardNumber), j => ({ ...j, cardNumber: this.seal(j.cardNumber) }));
+    each('event', j => plain(j.cardNumber), j => ({ ...j, cardNumber: this.seal(j.cardNumber, j.tenantId) }));
     return n;
   }
 
@@ -119,7 +158,7 @@ export class Store {
 
   savePerson(p: Person) {
     const sealed: any = { ...p };
-    for (const k of PERSON_SEALED) if (sealed[k]) sealed[k] = this.seal(sealed[k]);
+    for (const k of PERSON_SEALED) if (sealed[k]) sealed[k] = this.seal(sealed[k], p.tenantId);
     this.put('person', p.tenantId, p.id, sealed);
     const cached = this.peopleCache.get(p.tenantId); // keep the cache in step rather than rebuilding it for every save
     if (cached) { const i = cached.findIndex(x => x.id === p.id); if (i >= 0) cached[i] = { ...p }; else cached.push({ ...p }); }
@@ -186,7 +225,7 @@ export class Store {
   addNotification(tenant: string, n: unknown) { this.db.prepare('insert into notification(tenant,json) values(?,?)').run(tenant, JSON.stringify(n)); }
   listNotifications(tenant: string, limit = 100): any[] { return (this.db.prepare('select json from notification where tenant=? order by id desc limit ?').all(tenant, limit) as any[]).map(r => this.eventOut(r.json)); }
   /** A setting holding a secret (a mail password): encrypted at rest when a key is set. */
-  setSecretSetting(tenant: string, k: string, v: string) { this.setSetting(tenant, k, this.seal(v) as string); }
+  setSecretSetting(tenant: string, k: string, v: string) { this.setSetting(tenant, k, this.seal(v, tenant) as string); }
   getSecretSetting(tenant: string, k: string): string | undefined { const v = this.getSetting(tenant, k); return v === undefined ? undefined : this.open(v) as string; }
   // ---- outgoing email queue
   queueEmail(tenant: string, m: unknown, now = Date.now()) { this.db.prepare('insert into email(tenant,json,next_at) values(?,?,?)').run(tenant, JSON.stringify(m), now); }
@@ -271,7 +310,7 @@ export class Store {
     return r ? this.adminOut(r.json) : undefined;
   }
   putAdmin(t: string, u: string, a: any) {
-    this.db.prepare('insert or replace into admin(tenant,username,json) values(?,?,?)').run(t, u, JSON.stringify({ ...a, totpSecret: this.seal(a.totpSecret), totpPending: this.seal(a.totpPending) }));
+    this.db.prepare('insert or replace into admin(tenant,username,json) values(?,?,?)').run(t, u, JSON.stringify({ ...a, totpSecret: this.seal(a.totpSecret, t), totpPending: this.seal(a.totpPending, t) }));
   }
   listAdmins(t: string): any[] {
     return (this.db.prepare('select json from admin where tenant=?').all(t) as any[]).map(r => this.adminOut(r.json));
@@ -328,13 +367,13 @@ export class Store {
     }
     this.putCredential(c);
   }
-  private putCredential(c: Credential) { this.put('credential', c.tenantId, c.id, { ...c, value: this.seal(c.value) }, c.personId); }
+  private putCredential(c: Credential) { this.put('credential', c.tenantId, c.id, { ...c, value: this.seal(c.value, c.tenantId) }, c.personId); }
   credentialsOf(t: string, personId: string): Credential[] {
     return (this.db.prepare('select json from credential where tenant=? and person=?').all(t, personId) as any[]).map(r => { const c = JSON.parse(r.json); c.value = this.open(c.value); return c; });
   }
   saveDevice(d: Device) {
     const { options, ...rest } = d; // options hold the terminal password
-    this.put('device', d.tenantId, d.id, options && this.key ? { ...rest, optionsEnc: this.seal(JSON.stringify(options)) } : d);
+    this.put('device', d.tenantId, d.id, options && this.key ? { ...rest, optionsEnc: this.seal(JSON.stringify(options), d.tenantId) } : d);
   }
   /** Remove a device with its queued changes and per-device settings. Its events stay. */
   deleteDevice(t: string, id: string) {
@@ -344,6 +383,65 @@ export class Store {
   }
   listDevices(t: string): Device[] {
     return (this.db.prepare('select json from device where tenant=?').all(t) as any[]).map(r => this.deviceOut(r.json));
+  }
+
+  /**
+   * Values sealed before clients had keys of their own are sealed again with their client's key. Done once (it reads every row),
+   * and safe to run again. Returns how many rows changed.
+   */
+  rekeyToClientKeys(): number {
+    if (!this.key || this.getSetting('', 'clientkeys') === '1') return 0;
+    let n = 0; const rid = this.pg ? 'ctid' : 'rowid', old = (v: unknown): v is string => typeof v === 'string' && v.startsWith(SEALED);
+    const move = (v: unknown, tenant: string) => old(v) ? this.seal(this.open(v) as string, tenant) : v;
+    const each = (table: string, fields: string[]) => {
+      for (const r of this.db.prepare(`select ${rid} as rid, tenant, json from ${table}`).all() as any[]) {
+        if (!r.tenant || !r.json.includes(SEALED)) continue; const j = JSON.parse(r.json); let hit = false;
+        for (const f of fields) if (old(j[f])) { j[f] = move(j[f], r.tenant); hit = true; }
+        if (hit) { this.db.prepare(`update ${table} set json=? where ${rid}=?`).run(JSON.stringify(j), r.rid); n++; }
+      }
+    };
+    this.tx(() => {
+      each('person', [...PERSON_SEALED]); each('credential', ['value']); each('device', ['optionsEnc']); each('admin', ['totpSecret', 'totpPending']); each('event', ['cardNumber']);
+      for (const r of this.db.prepare('select tenant, k, v from setting').all() as any[]) if (r.tenant && old(r.v)) { this.setSetting(r.tenant, r.k, move(r.v, r.tenant) as string); n++; }
+      this.setSetting('', 'clientkeys', '1');
+    });
+    this.peopleCache.clear(); this.credCache.clear();
+    return n;
+  }
+
+  /** Everything this database holds for one client, table by table, as stored (protected values stay sealed with the client's key). */
+  dumpTenant(tenant: string): Record<string, any[]> {
+    const out: Record<string, any[]> = {};
+    for (const t of TENANT_TABLES) {
+      const order = t === 'event' ? ' order by time' : ['alarm', 'audit'].includes(t) ? ' order by id' : '';
+      out[t] = (this.db.prepare(`select * from ${t} where tenant=?${order}`).all(tenant) as any[]).map(r => { const row: any = {};
+        for (const [k, v] of Object.entries(r)) { if (k === 'rowid' || (k === 'id' && ['alarm', 'audit'].includes(t))) continue; row[k] = v instanceof Uint8Array ? { $bytes: Buffer.from(v).toString('base64') } : typeof v === 'bigint' ? Number(v) : v; }
+        return row; });
+    }
+    return out;
+  }
+  /**
+   * Puts one client back as a dump holds it: the client's present rows are removed and the dump's rows written, all or nothing.
+   * The audit trail is never taken back: what is on record stays, and the dump's entries are used only where the client has none.
+   * Work waiting to go out (changes for terminals, emails, sign-in sessions) is dropped, since it belongs to the state that is replaced.
+   */
+  loadTenant(tenant: string, dump: Record<string, any[]>): Record<string, number> {
+    const counts: Record<string, number> = {};
+    this.tx(() => {
+      const hasAudit = Number((this.db.prepare('select count(*) as c from audit where tenant=?').get(tenant) as any).c) > 0;
+      for (const t of ['outbox', 'email', 'wa_out', 'notification', 'session']) this.db.prepare(`delete from ${t} where tenant=?`).run(tenant);
+      for (const t of TENANT_TABLES) {
+        if (t === 'audit' && hasAudit) continue;
+        this.db.prepare(`delete from ${t} where tenant=?`).run(tenant); const rows = dump[t] ?? []; counts[t] = rows.length;
+        for (const r of rows) {
+          if (r.tenant !== tenant) throw new Error(`The backup holds a row of another client in ${t}. Nothing was changed.`);
+          const cols = Object.keys(r).filter(c => /^[a-z_]+$/.test(c));
+          this.db.prepare(`insert into ${t}(${cols.join(',')}) values(${cols.map(() => '?').join(',')})`).run(...cols.map(c => r[c] && typeof r[c] === 'object' && '$bytes' in r[c] ? Buffer.from(r[c].$bytes, 'base64') : r[c]));
+        }
+      }
+    });
+    this.tenantKeys.delete(tenant); this.peopleCache.delete(tenant); this.credCache.delete(tenant);
+    return counts;
   }
 
   /** Run several writes as one transaction: all or nothing, and far faster than one disk sync per row. */
@@ -386,7 +484,7 @@ export class Store {
   /** Returns true if the event was new. */
   saveEvent(tenant: string, e: AccessEvent): boolean {
     const r = this.db.prepare('insert or ignore into event(tenant,device,dev_event_id,time,json) values(?,?,?,?,?)')
-      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant, cardNumber: this.seal(e.cardNumber) }));
+      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant, cardNumber: this.seal(e.cardNumber, tenant) }));
     return Number(r.changes) > 0;
   }
   /** A marker for "events stored up to now". Based on arrival order, so it does not depend on any terminal's clock. */

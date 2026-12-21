@@ -95,6 +95,8 @@ export interface ApiOptions {
   /** The customer's own reports. */ reportWriter?: import('../reportwriter.ts').ReportWriter;
   /** The reporting structure: the levels a report can be printed by. */ structure?: StructureService;
   /** The supplier's side: required two-factor, the supplier audit trail and the health of the environment. */ platformOps?: import('../platformops.ts').PlatformOps;
+  /** A backup of each client on its own, encrypted with that client's key. */ clientBackups?: import('../tenantbackup.ts').TenantBackups;
+  /** Stops this copy so that a fresh one starts (after a client is put back from a backup, since much is held in memory). */ restart?: () => void;
   shiftreg?: ShiftRegisterService;
   /** Employee self-service: sign-in by one-time code, own roster, requests. */ me?: SelfService;
   /** Email settings, alert rules and delivery. */
@@ -459,6 +461,23 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (b === 'audit' && !c && m === 'GET') { const q = (k: string) => url.searchParams.get(k) ?? undefined, r = ops.audit({ from: q('from'), to: q('to'), text: q('text') }, 500);
             if (q('format') === 'csv') { svc.store.audit(tenant, actor, 'platform.audit_download', { rows: r.rows.length }); res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="supplier-audit.csv"' }); return res.end(toCsv(r.rows as any, [{ key: 'at', label: 'When (UTC)' }, { key: 'where', label: 'Where' }, { key: 'actor', label: 'Who' }, { key: 'action', label: 'What' }, { key: 'detail', label: 'Detail' }] as any)); }
             return send(200, r); }
+        }
+        if (b === 'backups' && opts.clientBackups) {                         // each client's own key and its own encrypted backups
+          const cb = opts.clientBackups, known = (t: string) => { if (!lic.overview().some((x: any) => x.tenant === t)) throw new HttpError(404, 'client not found'); return t; };
+          if (!c && m === 'GET') { const keys = svc.store.tenantKeyInfo();
+            return send(200, { ready: cb.ready, kept: !!cb.dir, keep: cb.keep, canRestore: platform === 'owner' && !!opts.restart,
+              clients: lic.overview().map((t: any) => { const list = cb.list(t.tenant); return { tenant: t.tenant, name: t.name ?? t.tenant, supplier: lic.isPlatform(t.tenant), keySince: keys[t.tenant] ?? null, backups: list.length, last: list[0] ?? null, files: list.slice(0, 30) }; }) }); }
+          if (c && !d && m === 'POST') { const r = cb.exportNow(known(c), actor); svc.store.audit(tenant, actor, 'platform.client_backup', { client: c, file: r.file }); return send(200, { file: r.file, at: r.at, bytes: r.bytes, kept: !!cb.dir, data: cb.dir ? undefined : r.data.toString('base64') }); }
+          if (c && d && !e && m === 'GET') { if (platform !== 'owner') throw new HttpError(403, 'only a platform owner downloads a client backup');
+            const data = cb.read(known(c), d); svc.store.audit(tenant, actor, 'platform.client_backup_download', { client: c, file: d });
+            res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${d}"`, 'content-length': data.length }); return res.end(data); }
+          if (c && d && e === 'restore' && m === 'POST') {
+            if (platform !== 'owner') throw new HttpError(403, 'only a platform owner puts a client back from a backup');
+            if (!opts.restart) throw new HttpError(409, 'This server cannot restart by itself, so a client cannot be put back from here.');
+            if (lic.isPlatform(known(c))) throw new HttpError(400, 'The supplier\'s own accounts are not put back from here: you would be replacing the account you are signed in with.');
+            if (String(body?.confirm ?? '') !== c) throw new HttpError(400, `Type the client's name (${c}) to confirm. Everything this client holds now is replaced by the backup.`);
+            const r = cb.restore(c, cb.read(c, d), actor); svc.store.audit(tenant, actor, 'platform.client_restored', { client: c, file: d, from: r.at, savedFirst: r.savedFirst });
+            send(200, { ok: true, from: r.at, savedFirst: r.savedFirst, restarting: true }); opts.restart(); return; }
         }
         if (b === 'messages' && opts.messages) {                             // the supplier's messages: to every client, or to chosen clients, user types or users
           const ms = opts.messages;

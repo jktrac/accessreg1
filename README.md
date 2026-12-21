@@ -1732,3 +1732,33 @@ it only once its last period is paid. The rules are not legal advice: check them
 ## Not built yet
 TLS (use a TLS proxy), PostgreSQL, IP allow-listing, mandatory 2FA enforcement (flag only audits it),
 T&A, reports, anti-passback, vendor drivers.
+
+## Each client's own key and own encrypted backup (v0.114.0)
+
+Until now every protected value in the database was sealed with one key, made from `ACCESSCTL_SECRET_KEY`. From this version **every client has a key of its own**:
+
+- The first time a client stores a protected value (an identity or passport number, date of birth, address, card number, a terminal's password, a two-factor secret, a mail or AI password) a random 256-bit key is made for that client. It is kept in the table `tenant_key`, itself sealed with the installation's secret.
+- That client's values are sealed with its key (AES-256-GCM). The value names its client and is bound to it, so a value copied into another client's row does not open there.
+- An existing installation is moved over by itself at the first start (`Moved N protected value(s) to their client's own key.`). Nothing has to be done, and the secret key stays the same.
+- `ACCESSCTL_SECRET_KEY` still opens everything, because it opens the client keys. Keep it as carefully as before. What changes is that one client's data and backups can be handed over, put back or made unreadable without touching any other client.
+
+**A backup of one client.** Beside the backup of the whole database (see Backups), the server writes one encrypted file per client each day:
+
+| Setting | Meaning |
+|---|---|
+| `ACCESSCTL_EXPORT_DIR` | The folder. Default: `client-backups` beside a SQLite database. With PostgreSQL it must be set; with two copies of the server (redundancy) use a folder both can reach. `off` keeps none. |
+| `ACCESSCTL_EXPORT_KEEP` | How many to keep per client (default 14). |
+
+The files are `<folder>/<client>/<client>-YYYYMMDD-HHMMSS.tr1b`. A file holds everything of that client (people, methods, terminals, events, schedules, visitors, shifts, settings, user accounts, maps, audit trail), gzipped and encrypted with the client's key. Its readable header says only whose backup it is, when it was made, by which version and how many rows it holds, and carries the client's key sealed with the installation's secret. So a file opens with the installation's secret and nothing less; a changed file is refused.
+
+On the supplier's **Clients & licences** screen the card **Client keys and backups** shows each client's key date and backups. A platform owner or administrator makes one at once with **Back up now**; a platform owner downloads a file, or uses **Put back** to return one client to the state of a backup:
+
+- only that client's rows are replaced, in one transaction; other clients are untouched;
+- a backup of the present state is made first;
+- the audit trail is never taken back: what is on record stays, and the putting back is recorded in it;
+- changes waiting to go to terminals, emails waiting to be sent and sign-in sessions of that client are dropped; run a full sync of that client's terminals afterwards;
+- the server then stops with exit code 75 and must start again, because much is held in memory. The start files do this by themselves; under redundancy the standby takes over; under systemd or a container, set it to restart.
+
+The health screen warns when a client has no backup in two days, and when no folder is set.
+
+Not in this version: wrapping the client keys with AWS KMS instead of the server's secret, a key the client holds itself, destroying a client's key when it leaves, loading a backup file from another server through the screen, and a database of its own per client (planned for Enterprise).

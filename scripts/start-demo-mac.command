@@ -54,6 +54,10 @@ sed -n '/^Sign in with any of these/,/^Start the app on this data/p' "$LOGINS" |
 say "Starting the demonstration on http://localhost:$PORT"
 echo "The 100 simulated terminals are loaded in the first two minutes; the screens work meanwhile."
 echo "Leave this window open while you use it. Press Control+C to stop."
-PORT="$PORT" ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BACKUP=off node --no-warnings src/main.ts
-CODE=$?
+# The app stops with code 75 when it wants to be started again (after a client is put back from a backup).
+CODE=75
+while [ "$CODE" -eq 75 ]; do
+  PORT="$PORT" ACCESSCTL_DEMO=1 ACCESSCTL_PLATFORM=supplier ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BACKUP=off node --no-warnings src/main.ts
+  CODE=$?
+done
 [ "$CODE" -eq 0 ] || [ "$CODE" -eq 130 ] || stop "The app stopped with an error (see above)."
