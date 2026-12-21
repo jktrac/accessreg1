@@ -44,6 +44,7 @@ import { AlertService } from './alerts.ts';
 import { ReportScheduler } from './schedules.ts';
 import { AreaMonitor } from './areas.ts';
 import { BackupJob } from './backup.ts';
+import { TenantBackups } from './tenantbackup.ts';
 import { isPgUrl } from './pg.ts';
 import { LicenceService } from './licence.ts';
 import { AiService } from './ai.ts';
@@ -88,7 +89,8 @@ let store: Store;
 try { store = new Store(dbPath, process.env.ACCESSCTL_SECRET_KEY || undefined); } // demo mode without a key stores plainly
 catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
 if (store.pg) { const c = store.pg.config, i = store.pg.info(); console.log(`database: PostgreSQL ${i.version} at ${c.host}:${c.port}/${c.database}${c.schema ? ' (schema ' + c.schema + ')' : ''}, connection ${i.encrypted ? 'encrypted' : 'NOT encrypted'}${i.encrypted && c.ssl !== 'verify-full' ? ' (the server\'s certificate is not checked: use sslmode=verify-full for that)' : ''}`); }
-try { const n = store.encryptExisting(); if (n) console.log(`Encrypted ${n} stored value(s) that were saved before encryption was on.`); }
+try { const n = store.encryptExisting(); if (n) console.log(`Encrypted ${n} stored value(s) that were saved before encryption was on.`);
+  const m = store.rekeyToClientKeys(); if (m) console.log(`Moved ${m} protected value(s) to their client's own key.`); }
 catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
 const hub = new AgentHub(store);
 const host = new CompositeHost(store, hub, localHost); // devices at a site with an agent go through the agent
@@ -182,10 +184,16 @@ rollcall.onChange = (t, what, r) => { webhooks.emit(t, 'rollcall.' + what, r); }
 svc.compliance.onItem = (t, p, i) => { webhooks.emit(t, i.status === 'expired' ? 'certificate.expired' : 'certificate.due', { person: { id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeNo: p.employeeNo, department: p.department, branch: p.branch }, item: i.type, category: i.category, expires: i.expires, daysLeft: i.daysLeft, accessRefused: i.status === 'expired' && i.refuses }); };
 if (licence.enabled) { rollcall.licensed = t => licence.isPlatform(t) || licence.has(t, 'rollcall'); webhooks.licensed = t => licence.isPlatform(t) || licence.has(t, 'webhooks'); apikeys.licensed = t => licence.isPlatform(t) || licence.has(t, 'api'); }
 webhooks.start(store.tenants());
+// A backup of each client on its own, encrypted with that client's own key, once a day. ACCESSCTL_EXPORT_DIR names the folder (default: client-backups
+// beside a SQLite database; with PostgreSQL it must be set, and should be a folder both copies of the server can reach). "off" keeps none.
+const exportDir = process.env.ACCESSCTL_EXPORT_DIR === 'off' ? '' : process.env.ACCESSCTL_EXPORT_DIR ?? (onPg || dbPath === ':memory:' ? '' : join(dirname(dbPath), 'client-backups'));
+const clientBackups = new TenantBackups(store, exportDir, Number(process.env.ACCESSCTL_EXPORT_KEEP ?? 14) || 14, appVersion);
+if (exportDir) console.log(clientBackups.ready ? `client backups: one encrypted file per client each day in ${clientBackups.dir}` : 'client backups: off, because they are encrypted and no ACCESSCTL_SECRET_KEY is set.');
 // The supplier's side: required two-factor for its staff (ACCESSCTL_PLATFORM_2FA=1 makes it permanent), its audit trail, and the health screen.
 const platformOps = process.env.ACCESSCTL_PLATFORM ? new PlatformOps(store, svc, licence, process.env.ACCESSCTL_PLATFORM, { version: appVersion, startedAt: Date.now(), ha,
-  database: onPg ? 'PostgreSQL' : 'SQLite', dbPath: onPg ? undefined : dbPath, publicUrl: process.env.ACCESSCTL_PUBLIC_URL, force2fa: process.env.ACCESSCTL_PLATFORM_2FA === '1', https: /^https:/i.test(process.env.ACCESSCTL_PUBLIC_URL ?? ''), demo }, backup) : undefined;
+  database: onPg ? 'PostgreSQL' : 'SQLite', dbPath: onPg ? undefined : dbPath, publicUrl: process.env.ACCESSCTL_PUBLIC_URL, force2fa: process.env.ACCESSCTL_PLATFORM_2FA === '1', https: /^https:/i.test(process.env.ACCESSCTL_PUBLIC_URL ?? ''), demo }, backup, clientBackups) : undefined;
 const server = createApi(svc, {
+  clientBackups, restart: () => { console.log('Restarting: a client was put back from a backup.'); setTimeout(() => { ha?.release(); process.exit(75); }, 400).unref(); },
   rollcall, inout, invites, meetings, prereg, webhooks, apikeys, privacy, selfenrol, idcards: new IdCardService(svc),
   tokens, auth, hub, visits, reports, tna, pay, hours, notes, recognise, payformats, jobcost, personRules, payscripts, assistant, messages, platformOps, reportUse: new ReportUseService(store), reportWriter, structure: new StructureService(store), shiftreg, me, alerts, schedules, areas, backup, licence, ai, oauth, sso, publicUrl, whatsapp, emaps, alarms: alarmPanel, lifecycle, profiles, telegram, mcpOrigins: (process.env.ACCESSCTL_MCP_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean),
   extra: demo ? async (req, url, tenant, body) => {
@@ -236,6 +244,8 @@ setInterval(() => { svc.syncClocks().catch(e => console.error('clock sync error'
 setInterval(() => { alerts.pump().catch(e => console.error('email error', e)); }, 10_000).unref();
 setInterval(() => { telegram.poll().catch(e => console.error('telegram error', e)); }, 5_000).unref();
 setInterval(() => { whatsapp.pump().catch(e => console.error('whatsapp error', e)); }, 10_000).unref();
+const clientBackupTick = () => { try { const n = clientBackups.tick([...new Set([...store.tenants(), ...licence.overview().map((t: any) => t.tenant), ...(process.env.ACCESSCTL_PLATFORM ? [process.env.ACCESSCTL_PLATFORM] : [])])]); if (n) console.log(`client backups: ${n} made`); } catch (e) { console.error('client backup error', e); } };
+setTimeout(clientBackupTick, 45_000).unref(); setInterval(clientBackupTick, 3_600_000).unref();
 setTimeout(() => backup.tick(), 30_000).unref(); setInterval(() => backup.tick(), 3_600_000).unref(); // soon after start, then a look every hour
 setInterval(() => { try { areas.check(); } catch (e) { console.error('area rule error', e); } }, 10_000).unref(); // anti-passback and occupancy limits
 setInterval(() => { profiles.applyAll(); shiftreg.accessTickAll(); invites.tickAll(); prereg.tickAll(); meetings.syncAll().then(() => meetings.tickAll()).catch(e => console.error('meeting room error', e)); try { svc.engine.newDay(); } catch (e) { console.error('new day error', e); } }, 60_000).unref();            // roster entries whose date has come

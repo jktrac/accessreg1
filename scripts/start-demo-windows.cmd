@@ -94,7 +94,7 @@ try {
   Write-Host 'The 100 simulated terminals are loaded in the first two minutes; the screens work meanwhile.'
   Write-Host 'Leave this window open while you use it. Close the window to stop.'
   $env:PORT = "$port"; $env:ACCESSCTL_DEMO = '1'; $env:ACCESSCTL_PLATFORM = 'supplier'; $env:ACCESSCTL_DB = $db; $env:ACCESSCTL_BACKUP = 'off'
-  & node --no-warnings src\main.ts
+  do { & node --no-warnings src\main.ts } while ($LASTEXITCODE -eq 75)   # 75: the app asks to be started again (a client was put back from a backup)
   if ($LASTEXITCODE -ne 0) { Say 'The app stopped with an error (see above).' }
 } catch {
   if ("$_" -ne 'stopped') { Say "Something went wrong: $_" }

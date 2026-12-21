@@ -17,8 +17,8 @@ type Level = 'ok' | 'attention' | 'problem';
 export interface Check { level: Level; what: string; detail: string; client?: string }
 
 export class PlatformOps {
-  private store: Store; private svc: AccessService; private lic: any; private tenant: string; private info: OpsInfo; private backup?: { status(): any };
-  constructor(store: Store, svc: AccessService, lic: any, platformTenant: string, info: OpsInfo, backup?: { status(): any }) { this.store = store; this.svc = svc; this.lic = lic; this.tenant = platformTenant; this.info = info; this.backup = backup; }
+  private store: Store; private svc: AccessService; private lic: any; private tenant: string; private info: OpsInfo; private backup?: { status(): any }; private clientBackups?: import('./tenantbackup.ts').TenantBackups;
+  constructor(store: Store, svc: AccessService, lic: any, platformTenant: string, info: OpsInfo, backup?: { status(): any }, clientBackups?: import('./tenantbackup.ts').TenantBackups) { this.clientBackups = clientBackups; this.store = store; this.svc = svc; this.lic = lic; this.tenant = platformTenant; this.info = info; this.backup = backup; }
 
   security(): { require2fa: boolean; forced: boolean } {
     let v: any = {}; try { v = JSON.parse(this.store.getSetting(this.tenant, KEY) ?? '{}'); } catch { v = {}; }
@@ -63,6 +63,11 @@ export class PlatformOps {
     let dbBytes: number | undefined; if (this.info.database === 'SQLite' && this.info.dbPath && this.info.dbPath !== ':memory:') { try { dbBytes = statSync(this.info.dbPath).size; } catch { /* not readable: left out */ } }
     const b = this.backup?.status(), backup = this.info.database === 'PostgreSQL' ? { kind: 'host', text: 'Made by the database host (snapshots or pg_dump), not by this server' }
       : !b?.enabled ? { kind: 'off', text: 'Switched off' } : { kind: 'own', lastAt: b.lastAt, kept: b.kept, error: b.error, text: b.error ? 'Failed: ' + b.error : b.lastAt ? 'Last copy ' + b.lastAt : 'No copy made yet' };
+    const cb = this.clientBackups;                                           // each client's own encrypted backup
+    if (cb && !cb.ready && !this.info.demo) add('attention', 'No client backups', 'Backups of single clients are encrypted, and the server runs without ACCESSCTL_SECRET_KEY.');
+    else if (cb && !cb.dir && !this.info.demo) add('attention', 'Client backups are not kept', 'No folder is set for the daily backup of each client (ACCESSCTL_EXPORT_DIR). A backup can still be made by hand.');
+    else if (cb?.ready && cb.dir && now - this.info.startedAt > 2 * 3_600_000) for (const t of this.lic.overview() as any[]) { const last = cb.list(t.tenant)[0];
+      if (!last || now - Date.parse(last.at) > 2 * DAY) add('problem', 'No client backup in the last two days', last ? `The newest is of ${last.at.slice(0, 10)}.` : 'This client has none yet.', t.tenant); }
     if (backup.kind === 'off' && !this.info.demo) add('problem', 'Backups are switched off', 'The server makes no copy of the database. Make sure the host does.');
     if (backup.kind === 'own' && (backup as any).error) add('problem', 'The last backup failed', (backup as any).error);
     else if (backup.kind === 'own' && (!(backup as any).lastAt || now - Date.parse((backup as any).lastAt) > 2 * DAY) && now - this.info.startedAt > 2 * 3_600_000) add('problem', 'No backup in the last two days', (backup as any).lastAt ? 'The newest copy is from ' + (backup as any).lastAt : 'No copy has been made.');

@@ -65,6 +65,10 @@ say "Starting TracRegisterOne on http://localhost:$PORT  (database: $DB)"
 echo "Leave this window open while you use it. Press Control+C to stop."
 PLATFORM="$(grep "^PLATFORM_TENANT=" "$SETTINGS" | head -1 | cut -d= -f2-)"   # optional line in settings.txt: the supplier's own tenant, which switches licensing on
 PUBLIC_URL="$(grep "^PUBLIC_URL=" "$SETTINGS" | head -1 | cut -d= -f2-)"           # optional line: https://your.server, the address AI assistants sign in at
-PORT="$PORT" ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BOOTSTRAP="${BOOT:-}" ACCESSCTL_PLATFORM="$PLATFORM" ACCESSCTL_PUBLIC_URL="$PUBLIC_URL" node --no-warnings src/main.ts
-CODE=$?
+# The app stops with code 75 when it wants to be started again (after a client is put back from a backup).
+CODE=75
+while [ "$CODE" -eq 75 ]; do
+  PORT="$PORT" ACCESSCTL_SECRET_KEY="$KEY" ACCESSCTL_DB="$DB" ACCESSCTL_BOOTSTRAP="${BOOT:-}" ACCESSCTL_PLATFORM="$PLATFORM" ACCESSCTL_PUBLIC_URL="$PUBLIC_URL" node --no-warnings src/main.ts
+  CODE=$?
+done
 [ "$CODE" -eq 0 ] || [ "$CODE" -eq 130 ] || stop "The app stopped with an error (see above)."
