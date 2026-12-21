@@ -236,7 +236,8 @@ const emit = (ms: number, dev: Dev, type: string, e: Emp | undefined, extra: obj
   rows.push({ deviceId: dev.id, deviceEventId: String(n), time: new Date(ms).toISOString(), type, userId: e?.id, areaId: dev.area, direction: dev.dir, credentialType: e ? (e.pin && chance(0.15) ? 'pin' : 'card') : 'card', ...extra });
   if (e && type === 'access_granted' && rows[rows.length - 1].credentialType === 'card') e.lastUse = Math.max(e.lastUse, ms); nEvents++; return true;
 };
-const flush = () => { rows.sort((a, b) => a.time < b.time ? -1 : 1); store.tx(() => { for (const r of rows) store.saveEvent(T, r); }); rows.length = 0; };
+let saved = 0;
+const flush = () => { rows.sort((a, b) => a.time < b.time ? -1 : 1); store.tx(() => { for (const r of rows) store.saveEvent(T, r, new Date(Math.min(Date.now(), Date.parse(r.time) + (++saved % 400 === 0 ? 47 * 60_000 : 2000)))); }); /* arrives two seconds after it happened; now and then 47 minutes late, as after a site was offline */ rows.length = 0; };
 const present = (e: Emp, d: string) => d >= e.from && d <= e.until && !e.leave.some(([a, b]) => d >= a && d <= b);
 /** One working day: through the gate, the time clock, the work area, perhaps the canteen, and out again. Times are minutes from local midnight; out may be past 1440. */
 const workDay = (e: Emp, d: string, inMin: number, outMin: number, o: { noOut?: boolean; noIn?: boolean; lunch?: boolean } = {}) => {

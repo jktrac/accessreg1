@@ -1394,7 +1394,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const userIds = !byPerson ? undefined : svc.store.listPeople(tenant).filter(p => (!scope || scope.hasPerson(p.id)) && (!kind || p.kind === kind) && (!dep || p.department === dep) && (!comp || p.company === comp)
           && (who === undefined || [`${p.firstName} ${p.lastName}`, p.employeeNo, p.userNo, p.id].some(x => x !== undefined && String(x).toLowerCase().includes(who)))).slice(0, who === undefined ? 5000 : 500).map(p => p.id);
         const dir = q('direction'), found = svc.store.findEvents(tenant, { from: when('from'), to: when('to'), deviceId: q('deviceId'), type: q('type'), userIds, devices: scope ? scope.deviceIds : undefined,
-          areaId: q('areaId'), direction: dir === 'in' || dir === 'out' ? dir : undefined, method: q('method'), reason: q('reason')?.trim().slice(0, 80) || undefined }, num('limit', 100, 500), num('offset', 0, 10_000_000));
+          areaId: q('areaId'), direction: dir === 'in' || dir === 'out' ? dir : undefined, method: q('method'), reason: q('reason')?.trim().slice(0, 80) || undefined, receivedFrom: when('receivedFrom'), receivedTo: when('receivedTo') }, num('limit', 100, 500), num('offset', 0, 10_000_000));
         const rows = found.rows.map(({ cardNumber, ...e }) => {
           // the number of an unknown card stays on the server; the screen gets its last four digits and whether it can still be assigned
           if (!cardNumber) return e;

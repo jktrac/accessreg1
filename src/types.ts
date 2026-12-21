@@ -222,6 +222,8 @@ export type EventType =
 /** Normalised event: every driver translates its own log format into this. */
 export interface AccessEvent {
   tenantId?: string;
+  /** When the server received the event (set by the server). `time` is when the terminal recorded it; the two differ when a terminal or site was offline. */
+  receivedAt?: string;
   /** Area and direction of the reader when the event happened (snapshot, so later device changes do not rewrite history). */
   areaId?: string;
   direction?: 'in' | 'out' | 'both';

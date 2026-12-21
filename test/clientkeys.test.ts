@@ -84,3 +84,17 @@ test('without a secret key nothing is sealed and a client backup is refused', ()
   const s = new Store(); s.savePerson(person('acme', 'p1', '8001015009087')); assert.deepEqual(s.tenantKeyInfo(), {});
   assert.throws(() => new TenantBackups(s, '', 2).exportNow('acme', 'x'), /needs its secret key/);
 });
+
+test('an event keeps both the time the terminal recorded and the time the server received it', () => {
+  const s = new Store(), ev = (id: string, time: string) => ({ deviceId: 'd1', deviceEventId: id, time, type: 'access_granted', userId: 'p1' }) as any;
+  // a batch from an offline site arrives a day later and out of order, then is sent again
+  assert.equal(s.saveEvent('acme', ev('3', '2026-12-01T08:00:00.000Z'), new Date('2026-12-02T09:00:00Z')), true);
+  assert.equal(s.saveEvent('acme', ev('1', '2026-12-01T06:00:00.000Z'), new Date('2026-12-02T09:00:01Z')), true);
+  assert.equal(s.saveEvent('acme', ev('2', '2026-12-03T07:00:00.000Z'), new Date('2026-12-03T07:00:02Z')), true);
+  assert.equal(s.saveEvent('acme', ev('1', '2026-12-01T06:00:00.000Z'), new Date('2026-12-05T00:00:00Z')), false, 'a repeat is ignored and keeps its first arrival time');
+  const all = s.findEvents('acme', {}).rows; assert.deepEqual(all.map(e => e.deviceEventId), ['2', '3', '1'], 'listed by the time recorded');
+  assert.equal(all[2].receivedAt, '2026-12-02T09:00:01.000Z'); assert.equal(all[2].time, '2026-12-01T06:00:00.000Z');
+  assert.deepEqual(s.findEvents('acme', { receivedFrom: '2026-12-02T00:00:00.000Z', receivedTo: '2026-12-02T23:59:59.000Z' }).rows.map(e => e.deviceEventId), ['3', '1'], 'what arrived on a day');
+  // a sender cannot set the arrival time
+  s.saveEvent('acme', { ...ev('9', '2026-12-01T06:00:00.000Z'), receivedAt: '2020-01-01T00:00:00.000Z' }, new Date('2026-12-06T00:00:00Z')); assert.equal(s.findEvents('acme', { deviceId: 'd1' }).rows.find(e => e.deviceEventId === '9')!.receivedAt, '2026-12-06T00:00:00.000Z');
+});
