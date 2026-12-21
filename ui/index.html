@@ -290,6 +290,8 @@ addEventListener('click', e => { if (!e.target.closest('.rowmenu')) rowMenusShut
 addEventListener('keydown', e => { if (e.key === 'Escape') rowMenusShut(true); });
 const table = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))));
 const fmt = t => new Date(t).toLocaleString();
+/** How long after the terminal recorded an event the server received it, in words, when that is more than five minutes. */
+const lateBy = e => { const m = e && e.receivedAt ? Math.round((Date.parse(e.receivedAt) - Date.parse(e.time)) / 60000) : 0; return m <= 5 ? '' : m < 90 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
 const warn = e => { alert(e.message); };
 // Shrink any picked image to a JPEG a terminal will take (longest side 960 px), entirely in the browser.
 async function toJpeg(file) {
@@ -1204,7 +1206,7 @@ const views = {
     const canAssign = role === 'admin' || role === 'operator';
     const drill = (k, v, text, cls) => v ? h('button', { class: 'lnk ev-drill' + (cls ? ' ' + cls : ''), title: 'Show only this', onclick: () => set(k, v) }, text) : '';
     return [bar, asg, h('div', { class: 'card' }, table(['Time', 'Terminal', 'Area', 'Way', 'Event', 'Person', 'Method', 'Reason', ''], list.map(e => [
-      fmt(e.time), drill('deviceId', e.deviceId, dname[e.deviceId] || e.deviceId), drill('areaId', e.areaId, e.areaId), e.direction === 'in' ? 'In' : e.direction === 'out' ? 'Out' : '',
+      h('span', {}, fmt(e.time), lateBy(e) ? h('span', { class: 'pill mute ev-late', style: 'margin-left:6px', title: `Recorded by the terminal at the time shown. It reached the server ${fmt(e.receivedAt)}, ${lateBy(e)} later: the terminal or the site was offline.` }, 'arrived ' + lateBy(e) + ' late') : ''), drill('deviceId', e.deviceId, dname[e.deviceId] || e.deviceId), drill('areaId', e.areaId, e.areaId), e.direction === 'in' ? 'In' : e.direction === 'out' ? 'Out' : '',
       drill('type', e.type, e.type.replace(/_/g, ' '), e.type === 'access_denied' ? 'bad' : e.type === 'access_granted' ? 'ok' : ''), names[e.userId] ? drill('person', names[e.userId], names[e.userId]) : e.userId || '', e.credentialType || '',
       h('span', {}, drill('reason', e.reason, e.reason || ''), e.message ? h('span', { class: 'mute', title: 'Shown to the person at the terminal' }, (e.reason ? ' · ' : '') + e.message) : '', e.cardEnding ? ` (card ending ${e.cardEnding}${e.cardHolder ? ', assigned to ' + e.cardHolder + ' here' : ''})` : ''),
       e.assignable && canAssign ? h('button', { onclick: () => assign(e) }, 'Assign card') : ''])), pager)];

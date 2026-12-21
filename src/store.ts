@@ -77,6 +77,10 @@ export class Store {
     if (mark) this.open(mark); else if (this.key) this.setSetting('', 'keycheck', this.seal('ok') as string);
     // databases created before the seq column existed
     if (!this.pg && !(this.db.prepare('pragma table_info(outbox)').all() as any[]).some(c => c.name === 'seq')) this.db.exec('alter table outbox add column seq integer default 0');
+    // When the server received each event, beside the time the terminal recorded it (events can arrive late and out of order).
+    if (this.pg) this.db.exec('alter table event add column if not exists received text collate "C"');
+    else if (!(this.db.prepare('pragma table_info(event)').all() as any[]).some(c => c.name === 'received')) this.db.exec('alter table event add column received text');
+    this.db.exec('create index if not exists event_received on event(tenant, received);');
   }
 
   // ---- each client's own key
@@ -482,9 +486,10 @@ export class Store {
   outboxRow(id: number) { return this.db.prepare('select * from outbox where id=?').get(id) as any; }
 
   /** Returns true if the event was new. */
-  saveEvent(tenant: string, e: AccessEvent): boolean {
-    const r = this.db.prepare('insert or ignore into event(tenant,device,dev_event_id,time,json) values(?,?,?,?,?)')
-      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant, cardNumber: this.seal(e.cardNumber, tenant) }));
+  saveEvent(tenant: string, e: AccessEvent, now = new Date()): boolean {
+    const receivedAt = now.toISOString();                                   // set here, never taken from the sender
+    const r = this.db.prepare('insert or ignore into event(tenant,device,dev_event_id,time,json,received) values(?,?,?,?,?,?)')
+      .run(tenant, e.deviceId, e.deviceEventId, e.time, JSON.stringify({ ...e, tenantId: tenant, receivedAt, cardNumber: this.seal(e.cardNumber, tenant) }), receivedAt);
     return Number(r.changes) > 0;
   }
   /** A marker for "events stored up to now". Based on arrival order, so it does not depend on any terminal's clock. */
@@ -526,10 +531,12 @@ export class Store {
     return (this.db.prepare("select json_extract(json,'$.userId') u, json_extract(json,'$.credentialType') ct, max(time) t from event where tenant=? and json_extract(json,'$.type')='access_granted' and json_extract(json,'$.userId') is not null group by u, ct").all(tenant) as any[])
       .map(r => ({ userId: r.u, type: r.ct ?? undefined, time: r.t }));
   }
-  findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string>; areaId?: string; direction?: string; method?: string; reason?: string } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
+  findEvents(tenant: string, f: { from?: string; to?: string; deviceId?: string; type?: string; userIds?: string[]; devices?: Set<string>; areaId?: string; direction?: string; method?: string; reason?: string; receivedFrom?: string; receivedTo?: string } = {}, limit = 100, offset = 0): { rows: AccessEvent[]; total: number } {
     const w = ['tenant=?'], a: any[] = [tenant], list = (xs: string[]) => xs.map(() => '?').join(',');
     if (f.from) { w.push('time>=?'); a.push(f.from); }
     if (f.to) { w.push('time<=?'); a.push(f.to); }
+    if (f.receivedFrom) { w.push('received>=?'); a.push(f.receivedFrom); }   // by when it arrived: events from before this version have no arrival time and are left out
+    if (f.receivedTo) { w.push('received<=?'); a.push(f.receivedTo); }
     if (f.deviceId) { w.push('device=?'); a.push(f.deviceId); }
     if (f.devices) { if (!f.devices.size) return { rows: [], total: 0 }; w.push(`device in (${list([...f.devices])})`); a.push(...f.devices); }
     if (f.type) { w.push("json_extract(json,'$.type')=?"); a.push(f.type); }

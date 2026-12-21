@@ -1762,3 +1762,12 @@ On the supplier's **Clients & licences** screen the card **Client keys and backu
 The health screen warns when a client has no backup in two days, and when no folder is set.
 
 Not in this version: wrapping the client keys with AWS KMS instead of the server's secret, a key the client holds itself, destroying a client's key when it leaves, loading a backup file from another server through the screen, and a database of its own per client (planned for Enterprise).
+
+## When an event arrived, beside when it happened (v0.114.1)
+
+Every event now keeps two times: `time`, when the terminal recorded it, and `receivedAt`, when the server received it. The server sets `receivedAt` itself. Reports and timesheets go on by `time`, so a batch that arrives late or out of order still lands where it belongs, and a repeat of an event is ignored and keeps its first arrival time.
+
+- On the Events screen an event that arrived more than five minutes after it happened shows "arrived … late".
+- `GET /api/events` takes `receivedFrom` and `receivedTo`, to ask what arrived in a period, and returns `receivedAt` on each event.
+- Events stored before this version have no arrival time: they show no mark and are left out when you filter by arrival.
+
