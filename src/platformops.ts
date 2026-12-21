@@ -12,7 +12,7 @@ import type { AccessService } from './service.ts';
 import { HttpError } from './service.ts';
 
 const KEY = 'platform.security', DAY = 86_400_000;
-export interface OpsInfo { version: string; startedAt: number; database: 'SQLite' | 'PostgreSQL'; dbPath?: string; publicUrl?: string; force2fa: boolean; https: boolean; demo: boolean }
+export interface OpsInfo { version: string; startedAt: number; database: 'SQLite' | 'PostgreSQL'; dbPath?: string; publicUrl?: string; force2fa: boolean; https: boolean; demo: boolean; /** Set when the server runs as an active copy with standbys (ha.ts). */ ha?: import('./ha.ts').Ha }
 type Level = 'ok' | 'attention' | 'problem';
 export interface Check { level: Level; what: string; detail: string; client?: string }
 
@@ -68,6 +68,13 @@ export class PlatformOps {
     else if (backup.kind === 'own' && (!(backup as any).lastAt || now - Date.parse((backup as any).lastAt) > 2 * DAY) && now - this.info.startedAt > 2 * 3_600_000) add('problem', 'No backup in the last two days', (backup as any).lastAt ? 'The newest copy is from ' + (backup as any).lastAt : 'No copy has been made.');
     if (!this.info.https && !this.info.demo) add('attention', 'The public address is not https', 'Set ACCESSCTL_PUBLIC_URL to the https address users sign in at.');
     const queue = this.store.pending();
+    // redundancy: which copies of the server are running, and whether a standby is ready to take over
+    let copies: any[] | undefined;
+    if (this.info.ha) { try { copies = this.info.ha.nodes(now); } catch { copies = []; }
+      const standbys = copies.filter(c => c.role === 'standby' && c.fresh);
+      if (!standbys.length) add('problem', 'No standby copy is running', 'If the active copy stops, nothing takes over. Start a second copy of the server with the same settings.');
+      for (const c of standbys.filter(c => c.version !== this.info.version)) add('attention', 'A standby runs another version', `${c.name} runs ${c.version}; the active copy runs ${this.info.version}.`); }
+    else if (this.info.database === 'PostgreSQL' && !this.info.demo) add('attention', 'No redundancy', 'This is the only copy of the server. Start it and a second copy with ACCESSCTL_HA=1 so that one takes over from the other.');
     // ---- safety
     const sec = this.security(), staff = this.staff(now), no2fa = staff.filter(s => !s.twoFactor);
     if (!sec.require2fa) add(this.info.demo ? 'attention' : 'problem', 'Two-factor sign-in is not required for supplier staff', 'Switch it on under Security below, or start the server with ACCESSCTL_PLATFORM_2FA=1.');
@@ -99,7 +106,7 @@ export class PlatformOps {
     const order: Record<Level, number> = { problem: 0, attention: 1, ok: 2 }; checks.sort((a, b) => order[a.level] - order[b.level]);
     const overall: Level = checks.some(c => c.level === 'problem') ? 'problem' : checks.length ? 'attention' : 'ok';
     return { at: new Date(now).toISOString(), overall, checks,
-      server: { version: this.info.version, startedAt: new Date(this.info.startedAt).toISOString(), upHours: Math.round((now - this.info.startedAt) / 360_000) / 10, node: process.version, memoryMb: Math.round(mem.rss / 1_048_576), database: this.info.database, databaseMb: dbBytes === undefined ? undefined : Math.round(dbBytes / 104_857.6) / 10, backup, syncQueue: queue, publicUrl: this.info.publicUrl, https: this.info.https, demo: this.info.demo },
+      server: { version: this.info.version, startedAt: new Date(this.info.startedAt).toISOString(), upHours: Math.round((now - this.info.startedAt) / 360_000) / 10, node: process.version, memoryMb: Math.round(mem.rss / 1_048_576), database: this.info.database, databaseMb: dbBytes === undefined ? undefined : Math.round(dbBytes / 104_857.6) / 10, backup, syncQueue: queue, publicUrl: this.info.publicUrl, https: this.info.https, demo: this.info.demo, redundancy: this.info.ha ? { on: true, thisCopy: this.info.ha.name, copies: (copies ?? []).filter(c => c.fresh) } : { on: false } },
       security: { ...sec, staff, failedSignIns24h: failed, failedBy, looksIntoClients7d: looks },
       clients, totals: { clients: clients.length, people: clients.reduce((n, c) => n + (c.people ?? 0), 0), terminals: clients.reduce((n, c) => n + c.terminals, 0), offline: clients.reduce((n, c) => n + c.offline, 0), openAlarms: clients.reduce((n, c) => n + c.openAlarms, 0) } };
   }
