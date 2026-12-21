@@ -130,7 +130,7 @@ test('suspension over the API: user email addresses, who receives which notice, 
   const ann = svc.savePerson(T, { firstName: 'Ann', lastName: 'Able', email: 'ann@example.com' }), today = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10), later = new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10);
   // Standard: not included
   lic.set(T, { level: 'basic' });
-  assert.match((await call(boss, 'GET', 'lifecycle/settings')).json.error, /Automatic suspension, planned suspension \(leave\) and their notices is not part of your licence \(Basic\)/);
+  assert.match((await call(boss, 'GET', 'lifecycle/settings')).json.error, /Automatic suspension for no activity, and its notices is not part of your licence \(Basic\)/);
   assert.match((await call(boss, 'POST', `people/${ann.id}/suspensions`, { from: today, to: later })).json.error, /Planned suspension periods \(leave\) is not part of your licence \(Basic\)/);
   // Standard has the planned periods, without the automatic suspension
   lic.set(T, { level: 'standard' }); assert.equal(lic.has(T, 'leave'), true); assert.equal(lic.has(T, 'lifecycle'), false);

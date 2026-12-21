@@ -1792,3 +1792,27 @@ What each level holds now:
 
 **Existing installations.** The new contents apply to every client on a fixed level at the first start, also where the supplier had saved a level table of its own: that table is replaced once. The supplier can tick the table again afterwards on Clients & licences. A Global Flexible client loses nothing: what it had stays ticked. Nothing is deleted when a level goes without a module: profiles, locations, limits and settings on file stay, and come back with the module.
 
+## Products and levels: the Platform plus add-ons (v0.116.0)
+
+The single ladder of levels is replaced by products, each bought at its own level, in any mix. Every client has the **Platform**; **Access Register**, **Time Register** and **Shift Register** are add-ons. A level includes the levels below it in the same product.
+
+| Product | Level | Adds |
+|---|---|---|
+| **Platform** | Basic | People, cards, PINs and faces, terminals and sync, dashboard, events, on-screen, CSV, Excel and PDF reports, CSV import, user accounts and user types with rights, two-factor, single sign-on, own encryption key and backup. Hosted only |
+| | Standard | Audit trail, the own-access option, logo, email alerts, scheduled reports, file naming, reporting structure and Print by, people details report, extension number, Events dashboard, planned suspension periods. May run on the client's own server by licence key |
+| | Enterprise | Report writer, site agents, API keys, webhooks, AI connection, regions, user types limited to sites or areas, messaging contacts, deleted people kept on record, automatic suspension |
+| | Global Enterprise | As Enterprise in the application; the dedicated database server is planned |
+| **Access Register** | Basic | Access groups and schedules, access end dates |
+| | Standard | Locations, profiles, access chart, profile roster, Access dashboard, anti-passback and its reports, self-enrolment, roll call, In/Out board |
+| | Enterprise | Door open from the screen, ID cards, visitors and contractors, WhatsApp and Telegram notices, meetings, e-map and alarm panel, occupancy limits, certificates and permits, block list |
+| **Time Register** | Basic | Clocking, shifts and pay rules, timesheets, hotlist, corrections, overtime, approval, the standard payroll export, reports, WFM dashboard |
+| | Standard | Time format, authorisation in levels, pay groups and periods, hour categories, rules for one person, notes and rating, shift recognition, virtual clockings, clocking colours, payroll file formats, job costing, pay rate rules |
+| **Shift Register** | Standard | The roster and employee self-service |
+
+- **Setting a licence.** On Clients & licences the supplier chooses a level for the Platform and for each add-on (or "Not included"). The API takes `licence: { products: { platform: 'standard', access: 'enterprise', time: 'basic' }, ... }`.
+- **Licence keys** for a client's own server: `node scripts/licence-key.ts sign --private licence-private.pem --customer "Acme" --platform standard --access enterprise --time basic`. No key is made for Platform Basic.
+- **Time Register without Access Register** puts every active person on every terminal, as the Time Register Business levels did.
+- **Time Register Basic** can open the lists of the Standard parts but cannot add to them or make their payroll files. Break times of day are part of a shift's own form and are not held back.
+- **The old level names** (Basic, Standard, Enterprise, Time Register Business, Business Plus, Global Flexible) still work in the API and in existing licence keys, and mean what they meant in v0.115. They are no longer offered on screen. Global Flexible is not offered any more.
+- Not scoped yet, so not offered: Time Register Enterprise, Shift Register Basic and Enterprise, Device Register.
+

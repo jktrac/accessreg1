@@ -26,7 +26,7 @@ import { SsoError, type SsoService } from '../sso.ts';
 import { publicBase } from '../oauth.ts';
 import { CATEGORIES } from '../compliance.ts';
 import { PRESETS } from '../holidays.ts';
-import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
+import { PRODUCTS, FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
@@ -126,6 +126,8 @@ export interface ApiOptions {
   loginsPerMinute?: number;
 }
 
+/** The Time Register routes that belong to its Standard level. */
+const TNA_PLUS = ['auth', 'hours', 'jobcost', 'notes', 'pay', 'payformats', 'payscripts', 'personrules', 'recognise', 'virtual', 'zones'];
 const MAX_BODY = 1_000_000; // templates/photos are large-ish but never > 1 MB per request here
 
 function readBody(req: IncomingMessage): Promise<any> {
@@ -366,6 +368,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = url.searchParams, feature =
           ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
+          : a === 'tna' && TNA_PLUS.includes(b ?? '') && (m !== 'GET' || c === 'payroll' || b === 'payformats') && lic.has(tenant, 'tna') ? 'tnaplus'   // Time Register Standard: its lists stay readable, so the Basic screens open; nothing in them can be made or exported
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
           : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' || (a === 'reports' && b?.startsWith('shift.')) ? 'shiftreg'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
@@ -497,7 +500,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c && !d && m === 'POST') return send(200, ms.change('supplier', tenant, c, body ?? {}, actor));
           if (c && d === 'withdraw' && m === 'POST') return send(200, ms.withdraw('supplier', tenant, c, actor));
         }
-        if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
+        if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, products: PRODUCTS, myPlatformType: platform,
           // with each client, what a technician needs to see to help: nothing personal
           tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time, whatsappThisMonth: opts.whatsapp?.billedThisMonth(t.tenant) ?? 0 } })) });
         if (b === 'tenants' && !c && m === 'POST') {                  // a new client: its name, its first admin, its licence
