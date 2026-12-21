@@ -80,7 +80,8 @@ test('VIRDI: a terminal signs on, gets the time, reports events and opens its do
     ['2026-12-14T12:24:10.000Z', 'access_denied', undefined, 'card', 'unknown card', '285273855'],     // the terminal said FFEE0011: kept as the decimal number, the form on file
     ['2026-12-14T12:25:08.000Z', 'access_granted', '1002', 'fingerprint', undefined, undefined],                             // nobody here has user number 1002
     ['2026-12-14T12:25:12.000Z', 'access_granted', '1002', 'face', undefined, undefined]]);
-  assert.ok(events.every(e => e.deviceId === 'gate' && e.areaId === undefined && !JSON.stringify(e).includes('ffd8')), 'the snapshot is not kept');
+  // the snapshot is a JPEG of thousands of characters: no field of an event is anywhere near that long (looking for its first bytes, "ffd8", also matched a random event id now and then)
+  assert.ok(events.every(e => e.deviceId === 'gate' && e.areaId === undefined && JSON.stringify(e).length < 600 && !/ffd8ff/i.test(JSON.stringify(e))), 'the snapshot is not kept');
 
   // a card the terminal does not know: refused, with the time, as UNIS does
   clock = Date.parse('2026-12-14T12:24:10Z'); term.send(withBody('211b000001000000ffffffff00000000000001030000000030303030 0000 0000', Buffer.from('FFEE0011')));
