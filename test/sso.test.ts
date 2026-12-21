@@ -103,10 +103,10 @@ test('single sign-on only: passwords are refused for everyone but the owner, who
   await call(boss, 'PUT', 'settings/sso', { enabled: false }); assert.match((await trip()).get('sso_error')!, /not set up/);
 });
 
-test('single sign-on where a supplier hosts many clients: an Enterprise module, and the provider may not be on the supplier\'s own network', async t => {
+test('single sign-on where a supplier hosts many clients: a module of the access levels, and the provider may not be on the supplier\'s own network', async t => {
   const { lic, call, on, trip, auth, login, idp } = await setup(t, { allowPrivate: false, platform: true });
-  await auth.createAdmin('supplier', 'root', PW, 'admin'); lic!.set(T, { level: 'standard' });
-  assert.match((await on()).json.error, /Single sign-on for users.*is not part of your licence \(Standard\)/);
+  await auth.createAdmin('supplier', 'root', PW, 'admin'); lic!.set(T, { level: 'tr_business' });
+  assert.match((await on()).json.error, /Single sign-on for users.*is not part of your licence \(Time Register Business\)/);
   lic!.set(T, { level: 'enterprise' });
   assert.match((await on()).json.error, /address cannot be used: (the address must start with https|127\.0\.0\.1 is this server itself)/, 'a client cannot point the supplier\'s server at itself');
   assert.match((await on({ issuer: 'https://10.0.0.5' })).json.error, /10\.0\.0\.5 is a private network address/);

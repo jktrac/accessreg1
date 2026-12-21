@@ -432,7 +432,7 @@ await mk(T, 'audit.michelle', audit.id, 'Custom user type: Auditor (view only)')
 await mk(SUP, 'platform.owner', 'admin', 'Platform owner'); await mk(SUP, 'platform.owner2', 'platform-owner', 'Platform owner');
 await mk(SUP, 'platform.admin1', 'platform-admin', 'Platform administrator'); await mk(SUP, 'platform.admin2', 'platform-admin', 'Platform administrator');
 await mk(SUP, 'platform.tech1', 'platform-tech', 'Platform technician'); await mk(SUP, 'platform.tech2', 'platform-tech', 'Platform technician');
-licence.set(T, { level: 'enterprise', maxPeople: 1000, maxDevices: 150, term: 'annual', validTo: addDays(today, 330), ai: true, note: 'Demonstration account' }, 'platform.owner');
+licence.set(T, { products: { platform: 'global', access: 'enterprise', time: 'standard', shift: 'standard' }, maxPeople: 1000, maxDevices: 150, term: 'annual', validTo: addDays(today, 330), ai: true, note: 'Demonstration account' }, 'platform.owner');
 store.setSetting(T, 'self-access.locked', '1');
 
 // ---- certificates and medicals with notice periods, managers and supervisors per department, regions, assembly points, privacy requests

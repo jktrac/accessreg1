@@ -26,7 +26,7 @@ import { SsoError, type SsoService } from '../sso.ts';
 import { publicBase } from '../oauth.ts';
 import { CATEGORIES } from '../compliance.ts';
 import { PRESETS } from '../holidays.ts';
-import { FEATURES, LEVELS, type LicenceService } from '../licence.ts';
+import { PRODUCTS, FEATURES, LEVELS, type LicenceService } from '../licence.ts';
 import { PROVIDERS, type AiService } from '../ai.ts';
 import { handleMcp } from '../mcp.ts';
 import { WA_TEMPLATES, type WhatsAppService } from '../whatsapp.ts';
@@ -126,6 +126,8 @@ export interface ApiOptions {
   loginsPerMinute?: number;
 }
 
+/** The Time Register routes that belong to its Standard level. */
+const TNA_PLUS = ['auth', 'hours', 'jobcost', 'notes', 'pay', 'payformats', 'payscripts', 'personrules', 'recognise', 'virtual', 'zones'];
 const MAX_BODY = 1_000_000; // templates/photos are large-ish but never > 1 MB per request here
 
 function readBody(req: IncomingMessage): Promise<any> {
@@ -366,6 +368,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         const q = url.searchParams, feature =
           ['visits', 'invites', 'blacklist', 'notifications', 'permits', 'prereg'].includes(a ?? '') ? 'visitors'
           : (['schedules', 'groups', 'profiles'].includes(a ?? '') || (a === 'shiftreg' && b === 'access')) && m !== 'GET' ? 'access'           // the lists stay readable: they are pick-lists on other screens, and empty on a level without access control
+          : a === 'tna' && TNA_PLUS.includes(b ?? '') && (m !== 'GET' || c === 'payroll' || b === 'payformats') && lic.has(tenant, 'tna') ? 'tnaplus'   // Time Register Standard: its lists stay readable, so the Basic screens open; nothing in them can be made or exported
           : a === 'tna' && !(m === 'GET' && (b === 'shifts' || b === 'rules')) ? 'tna'                 // the shift list is also a pick-list on the person form
           : a === 'reports' && b?.startsWith('tna.') ? 'tna' : a === 'shiftreg' || (a === 'reports' && b?.startsWith('shift.')) ? 'shiftreg'
           : a === 'reports' && q.get('format') === 'pdf' ? 'pdf'
@@ -373,7 +376,10 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           : a === 'emaps' || a === 'alarms' || (a === 'reports' && b === 'alarms') ? 'emap' : a === 'settings' && b === 'whatsapp' && m !== 'GET' ? 'whatsapp' : a === 'branding' && m !== 'GET' ? 'branding' : a === 'roles' && m !== 'GET' ? 'roles'
           : a === 'reports' && b?.startsWith('apb') ? 'apbreports'
           : a === 'people' && b === 'import' ? 'import' : a === 'devices' && c === 'open' ? 'dooropen'
-          : (a === 'people' && c === 'suspensions') || (a === 'lifecycle' && b === 'run') ? 'lifecycle'
+          : a === 'people' && c === 'suspensions' ? 'leave' : a === 'lifecycle' && b === 'run' ? 'lifecycle'
+          : a === 'audit' || (a === 'reports' && b === 'admin.audit') ? 'audit' : a === 'reports' && b === 'masterfile' ? 'masterfile' : a === 'reports' && b === 'custom' ? 'repwriter'
+          : (a === 'events' && b === 'dashboard') ? 'eventsdash' : a === 'settings' && b === 'report-structure' && m !== 'GET' ? 'structure'
+          : (a === 'places' && m !== 'GET') || (a === 'groups' && c === 'clone') || ((a === 'groups' || a === 'profiles') && b === 'chart') || (a === 'profiles' && m !== 'GET') || (a === 'people' && (c === 'profile' || c === 'roster') && m !== 'GET') || (a === 'areas' && b === 'dashboard') ? 'accessplus'
           : a === 'settings' && b === 'sso' && m !== 'GET' ? 'sso'
           : (a === 'settings' && b === 'telegram' && m !== 'GET') || (a === 'people' && c === 'telegram') ? 'telegram'
           : a === 'people' && (c === 'block' || c === 'unblock') ? 'blocklist' : a === 'settings' && b === 'deleted-people' && m !== 'GET' ? 'keeprecords' : a === 'people' && c === 'restore' ? 'keeprecords'
@@ -388,6 +394,13 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
         if (a === 'lifecycle' && b === 'settings' && !lic.has(tenant, 'lifecycle') && !lic.has(tenant, 'blocklist')) lic.require(tenant, 'lifecycle');
         if (a === 'people' && b && !c && m === 'PATCH' && body.status === 'blacklist' && svc.store.getPerson(tenant, b)?.status !== 'blacklist') lic.require(tenant, 'blocklist');
         if (a === 'people' && m !== 'GET' && 'messaging' in body && !lic.has(tenant, 'messaging')) delete body.messaging;   // not in this level: what is on file stays as it is
+        if (a === 'people' && m !== 'GET' && 'extension' in body && !lic.has(tenant, 'extension')) delete body.extension;
+        if ((a === 'profiles' && m !== 'GET') || (a === 'groups' && c === 'clone')) lic.require(tenant, 'accessplus');   // these need access control (checked above) and their own module
+        if (a === 'reports' && b !== 'options' && q.get('structure')) lic.require(tenant, 'structure');
+        if (a === 'tna' && b === 'rules' && m !== 'GET' && !lic.has(tenant, 'timeformat')) { delete body.timeFormat; delete body.payrollTimeFormat; }   // the time format stays as it is
+        if (a === 'roles' && !b && m === 'POST' && ((body.sites ?? []).length || (body.areas ?? []).length)) lic.require(tenant, 'rolelimits');
+        if (a === 'file-naming' && m === 'POST' && body.preview !== true) lic.require(tenant, 'filenames');
+        if (a === 'settings' && b === 'self-access' && m === 'POST' && body.locked === true) lic.require(tenant, 'ownaccess');
       }
 
       // special rights: a full admin (or an API token) has them all, a custom role has those ticked for it, the built-in operator and viewer have none
@@ -487,7 +500,7 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
           if (c && !d && m === 'POST') return send(200, ms.change('supplier', tenant, c, body ?? {}, actor));
           if (c && d === 'withdraw' && m === 'POST') return send(200, ms.withdraw('supplier', tenant, c, actor));
         }
-        if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, myPlatformType: platform,
+        if (b === 'tenants' && !c && m === 'GET') return send(200, { levels: lic.levels(), levelNames: LEVELS, features: FEATURES, products: PRODUCTS, myPlatformType: platform,
           // with each client, what a technician needs to see to help: nothing personal
           tenants: lic.overview().map((t: any) => ({ ...t, tech: { accounts: svc.store.countAdmins(t.tenant), owner: opts.auth?.ownerOf(t.tenant), mailServer: !!svc.store.getSetting(t.tenant, 'email.settings'), aiSwitchedOn: svc.store.getSetting(t.tenant, 'ai.enabled') === '1', lastEventAt: svc.store.events(t.tenant, 1)[0]?.time, whatsappThisMonth: opts.whatsapp?.billedThisMonth(t.tenant) ?? 0 } })) });
         if (b === 'tenants' && !c && m === 'POST') {                  // a new client: its name, its first admin, its licence
@@ -994,13 +1007,14 @@ export function createApi(svc: AccessService, opts: ApiOptions): Server {
       }
       if (a === 'reports' && b && opts.reports && (m === 'GET' || b === 'custom')) {
         const q = (k: string) => url.searchParams.get(k) ?? undefined, ctx = { store: svc.store, reports: opts.reports, tna: opts.tna, areas: opts.areas, compliance: svc.compliance, shiftreg: opts.shiftreg };
-        const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time and Attendance Reports' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('shift.') || (!!opts.shiftreg && !!opts.tna && (!lic || lic.has(tenant, 'shiftreg')))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')));
+        const mayRun = () => Object.fromEntries(Object.entries(REPORT_DEFS).filter(([, d]) => (!d.admin || roleAtLeast(me.role, 'admin')) && (d.group !== 'Time and Attendance Reports' || (opts.tna && (!lic || lic.has(tenant, 'tna'))))).filter(([k]) => !k.startsWith('shift.') || (!!opts.shiftreg && !!opts.tna && (!lic || lic.has(tenant, 'shiftreg')))).filter(([k]) => !k.startsWith('apb') || (opts.areas && (!lic || lic.has(tenant, 'apbreports')))).filter(([k]) => k !== 'alarms' || (opts.alarms && (!lic || lic.has(tenant, 'emap')))).filter(([k]) => !k.startsWith('compliance') || !lic || lic.has(tenant, 'compliance')).filter(([k]) => !lic || lic.isPlatform(tenant) || ((k !== 'masterfile' || lic.has(tenant, 'masterfile')) && (k !== 'admin.audit' || lic.has(tenant, 'audit')))));
         // printed by a reporting view: only for a report about people one row at a time
         const byView = (r: any, group: string) => { const v = q('structure'); if (!v || !opts.structure) return r; if (!structurable(group, r.columns)) throw new HttpError(400, 'This report is not about people one row at a time, so it cannot be printed by the reporting structure.'); return opts.structure.arrange(tenant, r, v); };
         if (b === 'options') {                                       // what the Reports screen needs to build its filters
+          const structureOn = !lic || lic.isPlatform(tenant) || lic.has(tenant, 'structure');
           const ppl = svc.store.listPeople(tenant).filter(x => !scope || scope.hasPerson(x.id)), uniq = (k: 'department' | 'company' | 'branch') => [...new Map(ppl.map(x => (x[k] ?? '').trim()).filter(Boolean).map(v => [v.toLowerCase(), v] as const).reverse()).values()].sort((x, y) => x.localeCompare(y)); // one entry per name, whatever the capitals
-          const reports: any = Object.fromEntries(Object.entries(mayRun()).map(([k, d]: [string, any]) => [k, { ...d, structure: !!opts.structure && structurable(d.group, reportColumns(k)) }]));
-          const st = opts.structure?.get(tenant);
+          const reports: any = Object.fromEntries(Object.entries(mayRun()).map(([k, d]: [string, any]) => [k, { ...d, structure: !!opts.structure && structureOn && structurable(d.group, reportColumns(k)) }]));
+          const st = structureOn ? opts.structure?.get(tenant) : undefined;
           return send(200, { reports, itemTypes: [...new Set([...svc.compliance.types(tenant).map(t => t.name), ...svc.store.listPeople(tenant).flatMap(p => (p.permits ?? []).map(i => i.type))])].sort(), departments: uniq('department'), companies: uniq('company'), branches: uniq('branch'), periods: PERIODS, weekdays: WEEKDAYS, zoneOffsetMinutes: siteOffset(svc.store, tenant), structure: st ? { views: st.views.map(v => ({ id: v.id, name: v.name, levels: v.levels.map(l => st.levels[l].label) })), defaultView: st.defaultView } : undefined });
         }
         if (b === 'dashboard') {                                     // the Reports dashboard: the most popular reports, how reports are used, and what is sent on a schedule

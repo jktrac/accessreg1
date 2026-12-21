@@ -9,7 +9,8 @@ import { createPublicKey, createPrivateKey, generateKeyPairSync, sign, verify, r
 
 export interface KeyLicence {
   /** Format version. */ v: 1; /** The key's own number, for the supplier's records. */ id: string;
-  customer: string; level: 'basic' | 'standard' | 'enterprise' | 'tr_business' | 'tr_plus' | 'flexible';
+  customer: string; level: 'basic' | 'standard' | 'enterprise' | 'tr_business' | 'tr_plus' | 'flexible' | 'products';
+  /** From v0.116: the level of the Platform and of each add-on product, e.g. { platform: 'standard', access: 'enterprise', time: 'basic' }. `level` is then 'products'. */ products?: Record<string, string>;
   /** Global Flexible: the modules. For the fixed levels, leave out. */ features?: string[];
   maxPeople: number | null; maxDevices: number | null;
   /** Last day it is valid, YYYY-MM-DD. Absent: no end date. */ validTo?: string; term?: 'monthly' | 'annual';
@@ -26,6 +27,7 @@ export function newKeyPair(): { publicPem: string; privatePem: string } {
   return { publicPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
 }
 export function signLicence(input: Omit<KeyLicence, 'v' | 'id' | 'issuedAt'> & { id?: string; issuedAt?: string }, privatePem: string): string {
+  if (input.level === 'basic' || input.products?.platform === 'basic') throw new Error('Basic is a hosted level: no licence key is made for it.');
   const lic: KeyLicence = { v: 1, id: input.id ?? randomUUID(), ...input, issuedAt: input.issuedAt ?? new Date().toISOString() };
   const problem = shapeProblem(lic); if (problem) throw new KeyError(problem);
   const body = `${PREFIX}.${b64(Buffer.from(JSON.stringify(lic)))}`;
@@ -34,7 +36,8 @@ export function signLicence(input: Omit<KeyLicence, 'v' | 'id' | 'issuedAt'> & {
 function shapeProblem(l: any): string | undefined {
   if (!l || l.v !== 1) return 'this key is in a format this version does not know';
   if (typeof l.customer !== 'string' || !l.customer.trim()) return 'the key names no customer';
-  if (!['basic', 'standard', 'enterprise', 'tr_business', 'tr_plus', 'flexible'].includes(l.level)) return 'the key has no valid level';
+  if (l.level === 'products') { if (!l.products || typeof l.products !== 'object' || typeof l.products.platform !== 'string' || !Object.values(l.products).every(v => typeof v === 'string')) return 'the key names no products'; }
+  else if (!['basic', 'standard', 'enterprise', 'tr_business', 'tr_plus', 'flexible'].includes(l.level)) return 'the key has no valid level';
   if (l.features !== undefined && (!Array.isArray(l.features) || !l.features.every((f: unknown) => typeof f === 'string'))) return 'the key\'s list of modules is not valid';
   for (const k of ['maxPeople', 'maxDevices']) if (!(l[k] === null || (Number.isInteger(l[k]) && l[k] >= 0))) return 'the key\'s limits are not valid';
   if (l.validTo !== undefined && !/^\d{4}-\d\d-\d\d$/.test(l.validTo)) return 'the key\'s end date is not valid';

@@ -4,7 +4,9 @@
 //       Makes the key pair, once. licence-private.pem stays with the supplier, somewhere safe and never on a customer's server.
 //       licence-public.pem goes beside package.json on every installation (or its contents into ACCESSCTL_LICENCE_PUBLIC_KEY).
 //
-//   sign --private licence-private.pem --customer "Acme Mining" --level enterprise [--people 500] [--terminals 20]
+//   sign --private licence-private.pem --customer "Acme Mining" --platform standard [--access enterprise] [--time basic] [--shift standard] [--people 500] [--terminals 20]
+//        (Platform: standard, enterprise or global; Basic is hosted only. Access Register: basic, standard, enterprise. Time Register: basic, standard. Shift Register: standard.)
+//        The older form, --level enterprise, still works.
 //        [--until 2027-12-31] [--term annual|monthly] [--ai] [--install A1B2-C3D4-E5F6] [--tenant acme] [--features tna,pdf,...]
 //       Prints a key for the customer to enter under Settings > Licence key.
 //
@@ -13,6 +15,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { newKeyPair, signLicence, verifyLicence, readPublicKey } from '../src/licence-key.ts';
+import { checkProducts } from '../src/licence.ts';
 
 const [cmd, ...rest] = process.argv.slice(2), opt: Record<string, string> = {};
 for (let i = 0; i < rest.length; i++) if (rest[i].startsWith('--')) { const k = rest[i].slice(2), v = rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : 'true'; opt[k] = v; }
@@ -26,7 +29,8 @@ try {
     const k = newKeyPair(); writeFileSync(priv, k.privatePem, { mode: 0o600 }); writeFileSync(pub, k.publicPem);
     console.log(`Wrote ${priv}  (keep this secret and backed up; never put it on a customer's server)\nWrote ${pub}   (goes on every installation, beside package.json)`);
   } else if (cmd === 'sign') {
-    const key = signLicence({ customer: need('customer'), level: need('level') as never, maxPeople: num('people'), maxDevices: num('terminals'), validTo: opt.until, term: (opt.term as never) ?? 'annual', ai: opt.ai === 'true' || undefined,
+    const products = opt.platform ? checkProducts(Object.fromEntries(['platform', 'access', 'time', 'shift'].filter(k => opt[k]).map(k => [k, opt[k]]))) : undefined;
+    const key = signLicence({ customer: need('customer'), level: (products ? 'products' : need('level')) as never, products, maxPeople: num('people'), maxDevices: num('terminals'), validTo: opt.until, term: (opt.term as never) ?? 'annual', ai: opt.ai === 'true' || undefined,
       installId: opt.install, tenant: opt.tenant, features: opt.features ? opt.features.split(',').map(s => s.trim()).filter(Boolean) : undefined }, readFileSync(need('private'), 'utf8'));
     console.log(key);
   } else if (cmd === 'show') {

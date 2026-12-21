@@ -143,11 +143,12 @@ export class LifecycleService {
   sweep(now = Date.now(), opts: { full?: boolean; tenant?: string } = {}) {
     const out = { leaveStarted: 0, leaveEnded: 0, peopleSuspended: 0, methodsSuspended: 0 };
     for (const tenant of opts.tenant ? [opts.tenant] : this.store.tenants()) {
-      if (!this.has(tenant, 'lifecycle')) continue;
+      const leaveOn = this.has(tenant, 'leave'), idleOn = this.has(tenant, 'lifecycle'); if (!leaveOn && !idleOn) continue;   // planned periods and the search for no activity are two modules
       try {
-        const l = this.applyLeave(tenant, now); out.leaveStarted += l.started.length; out.leaveEnded += l.ended.length;
+        const l = leaveOn ? this.applyLeave(tenant, now) : { started: [], ended: [] }; out.leaveStarted += l.started.length; out.leaveEnded += l.ended.length;
         if (l.started.length || l.ended.length) this.mail(tenant, 'leave', 'Planned suspensions: ' + [l.started.length ? `${l.started.length} started` : '', l.ended.length ? `${l.ended.length} ended` : ''].filter(Boolean).join(', '),
           [l.started.length ? 'Suspended from today:\n' + l.started.map(x => '  ' + x).join('\n') : '', l.ended.length ? 'Active again from today:\n' + l.ended.map(x => '  ' + x).join('\n') : ''].filter(Boolean).join('\n\n'), now);
+        if (!idleOn) continue;
         if (!opts.full && now - (this.lastFull.get(tenant) ?? 0) < FULL_EVERY_MS) continue;
         this.lastFull.set(tenant, now);
         const r = this.idle(tenant, now); out.peopleSuspended += r.people.length; out.methodsSuspended += r.methods.length;
