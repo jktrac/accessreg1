@@ -674,6 +674,8 @@ Things to know: everything in it is invented. Every account has the same passwor
 ### On Windows
 
 `scripts/start-demo-windows.cmd` does the same on Windows 10 or 11: put it in an empty folder and double-click it. It needs
+
+`scripts/start-demo-android.sh` runs the demonstration on an Android phone or tablet, for showing it away from a computer (from 0.116.1). Install Termux from F-Droid, run `pkg update && pkg install nodejs curl unzip`, then `bash ./start-demo-android.sh` in a folder of its own. It prints the address other devices on the same Wi-Fi can open. It is for a demonstration only: Android stops background apps, so keep Termux open. **Not yet run on a real phone**: it was run on Linux only.
 Node.js 22 or newer. Windows may show "Windows protected your PC" the first time: choose More info, then Run anyway.
 **Not yet run on a Windows computer**: it was written without one to test on.
 
