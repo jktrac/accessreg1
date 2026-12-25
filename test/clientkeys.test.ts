@@ -37,8 +37,8 @@ function keysAndBackups(s: Store, t: any) {
   s.savePerson(person('acme', 'p2', '9002026009088'));
 
   const dir = mkdtempSync(join(tmpdir(), 'tr1b-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const cb = new TenantBackups(s, dir, 2, '9.9.9'), first = cb.exportNow('acme', 'owner', new Date('2026-12-20T01:00:00Z'));
-  assert.match(first.file, /^acme-20261220-010000\.tr1b$/); const text = first.data.toString('latin1');
+  const cb = new TenantBackups(s, dir, 2, '9.9.9'), first = cb.exportNow('acme', 'owner', new Date('2099-12-20T01:00:00Z'));
+  assert.match(first.file, /^acme-20991220-010000\.tr1b$/); const text = first.data.toString('latin1');
   for (const secret of ['8001015009087', 'Person p1', 'acme-mail-secret', 'Acme HQ', '0012345678']) assert.ok(!text.includes(secret), 'nothing of the client is readable in the file: ' + secret);
   assert.equal(TenantBackups.header(first.data).header.tenant, 'acme'); assert.equal(TenantBackups.header(first.data).header.rows.person, 2);
   // a changed file, and a file made under another secret, are refused
@@ -61,9 +61,9 @@ function keysAndBackups(s: Store, t: any) {
   new TenantBackups(s, '', 2).restore('acme', first.data, 'owner'); assert.equal(s.getPerson('acme', 'p2')!.idNumber, '9002026009088'); assert.ok(raw(s, "select action from audit where tenant='acme'").some(x => x.action === 'person.saved'), 'with no trail left, the backup\'s is used');
 
   // only the newest are kept, one client's folder apart from the other's, and one run a day
-  cb.exportNow('acme', 'system', new Date('2026-12-21T01:00:00Z')); cb.exportNow('acme', 'system', new Date('2026-12-22T01:00:00Z'));
-  assert.equal(cb.list('acme').length, 2); assert.equal(cb.list('acme')[0].at, '2026-12-22T01:00:00.000Z'); assert.deepEqual(cb.list('beta'), []);
-  assert.equal(cb.tick(['acme', 'beta', '../x'], new Date('2026-12-22T03:00:00Z')), 1, 'acme has today\'s, beta gets one, an unsafe name is passed over'); assert.equal(cb.tick(['acme', 'beta'], new Date('2026-12-22T09:00:00Z')), 0);
+  cb.exportNow('acme', 'system', new Date('2099-12-21T01:00:00Z')); cb.exportNow('acme', 'system', new Date('2099-12-22T01:00:00Z'));
+  assert.equal(cb.list('acme').length, 2); assert.equal(cb.list('acme')[0].at, '2099-12-22T01:00:00.000Z'); assert.deepEqual(cb.list('beta'), []);
+  assert.equal(cb.tick(['acme', 'beta', '../x'], new Date('2099-12-22T03:00:00Z')), 1, 'acme has today\'s, beta gets one, an unsafe name is passed over'); assert.equal(cb.tick(['acme', 'beta'], new Date('2099-12-22T09:00:00Z')), 0);
   assert.deepEqual(readdirSync(dir).sort(), ['acme', 'beta']); assert.throws(() => cb.read('acme', '../beta/x.tr1b'), /not found/); assert.throws(() => cb.read('beta', cb.list('acme')[0].file), /not found/);
 }
 
